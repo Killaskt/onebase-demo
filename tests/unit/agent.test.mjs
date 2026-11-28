@@ -293,3 +293,211 @@ describe('stopping a request', () => {
     assert.equal(calls.length, 0);
   });
 });
+
+// ---------- streaming ----------
+
+const enc = new TextEncoder();
+const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`;
+const textDelta = (index, text) => sse('content_block_delta', { index, delta: { type: 'text_delta', text } });
+// A realistic Anthropic event stream for the given text pieces, as one string.
+function streamBody(pieces, { stop = 'end_turn', thinking = true } = {}) {
+  let out = sse('message_start', { message: { id: 'msg_1', role: 'assistant', content: [], stop_reason: null } });
+  let i = 0;
+  if (thinking) {
+    out += sse('content_block_start', { index: 0, content_block: { type: 'thinking', thinking: '' } });
+    out += sse('content_block_delta', { index: 0, delta: { type: 'thinking_delta', thinking: 'secret reasoning' } });
+    out += sse('content_block_delta', { index: 0, delta: { type: 'signature_delta', signature: 'abc' } });
+    out += sse('content_block_stop', { index: 0 });
+    i = 1;
+  }
+  out += 'event: ping\ndata: {"type": "ping"}\n\n';
+  out += sse('content_block_start', { index: i, content_block: { type: 'text', text: '' } });
+  for (const p of pieces) out += textDelta(i, p);
+  out += sse('content_block_stop', { index: i });
+  out += sse('message_delta', { delta: { stop_reason: stop }, usage: { output_tokens: 9 } });
+  out += sse('message_stop', {});
+  return out;
+}
+// Splits the bytes at the given offsets (default: awkward 7-byte chunks) and delivers them one by one.
+function streamResponse(str, { size = 7, status = 200, gate = null } = {}) {
+  const bytes = enc.encode(str);
+  let pos = 0;
+  const body = new ReadableStream({
+    async pull(c) {
+      if (gate) await gate(pos);
+      if (pos >= bytes.length) { c.close(); return; }
+      c.enqueue(bytes.slice(pos, pos + size));
+      pos += size;
+    },
+  });
+  return new Response(body, { status, headers: { 'content-type': 'text/event-stream' } });
+}
+const streamed = (pieces, opts, bodyOpts) => () => streamResponse(streamBody(pieces, bodyOpts), opts);
+
+describe('streaming', () => {
+  test('requests stream: true', async () => {
+    mockFetch(streamed(['Hi.']));
+    await ask('hello');
+    assert.equal(calls[0].body.stream, true);
+  });
+  test('rebuilds the full text from chunks split mid-event and mid-character', async () => {
+    const text = 'Costs €5 — café \u{1F600} done.';
+    for (const size of [1, 2, 3, 5, 7, 64, 100000]) {
+      calls = [];
+      mockFetch(streamed(['Costs €5 ', '— café ', '\u{1F600} done.'], { size }));
+      assert.equal((await ask('hello')).reply, text, `chunk size ${size}`);
+    }
+  });
+  test('ignores thinking blocks, pings and unknown events', async () => {
+    mockFetch(() => streamResponse(streamBody(['Only this.']) + 'event: mystery\ndata: {"type":"mystery"}\n\n'));
+    assert.equal((await ask('hello')).reply, 'Only this.');
+  });
+  test('handles CRLF line endings', async () => {
+    mockFetch(() => streamResponse(streamBody(['Windows.']).replace(/\n/g, '\r\n')));
+    assert.equal((await ask('hello')).reply, 'Windows.');
+  });
+  test('a streamed spec is extracted like a plain one', async () => {
+    mockFetch(streamed([`<brief>plan</brief>\nBuilt Mileage.\n`, '```json\n', JSON.stringify(SPEC), '\n```']));
+    const out = await ask();
+    assert.equal(out.reply, 'Built Mileage.');
+    assert.equal(out.brief, 'plan');
+    assert.deepEqual(out.spec, SPEC);
+    assert.equal(calls.length, 1);
+  });
+  test('an error event rejects with the API message', async () => {
+    const body = sse('message_start', { message: {} }) + sse('error', { error: { type: 'overloaded_error', message: 'Overloaded' } });
+    mockFetch(() => streamResponse(body));
+    await assert.rejects(ask(), { message: 'Claude returned an error (overloaded_error). Overloaded' });
+  });
+  test('a refusal stop reason is reported', async () => {
+    mockFetch(streamed(['no'], {}, { stop: 'refusal' }));
+    await assert.rejects(ask(), /The model declined that request\./);
+  });
+  test('a non-200 reply is still plain JSON and mapped as before', async () => {
+    mockFetch(json({ error: { message: 'bad key' } }, 401));
+    await assert.rejects(ask(), /rejected the API key \(401: bad key\)/);
+  });
+  test('a stream that dies mid-way counts as a network failure', async () => {
+    mockFetch(() => new Response(new ReadableStream({
+      start(c) { c.enqueue(enc.encode(sse('message_start', { message: {} }))); c.error(new TypeError('network error')); },
+    }), { headers: { 'content-type': 'text/event-stream' } }));
+    await assert.rejects(ask(), /^Error: Couldn't reach Claude: network error\./);
+  });
+  test('a plain JSON reply still works when streaming is not available', async () => {
+    mockFetch(textReply('Plain.'));
+    assert.equal((await ask()).reply, 'Plain.');
+  });
+  test('aborting during the stream rejects with an AbortError', async () => {
+    const ctl = new AbortController();
+    mockFetch(() => streamResponse(streamBody(['one ', 'two ', 'three ']), {
+      size: 40,
+      gate: async (pos) => { if (pos >= 200) { ctl.abort(); await new Promise((r) => setTimeout(r, 20)); } },
+    }));
+    await assert.rejects(ask('hello', { signal: ctl.signal }), (e) => e.name === 'AbortError' && !/reach/.test(e.message));
+  });
+  test('a stalled stream times out after two minutes without data', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let signal;
+    mockFetch((url, init) => {
+      signal = init.signal;
+      return new Response(new ReadableStream({
+        start(c) { c.enqueue(enc.encode(sse('message_start', { message: {} }))); init.signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError'))); },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const p = ask();
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(120000);
+    await assert.rejects(p, /no answer after 2 minutes/);
+    assert.equal(signal.aborted, true);
+  });
+});
+
+describe('progress stages', () => {
+  const GOODSPEC = { ...SPEC };
+  test('a new interface goes thinking, planning, writing, building, checking', async () => {
+    const stages = [];
+    mockFetch(streamed(['<bri', 'ef>for lifters', '</brief>\n', 'Built it.\n', '```json\n', JSON.stringify(GOODSPEC), '\n```']));
+    await ask('workout tracker', { onProgress: (s) => stages.push(s) });
+    assert.deepEqual(stages, ['thinking', 'planning', 'writing', 'building', 'checking']);
+  });
+  test('an edit streams writing, building, checking', async () => {
+    const stages = [];
+    mockFetch(streamed(['Done.\n', '```json\n', JSON.stringify(SPEC), '\n```']));
+    await ask('change it', { currentSpec: SPEC, onProgress: (s) => stages.push(s) });
+    assert.deepEqual(stages, ['thinking', 'writing', 'building', 'checking']);
+  });
+  test('the repair call reports fixing then checking', async () => {
+    const stages = [];
+    const bad = { ...SPEC, blocks: [{ type: 'map', slot: 'trips' }] };
+    mockFetch(streamed([fenced(bad)]), streamed([fenced(SPEC, 'Fixed.')]));
+    await ask('x', { onProgress: (s) => stages.push(s) });
+    assert.deepEqual(stages.slice(-3), ['checking', 'fixing', 'checking']);
+    assert.equal(calls.length, 2);
+  });
+  test('a plain JSON reply (no stream) still reports thinking then checking', async () => {
+    const stages = [];
+    mockFetch(textReply('Hello.'));
+    await ask('hi', { onProgress: (s) => stages.push(s) });
+    assert.deepEqual(stages, ['thinking', 'checking']);
+  });
+  test('a throwing progress callback never breaks the request', async () => {
+    mockFetch(streamed(['Hello.']));
+    assert.equal((await ask('hi', { onProgress: () => { throw new Error('ui'); } })).reply, 'Hello.');
+  });
+});
+
+describe('next steps and the brief', () => {
+  test('<next> lines become suggestions and the tag never reaches the reply', async () => {
+    mockFetch(textReply(`Built it.\n<next>\n- Add a notes field to each set\n2. Show total minutes per week\n• “Chart weight over time”\n\n</next>\n${'```json'}\n${JSON.stringify(SPEC)}\n${'```'}`));
+    const out = await ask();
+    assert.equal(out.reply, 'Built it.');
+    assert.deepEqual(out.suggestions, ['Add a notes field to each set', 'Show total minutes per week', 'Chart weight over time']);
+    assert.deepEqual(out.spec, SPEC);
+    assert.ok(!/<\/?next>/.test(out.reply));
+  });
+  test('<next> at the end of a question-only answer', async () => {
+    mockFetch(textReply('You have one table.\n<next>\nAdd a chart\nShow the newest first\n</next>'));
+    const out = await ask('What tables do I have?');
+    assert.equal(out.reply, 'You have one table.');
+    assert.equal(out.suggestions.length, 2);
+  });
+  test('at most four suggestions; a missing or empty <next> gives none and no key', async () => {
+    mockFetch(textReply('Hi.\n<next>\na\nb\nc\nd\ne\nf\n</next>'));
+    assert.equal((await ask('hi')).suggestions.length, 4);
+    mockFetch(textReply('Hi.\n<next></next>'));
+    assert.deepEqual(await ask('hi'), { reply: 'Hi.', spec: null });
+    mockFetch(textReply('Hi.'));
+    assert.deepEqual(await ask('hi'), { reply: 'Hi.', spec: null });
+  });
+  test('an unclosed <next> tag is removed rather than shown', async () => {
+    mockFetch(textReply('Hi there.\n<next>\nAdd more'));
+    const out = await ask('hi');
+    assert.ok(!/next/.test(out.reply));
+  });
+  test('the system prompt asks for <next>', async () => {
+    mockFetch(textReply('Sure.'));
+    await ask();
+    assert.match(calls[0].body.system, /<next>/);
+  });
+  test('the brief and suggestions on earlier agent messages are never sent back', async () => {
+    mockFetch(textReply('Sure.'));
+    await askModel({
+      chat: [
+        { role: 'user', text: 'workout tracker' },
+        { role: 'agent', text: 'Built it.', brief: 'SECRET-PLAN-TEXT', suggestions: ['SECRET-CHIP'], changes: ['SECRET-CHANGE'] },
+        { role: 'user', text: 'add notes' },
+      ],
+      schema: [], currentSpec: SPEC,
+    });
+    const sent = JSON.stringify(calls[0].body.messages);
+    assert.ok(!/SECRET/.test(sent));
+    assert.match(sent, /Built it\./);
+  });
+  test('a repair keeps the brief and suggestions from the first answer', async () => {
+    const bad = { ...SPEC, blocks: [{ type: 'map', slot: 'trips' }] };
+    mockFetch(textReply(`<brief>the plan</brief>Try.\n<next>\nOne\nTwo\n</next>\n${fenced(bad, '')}`), textReply(fenced(SPEC, 'Fixed.')));
+    const out = await ask();
+    assert.equal(out.brief, 'the plan');
+    assert.deepEqual(out.suggestions, ['One', 'Two']);
+  });
+});

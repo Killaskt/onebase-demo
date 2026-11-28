@@ -7,13 +7,14 @@ import { createWriterLock } from './lock.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit } from './spec.js';
 import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow } from './render.js';
+import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
 const $app = document.getElementById('app');
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const rowsText = (n) => `${n} row${n === 1 ? '' : 's'}`;
 // block: a full-screen state that replaces the app (loading, read error, other tab).
-const state = { drafts: {}, tab: 'home', view: null, sheet: null, toast: null, block: { kind: 'loading' }, storage: { supported: false, persisted: null } };
+const state = { drafts: {}, plans: new Set(), tab: 'home', view: null, sheet: null, toast: null, block: { kind: 'loading' }, storage: { supported: false, persisted: null } };
 
 // ---------- interface store (bookkeeping tables in the same database) ----------
 
@@ -269,9 +270,42 @@ function msgActions(m, i, chat) {
   return `<div class="msg-actions">${copy}${retry}</div>`;
 }
 
-function bubbles(chat) {
+const STAGES = {
+  thinking: 'Thinking\u2026', planning: 'Planning your app\u2026', writing: 'Writing a reply\u2026',
+  building: 'Designing screens\u2026', checking: 'Checking quality\u2026', fixing: 'Fixing a few things\u2026',
+};
+const statusLine = (v) => `<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${esc(STAGES[v.stage] || STAGES.thinking)}</span></div></div>`;
+// Update the label in place: a full render would drop the composer's focus.
+function setStage(v, stage) {
+  if (v.stage === stage) return;
+  v.stage = stage;
+  const el = $app.querySelector('.status .label');
+  if (el && state.view === v && v.busy) el.textContent = STAGES[stage] || STAGES.thinking;
+}
+
+function planBlock(m, i) {
+  if (!m.brief) return '';
+  const key = `${chatId()}:${i}`;
+  return `<details class="plan" data-plan="${esc(key)}" ${state.plans.has(key) ? 'open' : ''}><summary>How I thought about this</summary><div class="plan-body">${esc(m.brief)}</div></details>`;
+}
+
+// Lines of what an agent edit changed, with Undo on the most recent applied change only.
+function changesCard(m, i, chat, cur) {
+  if (!m.changes || !m.changes.length) return '';
+  const latest = chat.reduce((acc, x, k) => (x.changes && x.changes.length ? k : acc), -1);
+  const active = cur != null && i === latest && m.version === cur && cur > 1;
+  return `<div class="changes"><div class="changes-head"><b>What changed</b>${active ? '<button class="link" type="button" data-act="undo" data-keepfocus>Undo</button>' : `<span>Version ${esc(String(m.version || ''))}</span>`}</div>
+    <ul>${m.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>`;
+}
+
+function nextChips(m, i, chat) {
+  if (state.view.busy || i !== chat.length - 1 || m.role !== 'agent' || !(m.suggestions || []).length) return '';
+  return `<div class="next-chips">${m.suggestions.map((c) => `<button class="chip" type="button" data-act="chip" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
+}
+
+function bubbles(chat, cur) {
   return chat.map((m, i) => `<div class="msg ${m.role === 'user' ? 'me' : 'them'}"><div class="bubble">${esc(m.text)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>
-    ${msgActions(m, i, chat)}${m.draft ? draftCard(state.view.draft) : ''}</div>`).join('') +
+    ${msgActions(m, i, chat)}${m.role === 'agent' ? planBlock(m, i) + changesCard(m, i, chat, cur) : ''}${m.draft ? draftCard(state.view.draft) : ''}${nextChips(m, i, chat)}</div>`).join('') +
     (state.view.stopped && !state.view.busy ? '<p class="stopped">Stopped.</p>' : '');
 }
 
@@ -297,7 +331,19 @@ function composer(id, chips, placeholder, busy) {
   </div>`;
 }
 
-const typing = '<div class="msg them"><div class="bubble typing"><i></i><i></i><i></i></div></div>';
+const STARTERS = [
+  { icon: '\u{1F3CB}\uFE0F', title: 'Workout log', prompt: 'Log my workouts: sessions with exercises, sets, reps and weight, plus progress charts', quick: 'Build me a workout tracker' },
+  { icon: '\u{1FAB4}', title: 'Plant care', prompt: 'Keep track of my plants and when each one was last watered or fed' },
+  { icon: '\u{1F4B8}', title: 'Spending', prompt: 'Track what I spend and show where my money goes each month', quick: 'Where is my money going each month?' },
+  { icon: '\u2705', title: 'Habit tracker', prompt: 'Check off my daily habits and show my streaks' },
+  { icon: '\u{1F4DA}', title: 'Reading list', prompt: 'A reading list with books I want to read, am reading and have finished, with ratings' },
+  { icon: '\u23F1\uFE0F', title: 'Study timer', prompt: 'Time my study sessions by subject and chart minutes per week' },
+];
+const startersHtml = () => {
+  const live = !!getKey();
+  const cards = STARTERS.map((s, i) => ({ s, i })).filter(({ s }) => live || s.quick);
+  return `<div class="starters" role="group" aria-label="Ideas to start from">${cards.map(({ s, i }) => `<button class="starter" type="button" data-act="starter" data-i="${i}"><span class="starter-icon" aria-hidden="true">${s.icon}</span><b>${esc(s.title)}</b><span>${esc(s.prompt)}</span></button>`).join('')}</div>`;
+};
 
 function newScreen() {
   const v = state.view;
@@ -305,9 +351,10 @@ function newScreen() {
   <main class="scroll chat">
     ${privacyNote()}
     <div class="msg them"><div class="bubble">${esc(WELCOME)}</div><div class="msg-actions"><button class="act" type="button" data-act="copy" data-i="w" data-keepfocus aria-label="Copy message">${ICON.copy}</button></div></div>
-    ${bubbles(v.chat)}${v.busy ? typing : ''}
+    ${v.chat.length ? '' : startersHtml()}
+    ${bubbles(v.chat)}${v.busy ? statusLine(v) : ''}
   </main>
-  ${composer('new', v.draft || getKey() ? [] : SCRIPTED_NEW.map((s) => s.prompt), 'Describe an interface…', v.busy)}`;
+  ${composer('new', v.draft || getKey() ? [] : SCRIPTED_NEW.map((s) => s.prompt).filter((p) => v.chat.length || !STARTERS.some((x) => x.quick === p)), 'Describe an interface…', v.busy)}`;
 }
 
 // The open interface's screen stack, reset to home when its top screen no longer exists
@@ -381,7 +428,7 @@ function agentSheet(s) {
   return `<div class="agent-top"><div class="grabber"></div><button class="icon-btn agent-close" data-act="close-sheet" aria-label="Close">${ICON.close}</button></div>
   <div class="version-bar"><span class="v-text"><b>Version ${vs.length}</b> · ${esc(last ? last.note : '')}</span>
     <button class="link" data-act="undo" ${vs.length < 2 ? 'disabled' : ''}>Undo</button><button class="link" data-act="history">History</button></div>
-  <main class="scroll chat">${privacyNote()}${bubbles(iface.chat)}${v.busy ? typing : ''}</main>
+  <main class="scroll chat">${privacyNote()}${bubbles(iface.chat, vs.length)}${v.busy ? statusLine(v) : ''}</main>
   ${composer(s.id, getKey() ? [] : scriptedSuggestions(iface.spec), 'Ask about it or request a change…', v.busy)}`;
 }
 
@@ -656,10 +703,10 @@ const abortableWait = (ms, signal) => new Promise((resolve) => {
   signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
 });
 
-async function ask(text, chat, currentSpec, scripted, signal) {
+async function ask(text, chat, currentSpec, scripted, signal, onProgress) {
   if (getKey()) {
     try {
-      return await askModel({ chat, schema: schemaSummary(), currentSpec, signal });
+      return await askModel({ chat, schema: schemaSummary(), currentSpec, signal, onProgress });
     } catch (e) {
       if (e && e.name === 'AbortError') return STOPPED;
       // Show what actually went wrong. Scripted replies are only for when no key is set.
@@ -676,25 +723,29 @@ function startRequest(v) {
   v.ctl = new AbortController();
   v.busy = true;
   v.stopped = false;
+  v.stage = 'thinking';
   forceBottom = true;
   return v.ctl;
 }
+
+// What an agent message keeps from the model's answer: the plan and the follow-up ideas.
+const extras = (out) => ({ ...(out.brief ? { brief: out.brief } : {}), ...(out.suggestions && out.suggestions.length ? { suggestions: out.suggestions } : {}) });
 
 async function sendNew(text) {
   const v = state.view;
   v.chat.push({ role: 'user', text });
   const ctl = startRequest(v);
   render();
-  const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text), ctl.signal);
+  const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text), ctl.signal, (st) => setStage(v, st));
   if (ctl.signal.aborted || state.view !== v) return;
   v.busy = false;
   v.chat.forEach((m) => { m.draft = false; });
   const errs = out.spec ? validateSpec(out.spec) : [];
   if (out.spec && !errs.length) {
     v.draft = out.spec;
-    v.chat.push({ role: 'agent', text: out.reply, draft: true });
+    v.chat.push({ role: 'agent', text: out.reply, draft: true, ...extras(out) });
   } else {
-    v.chat.push({ role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, draft: !!v.draft && !out.spec && false, ...(out.error || errs.length ? { error: true } : {}) });
+    v.chat.push({ role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, draft: !!v.draft && !out.spec && false, ...(out.error || errs.length ? { error: true } : extras(out)) });
     if (v.draft) v.chat[v.chat.length - 1].draft = true;
   }
   render();
@@ -707,13 +758,13 @@ async function sendIface(text) {
   saveChat(iface.id, chat);
   const ctl = startRequest(v);
   render();
-  const out = await ask(text, chat.map(({ role, text: t }) => ({ role, text: t })), iface.spec, () => scriptedEdit(text, iface.spec), ctl.signal);
+  const out = await ask(text, chat.map(({ role, text: t }) => ({ role, text: t })), iface.spec, () => scriptedEdit(text, iface.spec), ctl.signal, (st) => setStage(v, st));
   if (ctl.signal.aborted) return;
   iface = getIface(v.id);
   if (!iface) return;
   v.busy = false;
   const msg = { role: 'agent', text: out.reply };
-  if (out.error) msg.error = true;
+  if (out.error) msg.error = true; else Object.assign(msg, extras(out));
   if (out.spec) {
     const errs = validateSpec(out.spec);
     if (errs.length) {
@@ -731,6 +782,8 @@ async function sendIface(text) {
       saveSpec(iface.id, out.spec, note);
       saveBindings(iface.id, r.bindings);
       msg.tag = `Applied as version ${versions(iface.id).length}`;
+      const changes = diffSpecs(iface.spec, out.spec);
+      if (changes.length) { msg.changes = changes; msg.version = versions(iface.id).length; }
     }
   }
   saveChat(iface.id, [...chat, msg]);
@@ -814,6 +867,16 @@ const actions = {
   },
   'to-latest'() { const sc = chatScroller(); if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
   new() { state.view = { type: 'new', chat: [], draft: null, busy: false }; render(); },
+  starter(el) {
+    const v = state.view;
+    const st = STARTERS[Number(el.dataset.i)];
+    if (!st || v.busy || v.chat.length) return;
+    if (!getKey()) { if (st.quick) sendNew(st.quick); return; }
+    // With a key the idea goes into the box, so the user can adjust it before sending.
+    state.drafts.new = st.prompt;
+    pendingFocus = { id: 'new' };
+    render();
+  },
   chip(el) { if (state.view.busy) return; state.view.type === 'new' ? sendNew(el.dataset.text) : sendIface(el.dataset.text); },
   key() { state.sheet = { kind: 'key', fresh: true }; render(); },
   'key-save'() {
@@ -870,7 +933,7 @@ const actions = {
   },
   'draft-bind'() {
     const v = state.view;
-    openBind(clone(v.draft), { mode: 'install', chat: v.chat.map(({ role, text }) => ({ role, text })) });
+    openBind(clone(v.draft), { mode: 'install', chat: v.chat.map(({ role, text, brief, suggestions }) => ({ role, text, ...(brief ? { brief } : {}), ...(suggestions ? { suggestions } : {}) })) });
   },
   'bind-deny'() { actions['close-sheet'](); },
   'bind-allow'() {
@@ -916,9 +979,12 @@ const actions = {
       toast(`${s.spec.name} installed`);
     } else {
       if (s.mode === 'respec') {
+        const before = getIface(s.ifaceId);
         saveSpec(s.ifaceId, s.spec, s.note || 'Changed');
-        const i = getIface(s.ifaceId);
-        saveChat(s.ifaceId, [...i.chat, { role: 'agent', text: 'Access approved and the change is applied.', tag: `Applied as version ${versions(s.ifaceId).length}` }]);
+        const note = { role: 'agent', text: 'Access approved and the change is applied.', tag: `Applied as version ${versions(s.ifaceId).length}` };
+        const changes = before ? diffSpecs(before.spec, s.spec) : [];
+        if (changes.length) { note.changes = changes; note.version = versions(s.ifaceId).length; }
+        saveChat(s.ifaceId, [...(before || getIface(s.ifaceId)).chat, note]);
       }
       saveBindings(s.ifaceId, bindings);
       toast(s.mode === 'respec' ? 'Change applied' : 'Bindings updated');
@@ -1061,6 +1127,12 @@ $app.addEventListener('click', (e) => {
   if (fn) fn(el, e);
 });
 
+$app.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d.matches || !d.matches('details[data-plan]')) return;
+  if (d.open) state.plans.add(d.dataset.plan); else state.plans.delete(d.dataset.plan);
+}, true);
+
 $app.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
@@ -1138,7 +1210,11 @@ $app.addEventListener('focusin', (e) => {
 const vv = window.visualViewport;
 function syncKeyboard() {
   const raw = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
-  const kb = raw < 60 ? 0 : raw; // small gaps are browser toolbars, not a keyboard
+  // A keyboard can only be up while a text field has focus. Small gaps are browser toolbars.
+  // (An installed iOS app can keep reporting a gap after the keyboard closes; never keep that.)
+  const el = document.activeElement;
+  const typing = !!(el && el.matches && el.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="button"]), select'));
+  const kb = !typing || raw < 80 ? 0 : raw;
   const root = document.documentElement;
   root.style.setProperty('--kb', `${kb}px`);
   root.toggleAttribute('data-kb', kb > 0);
@@ -1148,6 +1224,8 @@ function syncKeyboard() {
   if (ae && ae.matches && ae.matches('textarea[name="msg"]')) scrollChatBottom();
 }
 if (vv) { vv.addEventListener('resize', syncKeyboard); vv.addEventListener('scroll', syncKeyboard); }
+$app.addEventListener('focusout', () => setTimeout(syncKeyboard, 50));
+$app.addEventListener('focusin', () => setTimeout(syncKeyboard, 50));
 
 $app.addEventListener('pointerdown', (e) => {
   const tile = e.target.closest('.tile[data-id]');

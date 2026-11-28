@@ -3,6 +3,8 @@
 // It is only ever given the table schema and the user's messages. Never rows.
 import { validateSpec, screensOf, allBlocks } from './spec.js';
 import { trainingLog } from './seed.js';
+import { lintSpec } from './lint.js';
+import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
 
 const KEY_STORE = 'onebase.apiKey';
 // Pasted keys can carry invisible characters (zero-width spaces, line breaks,
@@ -16,48 +18,54 @@ const MODEL = 'claude-opus-5-5';
 
 const SYSTEM = `You design small data interfaces for OneBase, a phone app where all of a user's data lives in one SQLite database on their device. An interface is a declarative JSON spec the app renders as a small app. You never write code, SQL or HTML, and never see rows: you get table and column names only.
 
-Reply with one or two short plain-text sentences for the user (no markdown). If the request needs a new or changed interface, follow that with exactly one \`\`\`json fenced block holding the COMPLETE spec. If the user only asks a question, answer it and send no JSON.
+Users are not expert prompters. A short request ("workout tracker") must come back better than what was typed: decide what a good app of that kind has and build it.
+
+For a NEW interface reply in this order: (1) a <brief>...</brief> section, never shown to the user, about 150 words: who it is for; core records and how they relate; 3-5 intents (what the user comes to do); the screens; smart defaults they did not ask for but would expect; what is out of scope. (2) The user-facing reply: plain text, no markdown, 2-3 sentences: what you built, the key assumptions in plain words ("I assumed you train in sessions of several exercises"), then one short sentence inviting them to correct anything. (3) exactly one \`\`\`json fenced block holding the COMPLETE spec. For edits write no brief: one or two short sentences, then the complete spec. If the user only asks a question, answer it and send no JSON.
 
 Spec shape:
 {
   "name": string, "icon": one emoji, "color": "#rrggbb", "description": one short sentence,
-  "needs": [ { "slot": identifier, "label": string, "access": "read" | "write",
-               "columns": [ { "key": identifier, "kind": "date" | "number" | "text", "label": string, "format"?: "currency" } ] } ],
+  "needs": [ { "slot": identifier, "label": string, "access": "read" | "write", "flow"?: {"start": datetimeCol, "end": datetimeCol, "screen": screenId},
+               "columns": [ { "key": identifier, "kind": "date" | "datetime" | "number" | "text" | "ref", "label": string, "format"?: "currency", "to"?: slot } ] } ],
   "screens": [ { "id": identifier, "title": string, "blocks": [ block, ... ] }, ... ]
 }
-screens: 1 to 8, the first is home. Ids are unique identifiers, not "back"; each screen has a title and 1 to 8 blocks, and every non-home screen must be reachable via a button "to" or form "then". Top-level "blocks" instead of "screens" (one screen) is only for genuinely tiny single-purpose interfaces.
-A need is a table slot the user binds to one of their tables at install time. Ask for "write" only if the interface has a form. When the user's schema already has a suitable table, use that table's name as the slot and its column names as keys. Never use "id" as a key. Never bake personal values (goal targets, specific places) into the spec; generic form options or an editable list rule are fine.
+screens: 1 to 8, the first is home. Ids are unique identifiers, not "back"; each screen has a title and 1 to 8 blocks, and every non-home screen must be reachable via a button "to", form "then", list "open" or a flow "screen". Top-level "blocks" instead of "screens" (one screen) is only for genuinely tiny single-purpose interfaces.
+A need is a table slot the user binds to one of their tables at install time. Ask for "write" only if the interface has a form or flow. When the user's schema already has a suitable table, use that table's name as the slot and its column names as keys. Never use "id" as a key. Never bake personal values (goal targets, specific places) into the spec; generic form options or an editable list rule are fine.
+Parent and child records: a "ref" column ("kind":"ref","to":"sessions") holds the id of a row in another slot; it is never a form field, scope fills it in. A "flow" makes a slot's rows start/finish records (a workout, a trip): the open flow is the newest row whose end is empty, and it survives reloads. Use datetime (not date) for timestamps; forms default it to now.
 
 Blocks (every "slot" and column key must be declared in needs):
-- {"type":"form","slot","title","submit","fields":[{"col","label","placeholder"?,"min"?,"max"?,"step"?,"options"?:[string],"suggest"?:true}],"then"?:screenId|"back"}  inserts a row (slot must be "write"); then navigates after saving
-- {"type":"stats","slot","title"?,"items":[{"label","agg":"avg"|"max"|"min"|"sum"|"count","col"}]}  col must be a number column; omit col for count; at most 3 items
-- {"type":"chart","slot","title","kind":"line"|"bar","x":column,"y":number column,"groupBy"?:"value"|"month","agg"?:"avg"|"max"|"min"|"sum"|"count"}  without groupBy, x must be a date column and each row is a point; groupBy "value" groups by a text x; groupBy "month" groups a date x by month; grouped charts need agg
-- {"type":"list","slot","title","cols":{"title"?:column,"subtitle"?:column,"value"?:column},"sort":{"col","dir":"asc"|"desc"},"filter"?:null|{"col","value"},"limit":1-200,"rule"?:true}  rule:true lets the user edit the sort and filter themselves
-- {"type":"button","label","to":screenId|"back","style":"primary"|"secondary"|"link"}  navigates; primary is the one filled main action, secondary is outlined, link is a menu row with a chevron
+- {"type":"form","slot","title","submit","fields":[{"col","label","placeholder"?,"min"?,"max"?,"step"?,"options"?:[string],"suggest"?:true}],"then"?:screenId|"back","scope"?:"open"|"row"}  inserts a row (slot must be "write"); then navigates after saving
+- {"type":"stats","slot","title"?,"items":[{"label","agg":"avg"|"max"|"min"|"sum"|"count","col"}],"scope"?}  col must be a number column; omit col for count; at most 3 items
+- {"type":"chart","slot","title","kind":"line"|"bar","x":column,"y":number column,"groupBy"?:"value"|"month","agg"?:"avg"|"max"|"min"|"sum"|"count"}  without groupBy, x must be a date or datetime column and each row is a point; groupBy "value" groups by a text x; groupBy "month" groups a date x by month; grouped charts need agg (y may be omitted with agg count)
+- {"type":"list","slot","title","cols":{"title"?:column,"subtitle"?:column,"value"?:column},"sort":{"col","dir":"asc"|"desc"},"filter"?:null|{"col","value"},"limit":1-200,"rule"?:true,"open"?:screenId,"scope"?}  rule:true lets the user edit the sort and filter; open makes each row open that screen for the tapped row
+- {"type":"button","label","style":"primary"|"secondary"|"link"} plus either "to":screenId|"back" (navigates) or "action":"start"|"finish" with "slot" (a flow slot: start inserts a row and goes to the flow screen, finish ends the open flow and goes home); primary is the one filled main action, secondary is outlined, link is a menu row with a chevron
 - {"type":"note","text"}
+scope: "open" makes a form/list/stats follow the open flow of the ref's target slot (a form fills the ref in); "row" follows the row a screen was opened for with list "open": on the list's own slot it shows that row, on a child slot (with a ref to it) its children. The block's slot needs a ref column.
 
-Design like an app developer: think in intents (what does the user come to do?), one primary button per screen, about 5 blocks per screen at most, link buttons for secondary navigation. For anything that logs data build a home (stats, the primary button for the main intent, link buttons, a short recent list), an entry screen (the form, then:"back"), a history screen (list, rule:true) and, with a date plus a number, a progress screen (charts). Never say "single screen only" or "I can't": build the closest version and say plainly what is not possible yet. When editing, keep everything not asked to change, including slots, column keys and screen ids.
+Design like an app developer: think in intents, one primary button per screen, about 5 blocks per screen at most, link buttons for secondary navigation, every list sorted. For anything that logs data build a home (stats, the primary button for the main intent, link buttons, a short recent list), an entry flow, a history screen (list, rule:true) and, with a date plus a number, a progress screen (charts). Things with parts get parent and child slots; things with a duration get a flow. Never say "single screen only" or "I can't": build the closest version and say plainly what is not possible yet. When editing, keep everything not asked to change, including slots, column keys and screen ids.
 
-Example reply for a workout log:
-Built Training Log: a home with stats, a quick log screen, history and progress.
+Example for "workout tracker":
+<brief>For someone lifting at the gym. Records: sessions (a workout, start to finish) and sets (exercise, reps, weight, time) that belong to a session. Intents: start a workout and log sets quickly, review a past workout, see progress. Screens: home, active workout, history, progress, workout detail. Defaults: exercise suggest, time defaults to now, a notes column on sessions. Out of scope: routines, rest timer, PR detection.</brief>
+Built Training Log: start a workout, log sets as you go, finish, then browse past workouts and progress charts. I assumed you train in sessions of several exercises and want weights and reps, not units; say if you would rather log single sets.
 \`\`\`json
-{"name":"Training Log","icon":"🏋️","color":"#2b8a3e","description":"Log sets, track progress.",
-"needs":[{"slot":"workouts","label":"Workouts","access":"write","columns":[{"key":"date","kind":"date","label":"Date"},{"key":"exercise","kind":"text","label":"Exercise"},{"key":"sets","kind":"number","label":"Sets"},{"key":"reps","kind":"number","label":"Reps"},{"key":"weight","kind":"number","label":"Weight"}]}],
-"screens":[
-{"id":"home","title":"Training","blocks":[
-{"type":"stats","slot":"workouts","items":[{"label":"Sets logged","agg":"count"},{"label":"Total sets","agg":"sum","col":"sets"},{"label":"Best weight","agg":"max","col":"weight"}]},
-{"type":"button","label":"Log a set","to":"log","style":"primary"},
-{"type":"button","label":"History","to":"history","style":"link"},
-{"type":"button","label":"Progress","to":"progress","style":"link"},
-{"type":"list","slot":"workouts","cols":{"title":"exercise","subtitle":"date","value":"weight"},"sort":{"col":"date","dir":"desc"},"limit":3}]},
-{"id":"log","title":"Log a set","blocks":[{"type":"form","slot":"workouts","submit":"Save set","then":"back","fields":[{"col":"date","label":"Date"},{"col":"exercise","label":"Exercise","suggest":true},{"col":"sets","label":"Sets","min":0},{"col":"reps","label":"Reps","min":0},{"col":"weight","label":"Weight","min":0}]}]},
-{"id":"history","title":"History","blocks":[{"type":"list","slot":"workouts","rule":true,"cols":{"title":"exercise","subtitle":"date","value":"weight"},"sort":{"col":"date","dir":"desc"},"limit":50}]},
-{"id":"progress","title":"Progress","blocks":[
-{"type":"chart","slot":"workouts","title":"Weight over time","kind":"line","x":"date","y":"weight"},
-{"type":"chart","slot":"workouts","title":"Sets by exercise","kind":"bar","x":"exercise","y":"sets","groupBy":"value","agg":"sum"}]}]}
+${JSON.stringify(trainingLog)}
 \`\`\``;
 
-function extractSpec(text) {
+// The brief is the model's private planning section; the user never sees it.
+function splitBrief(text) {
+  const m = /<brief>([\s\S]*?)<\/brief>/i.exec(text);
+  if (!m) return { text, brief: '' };
+  return { text: text.replace(m[0], '').trim(), brief: m[1].trim() };
+}
+
+function extractSpec(raw) {
+  const { text, brief } = splitBrief(raw);
+  const out = extractFenced(text);
+  if (brief) out.brief = brief;
+  return out;
+}
+
+function extractFenced(text) {
   const m = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
   if (!m) return { reply: text.trim(), spec: null };
   let spec = null;
@@ -77,7 +85,7 @@ function reachError(e, timedOut) {
   return new Error(`Couldn't reach Claude: ${msg}. ${hint}`);
 }
 
-async function post(key, messages) {
+async function post(key, messages, effort = 'low') {
   if (!/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key contains characters that can\'t be sent. Remove it in the key settings and paste it again.');
   const ctl = new AbortController();
   let timedOut = false;
@@ -98,7 +106,7 @@ async function post(key, messages) {
       body: JSON.stringify({
         model: MODEL,
         max_tokens: 16000,
-        output_config: { effort: 'low' },
+        output_config: { effort },
         fallbacks: 'default',
         system: SYSTEM,
         messages,
@@ -123,11 +131,16 @@ async function post(key, messages) {
   return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 }
 
-// chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null}.
+// chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, brief?}.
+// New interfaces get a thinking step (the brief), domain recipes and effort 'medium'.
 export async function askModel({ chat, schema, currentSpec }) {
   const key = getKey();
+  const isNew = !currentSpec;
+  const userText = chat.filter((m) => m.role === 'user').map((m) => m.text).join('\n');
   const context = `The user's database schema (names and kinds only; you cannot see rows):\n${JSON.stringify(schema)}\n\n` +
-    (currentSpec ? `The interface being edited, current spec:\n${JSON.stringify(currentSpec)}` : 'No interface exists yet; the user wants a new one.');
+    (currentSpec
+      ? `The interface being edited, current spec:\n${JSON.stringify(currentSpec)}`
+      : `No interface exists yet; the user wants a new one. Write the <brief> first.\n\n${GENERAL_CHECKLIST}\n\n${formatRecipes(pickRecipes(userText))}`);
   const messages = [];
   for (const m of chat) {
     const role = m.role === 'user' ? 'user' : 'assistant';
@@ -136,19 +149,39 @@ export async function askModel({ chat, schema, currentSpec }) {
   }
   while (messages.length && messages[0].role !== 'user') messages.shift();
   messages[messages.length - 1].content = `${context}\n\nUser message:\n${messages[messages.length - 1].content}`;
+  const effort = isNew ? 'medium' : 'low';
 
-  let out = extractSpec(await post(key, messages));
-  let problems = out.error ? [out.error] : out.spec ? validateSpec(out.spec) : [];
-  if (problems.length) {
-    // One repair attempt: show the model exactly what the validator rejected.
+  const check = (o) => {
+    const hard = o.error ? [o.error] : o.spec ? validateSpec(o.spec) : [];
+    return { hard, soft: !hard.length && o.spec ? lintSpec(o.spec) : [] };
+  };
+  const done = (o) => {
+    const res = { reply: o.reply || (o.spec ? `Here is ${o.spec.name}.` : ''), spec: o.spec };
+    if (o.brief) res.brief = o.brief;
+    return res;
+  };
+
+  let out = extractSpec(await post(key, messages, effort));
+  let { hard, soft } = check(out);
+  if (hard.length || soft.length) {
+    // One repair attempt: show the model exactly what the validator and the quality lint found.
+    const note = [hard.length ? `That spec was rejected by the validator:\n- ${hard.join('\n- ')}` : '',
+      soft.length ? `Quality problems to fix:\n- ${soft.join('\n- ')}` : ''].filter(Boolean).join('\n');
     const retry = [...messages,
-      { role: 'assistant', content: '(previous attempt contained an invalid spec)' },
-      { role: 'user', content: `That spec was rejected by the validator:\n- ${problems.join('\n- ')}\nSend a corrected reply with the complete spec.` }];
-    out = extractSpec(await post(key, retry));
-    problems = out.error ? [out.error] : out.spec ? validateSpec(out.spec) : [];
-    if (problems.length) return { reply: `I couldn't produce a valid interface for that (${problems[0]}). Try rephrasing.`, spec: null };
+      { role: 'assistant', content: hard.length ? '(previous attempt contained an invalid spec)' : '(previous attempt had quality problems)' },
+      { role: 'user', content: `${note}\nSend a corrected reply with the complete spec.` }];
+    const first = out;
+    const firstHard = hard;
+    out = extractSpec(await post(key, retry, effort));
+    ({ hard, soft } = check(out));
+    if (hard.length) {
+      // A spec that only had soft problems is still better than a failed repair.
+      if (!firstHard.length && first.spec) return done(first);
+      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null };
+    }
+    if (!out.brief && first.brief) out.brief = first.brief;
   }
-  return { reply: out.reply || (out.spec ? `Here is ${out.spec.name}.` : ''), spec: out.spec };
+  return done(out);
 }
 
 // ---------- scripted sessions (no key, or offline) ----------
@@ -215,7 +248,7 @@ export const SCRIPTED_NEW = [
   {
     prompt: 'Build me a workout tracker',
     match: /workout|gym|lift|training|exercise/i,
-    reply: 'Built Training Log. The home screen shows your sessions, total sets and best weight with a Log a set button and your latest sets, and History and Progress screens list every set and chart your weight and sets. It needs write access to one table with a date, an exercise and three numbers.',
+    reply: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen where you log each set, and Finish workout saves the session. You also get history, a page for each workout and progress charts. Say if you would rather log single sets. It needs write access to two tables, sessions and sets.',
     spec: trainingLog,
   },
 ];

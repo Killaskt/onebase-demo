@@ -3,6 +3,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { SCRIPTED_NEW, scriptedNew, scriptedEdit, scriptedSuggestions, getKey } from '../../js/agent.js';
 import { validateSpec, screensOf, allBlocks } from '../../js/spec.js';
+import { lintSpec } from '../../js/lint.js';
 
 const realFetch = globalThis.fetch;
 let fetches = 0;
@@ -31,7 +32,9 @@ describe('scriptedNew', () => {
     const out = scriptedNew('Build me a workout tracker');
     assert.ok(screensOf(out.spec).length >= 3);
     assert.equal(out.spec.blocks, undefined);
-    assert.equal(out.spec.needs[0].slot, 'workouts');
+    assert.deepEqual(out.spec.needs.map((n) => n.slot), ['sessions', 'sets']);
+    assert.equal(out.spec.needs[0].flow.screen, 'active');
+    assert.deepEqual(lintSpec(out.spec), []);
     assert.deepEqual(validateSpec(out.spec), []);
   });
   test('the mileage session is a multi-screen spec that keeps its slot and columns', () => {
@@ -80,9 +83,9 @@ describe('scriptedSuggestions and scriptedEdit', () => {
   test('explain of a multi-screen spec names every screen', () => {
     const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Training Log').spec;
     const out = scriptedEdit('what does it do', spec).reply;
-    assert.match(out, /Training Log has 4 screens: /);
+    assert.match(out, /Training Log has 5 screens: /);
     for (const s of spec.screens) assert.ok(out.includes(s.title), s.title);
-    assert.match(out, /read and write access to "workouts"/);
+    assert.match(out, /read and write access to "sessions"/);
   });
   test('the chart-by edit on a multi-screen spec lands on the home screen', () => {
     const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Mileage Tracker').spec;
@@ -97,6 +100,7 @@ describe('scriptedSuggestions and scriptedEdit', () => {
   test('a chart edit on a multi-screen spec changes the chart on its own screen', () => {
     const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Training Log').spec;
     const out = scriptedEdit('Make the chart a bar chart', spec);
+    assert.equal(out.spec.screens[3].id, 'progress');
     assert.equal(out.spec.screens[3].blocks[0].kind, 'bar');
   });
   test('free-text edits match by keyword', () => {

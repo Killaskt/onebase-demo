@@ -12,6 +12,10 @@
   --fill: rgba(118, 118, 128, 0.12);
   --bar: rgba(249, 249, 251, 0.86);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --edge-bg: rgba(255, 255, 255, 0.72);
+  --edge-bg-active: rgba(235, 235, 240, 0.9);
+  --edge-line: rgba(60, 60, 67, 0.22);
+  --edge-ink: rgba(60, 60, 67, 0.62);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -29,6 +33,10 @@
     --fill: rgba(118, 118, 128, 0.24);
     --bar: rgba(22, 22, 24, 0.86);
     --shadow: none;
+    --edge-bg: rgba(72, 72, 78, 0.72);
+    --edge-bg-active: rgba(92, 92, 98, 0.9);
+    --edge-line: rgba(255, 255, 255, 0.16);
+    --edge-ink: rgba(235, 235, 245, 0.7);
   }
 }
 
@@ -344,7 +352,7 @@ svg.inline { width: 17px; height: 17px; vertical-align: -3px; color: var(--accen
 .file-btn { cursor: pointer; margin-top: 10px; }
 
 /* ---------- immersive interface view ---------- */
-.iface-scroll { padding-top: calc(env(safe-area-inset-top) + 10px); padding-bottom: calc(env(safe-area-inset-bottom) + 28px); padding-right: 20px; }
+.iface-scroll { padding-top: calc(env(safe-area-inset-top) + 10px); padding-bottom: calc(env(safe-area-inset-bottom) + 28px); padding-right: 28px; }
 .iface-scroll .screen-head { padding-top: 0; }
 .iface-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .iface-head .large-title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -353,11 +361,39 @@ svg.inline { width: 17px; height: 17px; vertical-align: -3px; color: var(--accen
   width: 28px; height: 88px; display: flex; align-items: center; justify-content: flex-end;
   padding: 0; background: transparent; touch-action: manipulation;
 }
-.edge-grip { display: block; width: 5px; height: 44px; margin-right: 2px; border-radius: 3px; background: var(--muted); opacity: 0.55; }
-.edge-tab:active .edge-grip { opacity: 0.8; }
+.edge-grip {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  width: 22px; height: 56px; margin: 0; padding-right: 2px;
+  border-radius: 14px 0 0 14px;
+  background: var(--edge-bg); border: 1px solid var(--edge-line); border-right: 0;
+  -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: -1px 1px 8px rgba(0, 0, 0, 0.12);
+  transform-origin: right center;
+}
+.edge-grip i { display: block; width: 2px; height: 16px; border-radius: 1px; background: var(--edge-ink); }
+.edge-tab:active .edge-grip { background: var(--edge-bg-active); }
 .edge-tab.pulse .edge-grip { animation: edge-pulse 1.2s ease-in-out 1; }
-@keyframes edge-pulse { 0%, 100% { opacity: 0.55; transform: scaleY(1); } 40% { opacity: 1; transform: scaleY(1.35) scaleX(1.6); } }
+@keyframes edge-pulse { 0%, 100% { transform: scaleX(1); } 40% { transform: scaleX(1.5); } }
 @media (prefers-reduced-motion: reduce) { .edge-tab.pulse .edge-grip { animation: none; } }
+
+/* Slim bar for an open flow (a workout in progress) when the user is on another screen. */
+.active-bar {
+  flex: none; display: flex; align-items: center; gap: 10px; min-height: 46px;
+  margin: 4px 12px calc(env(safe-area-inset-bottom) + 8px); padding: 0 8px 0 14px;
+  border-radius: 14px; background: var(--accent); color: #fff; font-weight: 600; font-size: 15px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); position: relative; z-index: 14;
+}
+.active-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; flex: none; animation: active-blink 1.8s ease-in-out infinite; }
+@keyframes active-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .active-dot { animation: none; } }
+.active-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.active-go { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.active-go svg { width: 16px; height: 16px; color: inherit; }
+.iface-scroll.has-bar { padding-bottom: 16px; }
+.row.item.tap { width: 100%; text-align: left; }
+.row.item.tap .chev { flex: none; color: var(--faint); margin-left: 6px; }
+.row.item.tap:active { background: var(--fill); }
+.need-start { padding: 12px 14px; background: var(--fill); border-radius: 12px; }
 
 .drawer {
   position: absolute; top: 0; right: 0; bottom: 0; z-index: 21;

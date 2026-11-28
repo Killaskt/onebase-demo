@@ -2,7 +2,11 @@
 // needs are matched against the user's tables.
 import { columns, userTables, validIdent } from './db.js';
 
-export const KINDS = ['date', 'number', 'text'];
+export const KINDS = ['date', 'datetime', 'number', 'text', 'ref'];
+export const FLOW_ACTIONS = ['start', 'finish'];
+export const SCOPES = ['open', 'row'];
+export const SCOPED_BLOCKS = ['form', 'list', 'stats'];
+export const DATE_KINDS = ['date', 'datetime'];
 export const AGGS = ['avg', 'max', 'min', 'sum', 'count'];
 export const BLOCK_TYPES = ['form', 'stats', 'chart', 'list', 'note', 'button'];
 export const BUTTON_STYLES = ['primary', 'secondary', 'link'];
@@ -28,6 +32,42 @@ export function blockAt(spec, ref) {
   if (!m) return null;
   const s = screenById(spec, m[1]);
   return (s && s.blocks && s.blocks[Number(m[2])]) || null;
+}
+
+// ---- flows, refs and scope (slice 2) ----
+export const needOf = (spec, slot) => (spec && Array.isArray(spec.needs) ? spec.needs.find((n) => n && n.slot === slot) : null) || null;
+// Slots whose lists open the given screen for a tapped row.
+export function rowSlotsOf(spec, screenId) {
+  const out = [];
+  for (const { block } of allBlocks(spec)) if (block && block.type === 'list' && block.open === screenId && !out.includes(block.slot)) out.push(block.slot);
+  return out;
+}
+// What a scoped block follows. null when the scope can't be resolved.
+//  { mode: 'open', ref, parent }   ref column of the block's slot -> parent slot (a flow slot): its open flow
+//  { mode: 'row', ref, parent }    ref column -> the slot of the row this screen was opened for
+//  { mode: 'row', same: true, parent }  the block's own slot is the row's slot: that one row
+export function scopeOf(spec, b, screenId) {
+  if (!b || !b.scope) return null;
+  const need = needOf(spec, b.slot);
+  if (!need || !Array.isArray(need.columns)) return null;
+  const refs = need.columns.filter((c) => c && c.kind === 'ref' && c.to);
+  if (b.scope === 'open') {
+    const r = refs.find((c) => { const t = needOf(spec, c.to); return t && t.flow; });
+    return r ? { mode: 'open', ref: r.key, parent: r.to } : null;
+  }
+  if (b.scope === 'row') {
+    const slots = rowSlotsOf(spec, screenId);
+    if (b.type !== 'form' && slots.includes(b.slot)) return { mode: 'row', same: true, parent: b.slot };
+    const r = refs.find((c) => slots.includes(c.to));
+    return r ? { mode: 'row', ref: r.key, parent: r.to } : null;
+  }
+  return null;
+}
+// Can a column of kind `have` (in a table) stand in for a need of kind `want`?
+export function kindsFit(want, have) {
+  if (want === have) return true;
+  if (DATE_KINDS.includes(want) && DATE_KINDS.includes(have)) return true;
+  return want === 'ref' && have === 'number';
 }
 
 // Returns a list of problems. Empty list means the spec is safe to render.
@@ -57,7 +97,7 @@ export function validateSpec(spec) {
     for (const c of n.columns) {
       if (!c || !validIdent(c.key)) { errs.push(`Slot "${n.slot}": each column needs a key.`); continue; }
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
-      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, number or text.`);
+      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text or ref.`);
       // SQLite column names are case-insensitive, so "miles" and "Miles" collide.
       const lower = c.key.toLowerCase();
       if (seenKeys.has(lower)) errs.push(`Slot "${n.slot}": duplicate column "${c.key}".`);
@@ -65,6 +105,15 @@ export function validateSpec(spec) {
       cols[c.key] = c;
     }
     slots[n.slot] = { need: n, cols };
+  }
+
+  // refs: `to` is another slot.
+  for (const sl of Object.values(slots)) {
+    for (const c of Object.values(sl.cols)) {
+      if (c.kind !== 'ref') continue;
+      if (!validIdent(c.to) || !slots[c.to]) errs.push(`Slot "${sl.need.slot}", column "${c.key}": ref "to" must name another slot of this interface.`);
+      else if (c.to === sl.need.slot) errs.push(`Slot "${sl.need.slot}", column "${c.key}": a ref can't point to its own slot.`);
+    }
   }
 
   const v2 = hasScreens;
@@ -80,6 +129,21 @@ export function validateSpec(spec) {
     }
   }
   const targets = new Set();
+  // flow: start and end are datetime columns, screen exists. The flow screen is reachable through start and the active bar.
+  for (const sl of Object.values(slots)) {
+    const f = sl.need.flow;
+    if (f == null) continue;
+    const at = `Slot "${sl.need.slot}": flow`;
+    if (typeof f !== 'object' || Array.isArray(f)) { errs.push(`${at} must be an object with start, end and screen.`); continue; }
+    for (const k of ['start', 'end']) {
+      const c = sl.cols[f[k]];
+      if (!c) errs.push(`${at}.${k} "${f[k]}" is not a column of this slot.`);
+      else if (c.kind !== 'datetime') errs.push(`${at}.${k} "${f[k]}" must be a datetime column.`);
+    }
+    if (f.start && f.start === f.end) errs.push(`${at}.start and end must be different columns.`);
+    if (typeof f.screen === 'string' && screenIds.has(f.screen)) targets.add(f.screen);
+    else errs.push(`${at}.screen goes to unknown screen "${f.screen}".`);
+  }
   const target = (at, what, to) => {
     if (to === 'back') return;
     if (!v2) { errs.push(`${at}: ${what} must be "back" in a single-screen interface.`); return; }
@@ -87,12 +151,23 @@ export function validateSpec(spec) {
     errs.push(`${at}: ${what} goes to unknown screen "${to}".`);
   };
 
-  const checkBlock = (b, at) => {
+  const checkBlock = (b, at, screenId) => {
     if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${BLOCK_TYPES.join(', ')}.`); return; }
+    if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
+    if (b.open != null && b.type !== 'list') errs.push(`${at}: open only applies to a list.`);
     if (b.type === 'note') { if (!isStr(b.text)) errs.push(`${at}: note needs text.`); return; }
     if (b.type === 'button') {
       if (!isStr(b.label)) errs.push(`${at}: button needs a label.`);
-      target(at, 'button "to"', b.to);
+      if (b.action != null) {
+        if (b.to != null) errs.push(`${at}: a button has either "to" or "action", not both.`);
+        if (!FLOW_ACTIONS.includes(b.action)) errs.push(`${at}: button action must be one of ${FLOW_ACTIONS.join(', ')}.`);
+        const fs = slots[b.slot];
+        if (!fs) errs.push(`${at}: button action needs a slot with a flow, "${b.slot}" is unknown.`);
+        else {
+          if (!fs.need.flow) errs.push(`${at}: slot "${b.slot}" has no flow to ${b.action}.`);
+          if (fs.need.access !== 'write') errs.push(`${at}: a button action needs write access on slot "${b.slot}".`);
+        }
+      } else target(at, 'button "to"', b.to);
       if (b.style != null && !BUTTON_STYLES.includes(b.style)) errs.push(`${at}: button style must be one of ${BUTTON_STYLES.join(', ')}.`);
       return;
     }
@@ -104,13 +179,22 @@ export function validateSpec(spec) {
       if (kinds && !kinds.includes(c.kind)) errs.push(`${at}: ${what} "${key}" must be ${kinds.join(' or ')}.`);
       return c;
     };
+    if (b.scope != null && SCOPED_BLOCKS.includes(b.type)) {
+      if (!SCOPES.includes(b.scope)) errs.push(`${at}: scope must be open or row.`);
+      else if (!scopeOf(spec, b, screenId)) {
+        errs.push(b.scope === 'open'
+          ? `${at}: scope "open" needs a ref column in slot "${b.slot}" that points to a slot with a flow.`
+          : `${at}: scope "row" needs a screen opened by a list (open), and slot "${b.slot}" must${b.type === 'form' ? ' have a ref column pointing to that list\'s slot' : ' be that list\'s slot or have a ref column pointing to it'}.`);
+      }
+    }
     if (b.type === 'form') {
       if (s.need.access !== 'write') errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
       if (!Array.isArray(b.fields) || !b.fields.length) { errs.push(`${at}: form needs fields.`); return; }
       for (const f of b.fields) {
         if (!f) { errs.push(`${at}: empty field.`); continue; }
-        col(f.col, null, 'field');
+        const fc = col(f.col, null, 'field');
+        if (fc && fc.kind === 'ref') errs.push(`${at}: field "${f.col}" is a ref column; it is filled in by scope, never typed.`);
         if (f.options && !Array.isArray(f.options)) errs.push(`${at}: options must be a list.`);
       }
     }
@@ -128,9 +212,9 @@ export function validateSpec(spec) {
       const yOptional = !!b.groupBy && b.agg === 'count';
       if (b.y) col(b.y, ['number'], 'y');
       else if (!yOptional) errs.push(`${at}: chart needs a y number column.`);
-      const xc = col(b.x, ['date', 'text'], 'x');
+      const xc = col(b.x, ['date', 'datetime', 'text'], 'x');
       if (b.groupBy && !['value', 'month'].includes(b.groupBy)) errs.push(`${at}: groupBy must be "value" or "month".`);
-      if (b.groupBy === 'month' && xc && xc.kind !== 'date') errs.push(`${at}: groupBy month needs a date x column.`);
+      if (b.groupBy === 'month' && xc && !DATE_KINDS.includes(xc.kind)) errs.push(`${at}: groupBy month needs a date x column.`);
       if (b.groupBy && !b.agg) errs.push(`${at}: a grouped chart needs agg.`);
       if (xc && xc.kind === 'text' && !b.groupBy) errs.push(`${at}: a text x column needs groupBy "value".`);
     }
@@ -143,6 +227,11 @@ export function validateSpec(spec) {
         if (!['asc', 'desc'].includes(b.sort.dir)) errs.push(`${at}: sort.dir must be asc or desc.`);
       }
       if (b.filter) col(b.filter.col, null, 'filter column');
+      if (b.open != null) {
+        if (!v2) errs.push(`${at}: list "open" needs screens (a multi-screen interface).`);
+        else if (typeof b.open === 'string' && screenIds.has(b.open)) targets.add(b.open);
+        else errs.push(`${at}: list "open" goes to unknown screen "${b.open}".`);
+      }
       if (b.limit != null && !(Number.isInteger(b.limit) && b.limit > 0 && b.limit <= 200)) errs.push(`${at}: limit must be 1-200.`);
     }
   };
@@ -154,13 +243,13 @@ export function validateSpec(spec) {
       if (!isStr(sc.title)) errs.push(`${label}: title is required.`);
       if (!Array.isArray(sc.blocks) || sc.blocks.length === 0) { errs.push(`${label}: blocks must list at least one block.`); return; }
       if (sc.blocks.length > MAX_BLOCKS_PER_SCREEN) errs.push(`${label}: at most ${MAX_BLOCKS_PER_SCREEN} blocks per screen.`);
-      sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`));
+      sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`, sc.id));
     });
     for (const id of screenIds) {
       if (id !== spec.screens[0].id && !targets.has(id)) errs.push(`Screen "${id}" can't be reached: add a button or form "then" that goes to it.`);
     }
   } else {
-    spec.blocks.forEach((b, i) => checkBlock(b, `Block ${i + 1}`));
+    spec.blocks.forEach((b, i) => checkBlock(b, `Block ${i + 1}`, 'home'));
   }
   return errs;
 }
@@ -173,12 +262,13 @@ export function matchTable(need, table) {
   const map = {};
   let nameMatches = 0;
   for (const c of need.columns) {
-    const hit = cols.find((t) => t.name.toLowerCase() === c.key.toLowerCase() && t.kind === c.kind);
+    const hit = cols.find((t) => t.name.toLowerCase() === c.key.toLowerCase() && kindsFit(c.kind, t.kind));
     if (hit) { map[c.key] = hit.name; used.add(hit.name); nameMatches++; }
   }
   for (const c of need.columns) {
     if (map[c.key]) continue;
-    const hit = cols.find((t) => !used.has(t.name) && t.kind === c.kind);
+    const free = cols.filter((t) => !used.has(t.name) && kindsFit(c.kind, t.kind));
+    const hit = free.find((t) => t.kind === c.kind) || free[0];
     if (!hit) return { ok: false, table, columns: map, nameMatches };
     map[c.key] = hit.name; used.add(hit.name);
   }

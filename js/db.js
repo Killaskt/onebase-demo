@@ -321,6 +321,7 @@ export function qi(name) {
 
 export function kindOf(declaredType) {
   const t = String(declaredType || '').toUpperCase();
+  if (t.includes('DATETIME') || t.includes('TIMESTAMP')) return 'datetime';
   if (t.includes('DATE') || t.includes('TIME')) return 'date';
   if (/INT|REAL|NUM|FLOA|DOUB|DEC/.test(t)) return 'number';
   return 'text';
@@ -349,7 +350,7 @@ export function schemaSummary() {
   return userTables().map((t) => ({ table: t, columns: columns(t).map((c) => ({ name: c.name, kind: c.kind })) }));
 }
 
-const sqlType = { date: 'DATE', number: 'REAL', text: 'TEXT' };
+const sqlType = { date: 'DATE', datetime: 'DATETIME', number: 'REAL', text: 'TEXT', ref: 'INTEGER' };
 
 export function createTable(name, cols) {
   const defs = cols.map((c) => `${qi(c.key)} ${sqlType[c.kind] || 'TEXT'}`).join(', ');

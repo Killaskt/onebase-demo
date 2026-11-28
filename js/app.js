@@ -5,8 +5,8 @@ import {
 } from './db.js';
 import { createWriterLock } from './lock.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt } from './spec.js';
-import { renderScreen, submitForm, describeRule, esc, fmtDate } from './render.js';
+import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit } from './spec.js';
+import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow } from './render.js';
 import { getKey, setKey, askModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
 const $app = document.getElementById('app');
@@ -200,7 +200,7 @@ function marketScreen() {
       : `<button class="get" data-act="get" data-key="${c.key}">Get</button>`;
     return `<div class="row market-row">${appIcon(s)}
       <span class="item-main"><span class="item-title">${esc(s.name)}</span><span class="item-sub">${esc(s.description)}</span>
-      ${c.spec ? `<span class="item-needs">${esc(needsLine(c.spec))}</span>` : ''}</span>${btn}</div>`;
+      ${c.spec ? `<span class="item-needs">${c.generated ? 'Built by the agent from one short prompt · ' : ''}${esc(needsLine(c.spec))}</span>` : ''}</span>${btn}</div>`;
   }).join('');
   return `<main class="scroll">
     <h1 class="large-title">Marketplace</h1>
@@ -287,10 +287,26 @@ function newScreen() {
 
 // The open interface's screen stack, reset to home when its top screen no longer exists
 // (after an agent edit, undo or restore).
+// Stack entries are "screenId" or "screenId:rowId" (a detail screen opened for a row).
+const parseEntry = (e) => {
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)(?::(\d+))?$/.exec(String(e));
+  return m ? { id: m[1], row: m[2] === undefined ? null : Number(m[2]) } : null;
+};
 function screenStack(iface) {
   const v = state.view;
-  if (!Array.isArray(v.stack) || !v.stack.length || !v.stack.every((id) => screenById(iface.spec, id))) v.stack = [homeScreenId(iface.spec)];
+  const ok = (e) => { const p = parseEntry(e); return !!p && !!screenById(iface.spec, p.id); };
+  if (!Array.isArray(v.stack) || !v.stack.length || !v.stack.every(ok)) v.stack = [homeScreenId(iface.spec)];
   return v.stack;
+}
+const topOf = (stack) => parseEntry(stack[stack.length - 1]);
+
+// Slim bar shown while a flow of this interface is open and the user is elsewhere.
+function activeBar(iface, top) {
+  let f = null;
+  try { f = activeFlow(iface); } catch (e) { console.error(e); }
+  if (!f || f.screen === top.id) return { html: '', on: false };
+  const dur = f.minutes >= 60 ? `${Math.floor(f.minutes / 60)} h ${f.minutes % 60} min` : `${f.minutes} min`;
+  return { on: true, html: `<button class="active-bar" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
 }
 
 function ifaceScreen() {
@@ -298,12 +314,13 @@ function ifaceScreen() {
   const iface = getIface(v.id);
   if (!iface) { state.view = null; return homeScreen() + tabbar(); }
   const stack = screenStack(iface);
-  const top = stack[stack.length - 1];
-  const screen = screenById(iface.spec, top);
+  const top = topOf(stack);
+  const screen = screenById(iface.spec, top.id);
   const head = stack.length > 1
     ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span></div>`
     : `<div class="iface-head">${appIcon(iface.spec)}<h1 class="large-title">${esc(screen.title)}</h1></div>`;
-  return `${saveBanner()}<main class="scroll iface-scroll">${head}${renderScreen(iface, top, { ruleOpen: v.ruleOpen })}</main>${edgeTab()}`;
+  const bar = activeBar(iface, top);
+  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''}">${head}${renderScreen(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row })}</main>${bar.html}${edgeTab()}`;
 }
 
 // The only OneBase control inside an interface. Pulses once, the first time it is ever shown.
@@ -313,7 +330,7 @@ function edgeTab() {
   try {
     if (localStorage.getItem(EDGE_KEY) !== '1') { pulse = true; localStorage.setItem(EDGE_KEY, '1'); }
   } catch { /* storage unavailable: no pulse */ }
-  return `<button class="edge-tab ${pulse ? 'pulse' : ''}" data-act="drawer" aria-label="OneBase menu"><span class="edge-grip"></span></button>`;
+  return `<button class="edge-tab ${pulse ? 'pulse' : ''}" data-act="drawer" aria-label="OneBase menu"><span class="edge-grip"><i></i><i></i></span></button>`;
 }
 
 function drawerSheet(s) {
@@ -353,7 +370,7 @@ function extendWith(need, table) {
   const missing = [];
   for (const c of need.columns) {
     const hit = cols.find((t) => t.name.toLowerCase() === c.key.toLowerCase());
-    if (!hit) { if (c.key.toLowerCase() === 'id') return null; missing.push(c); } else if (hit.kind !== c.kind) return null;
+    if (!hit) { if (c.key.toLowerCase() === 'id') return null; missing.push(c); } else if (!kindsFit(c.kind, hit.kind)) return null;
   }
   return missing.length ? missing : null;
 }
@@ -375,11 +392,12 @@ function bindSheet(s) {
       const m = matchTable(need, choice.table);
       const rest = need.columns.filter((x) => !add || !add.includes(x));
       detail = `${add ? `<p class="map">Adds column ${add.map((x) => `${esc(x.key)} (${esc(x.kind)})`).join(', ')} to ${esc(choice.table)}. Existing rows keep their data; the new column starts empty.</p>` : ''}
-        ${rest.length ? `<p class="map">${rest.map((x) => `${esc(x.key)} → ${esc(m.columns[x.key] || '?')}`).join(' · ')}</p>` : ''}`;
+        ${rest.length ? `<p class="map">${rest.map((x) => `${esc(x.key)} → ${esc(m.columns[x.key] || '?')}`).join(' · ')}</p>` : ''}
+        ${need.columns.some((x) => x.kind === 'ref') ? `<p class="map">${need.columns.filter((x) => x.kind === 'ref').map((x) => `${esc(need.slot)} → ${esc(x.to)}`).join(' · ')} (each row belongs to one ${esc(need.columns.find((x) => x.kind === 'ref').to)} row)</p>` : ''}`;
     }
     return `<div class="card need">
       <div class="need-head"><b>${esc(need.label || need.slot)}</b><span class="badge ${need.access}">${accessLabel(need.access)}</span></div>
-      <p class="need-cols">Needs a table with ${need.columns.map((x) => `<span class="kind">${esc(x.kind)}</span>`).join(' ')}</p>
+      <p class="need-cols">Needs a table with ${need.columns.map((x) => `<span class="kind">${esc(x.kind)}${x.kind === 'ref' ? ` → ${esc(x.to)}` : ''}</span>`).join(' ')}</p>
       <label class="row field"><span class="field-label">Table</span><select data-change="bind-table" data-slot="${esc(need.slot)}">${opts}<option value="__new__" ${choice.table === '__new__' ? 'selected' : ''}>Create new table…</option></select></label>
       ${detail}
       <p class="access-line">${need.access === 'write' ? 'It can read this table and add rows to it.' : 'It can read this table. It cannot change it.'}</p>
@@ -758,6 +776,39 @@ const actions = {
     v.ruleOpen = null;
     render();
   },
+  // A tapped list row opens its detail screen, which receives the row id.
+  'open-row'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface' || !/^\d+$/.test(el.dataset.row || '')) return;
+    screenStack(getIface(v.id)).push(`${el.dataset.to}:${el.dataset.row}`);
+    v.ruleOpen = null;
+    render();
+  },
+  // Show a flow's screen: pop back to it when it is already on the stack, else push it.
+  'resume-flow'(el) { goFlowScreen(el.dataset.to); render(); },
+  'flow-start'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    try {
+      const iface = getIface(v.id);
+      const r = startFlow(iface, el.dataset.slot);
+      goFlowScreen(r.screen);
+      if (!r.existed) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) { toast('Started'); requestPersistence(); } else { state.toast = null; } render(); }); }
+    } catch (err) { toast(err.message); }
+    render();
+  },
+  'flow-finish'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    try {
+      const iface = getIface(v.id);
+      const r = finishFlow(iface, el.dataset.slot);
+      v.stack = [homeScreenId(iface.spec)];
+      v.ruleOpen = null;
+      if (r) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) { toast('Finished'); } else { state.toast = null; } render(); }); }
+    } catch (err) { toast(err.message); }
+    render();
+  },
   'retry-save'() { retrySave().then((ok) => { toast(ok ? 'Saved' : 'Still not saved'); render(); }); },
   'retry-open'() { state.block = { ...state.block, busy: true }; render(); becomeWriter(); },
   reload() { location.reload(); },
@@ -796,6 +847,14 @@ const actions = {
     render();
   },
 };
+
+function goFlowScreen(screenId) {
+  const v = state.view;
+  const stack = screenStack(getIface(v.id));
+  const at = stack.findIndex((e) => (parseEntry(e) || {}).id === screenId);
+  if (at >= 0) stack.length = at + 1; else stack.push(screenId);
+  v.ruleOpen = null;
+}
 
 function download(bytes, name) {
   const blob = new Blob([bytes], { type: 'application/vnd.sqlite3' });
@@ -853,7 +912,8 @@ $app.addEventListener('submit', (e) => {
   }
   try {
     const iface = getIface(state.view.id);
-    const { table, then } = submitForm(iface, kind, new FormData(form));
+    const top = topOf(screenStack(iface));
+    const { table, then } = submitForm(iface, kind, new FormData(form), { row: top.row });
     if (then) actions.go({ dataset: { to: then } });
     toast(`Saving to ${table}…`);
     whenSaved().then((ok) => {

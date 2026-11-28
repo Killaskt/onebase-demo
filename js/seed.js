@@ -1,3 +1,4 @@
+import { GALLERY } from './gallery.js';
 // First-run data and the marketplace catalog. Every interface here is a plain spec.
 import { batch, query } from './db.js';
 
@@ -98,49 +99,60 @@ const expenseLog = {
   ],
 };
 
-// Multi-screen worked example (also the one in the agent prompt): home, quick log, history, progress.
+// Sessions-based worked example (also the one in the agent prompt): a workout is a
+// session (a flow with Start/Finish) that holds many sets. Uses datetime, ref, flow,
+// scope and list "open", so it only validates with the slice 2 vocabulary.
 export const trainingLog = {
   name: 'Training Log',
   icon: '🏋️',
   color: '#2b8a3e',
-  description: 'Log sets and track your progress.',
-  needs: [{
-    slot: 'workouts', label: 'Workouts', access: 'write',
-    columns: [
-      { key: 'date', kind: 'date', label: 'Date' },
-      { key: 'exercise', kind: 'text', label: 'Exercise' },
-      { key: 'sets', kind: 'number', label: 'Sets' },
-      { key: 'reps', kind: 'number', label: 'Reps' },
-      { key: 'weight', kind: 'number', label: 'Weight' },
-    ],
-  }],
+  description: 'Start a workout, log sets, see your progress.',
+  needs: [
+    { slot: 'sessions', label: 'Workout sessions', access: 'write',
+      flow: { start: 'started_at', end: 'ended_at', screen: 'active' },
+      columns: [
+        { key: 'started_at', kind: 'datetime', label: 'Started' },
+        { key: 'ended_at', kind: 'datetime', label: 'Finished' },
+        { key: 'notes', kind: 'text', label: 'Notes' },
+      ] },
+    { slot: 'sets', label: 'Sets', access: 'write',
+      columns: [
+        { key: 'session', kind: 'ref', to: 'sessions', label: 'Session' },
+        { key: 'at', kind: 'datetime', label: 'Time' },
+        { key: 'exercise', kind: 'text', label: 'Exercise' },
+        { key: 'reps', kind: 'number', label: 'Reps' },
+        { key: 'weight', kind: 'number', label: 'Weight' },
+      ] },
+  ],
   screens: [
     { id: 'home', title: 'Training', blocks: [
-      { type: 'stats', slot: 'workouts', items: [
-        { label: 'Sets logged', agg: 'count' },
-        { label: 'Total sets', agg: 'sum', col: 'sets' },
-        { label: 'Best weight', agg: 'max', col: 'weight' },
-      ] },
-      { type: 'button', label: 'Log a set', to: 'log', style: 'primary' },
+      { type: 'stats', slot: 'sessions', items: [{ label: 'Workouts', agg: 'count' }] },
+      { type: 'stats', slot: 'sets', items: [{ label: 'Sets', agg: 'count' }, { label: 'Best weight', agg: 'max', col: 'weight' }] },
+      { type: 'button', label: 'Start workout', action: 'start', slot: 'sessions', style: 'primary' },
       { type: 'button', label: 'History', to: 'history', style: 'link' },
       { type: 'button', label: 'Progress', to: 'progress', style: 'link' },
-      { type: 'list', slot: 'workouts', title: 'Recent', cols: { title: 'exercise', subtitle: 'date', value: 'weight' }, sort: { col: 'date', dir: 'desc' }, filter: null, limit: 3 },
+      { type: 'list', slot: 'sessions', title: 'Recent workouts', cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 3, open: 'session_detail' },
     ] },
-    { id: 'log', title: 'Log a set', blocks: [
-      { type: 'form', slot: 'workouts', title: 'New set', submit: 'Save set', then: 'back', fields: [
-        { col: 'date', label: 'Date' },
+    { id: 'active', title: 'Workout', blocks: [
+      { type: 'form', slot: 'sets', title: 'Log a set', submit: 'Save set', scope: 'open', fields: [
         { col: 'exercise', label: 'Exercise', placeholder: 'Squat', suggest: true },
-        { col: 'sets', label: 'Sets', min: 0 },
         { col: 'reps', label: 'Reps', min: 0 },
         { col: 'weight', label: 'Weight', min: 0, step: 0.5 },
+        { col: 'at', label: 'Time' },
       ] },
+      { type: 'list', slot: 'sets', title: 'This workout', scope: 'open', cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'desc' }, limit: 50 },
+      { type: 'button', label: 'Finish workout', action: 'finish', slot: 'sessions', style: 'primary' },
     ] },
     { id: 'history', title: 'History', blocks: [
-      { type: 'list', slot: 'workouts', title: 'All sets', rule: true, cols: { title: 'exercise', subtitle: 'date', value: 'weight' }, sort: { col: 'date', dir: 'desc' }, filter: null, limit: 50 },
+      { type: 'list', slot: 'sessions', title: 'All workouts', rule: true, cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 50, open: 'session_detail' },
     ] },
     { id: 'progress', title: 'Progress', blocks: [
-      { type: 'chart', slot: 'workouts', title: 'Weight over time', kind: 'line', x: 'date', y: 'weight' },
-      { type: 'chart', slot: 'workouts', title: 'Sets by exercise', kind: 'bar', x: 'exercise', y: 'sets', groupBy: 'value', agg: 'sum' },
+      { type: 'chart', slot: 'sets', title: 'Weight over time', kind: 'line', x: 'at', y: 'weight' },
+      { type: 'chart', slot: 'sets', title: 'Sets by exercise', kind: 'bar', x: 'exercise', groupBy: 'value', agg: 'count' },
+    ] },
+    { id: 'session_detail', title: 'Workout', blocks: [
+      { type: 'stats', slot: 'sets', scope: 'row', items: [{ label: 'Sets', agg: 'count' }, { label: 'Top weight', agg: 'max', col: 'weight' }] },
+      { type: 'list', slot: 'sets', title: 'Sets', scope: 'row', cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'asc' }, limit: 100 },
     ] },
   ],
 };
@@ -172,12 +184,10 @@ export const CATALOG = [
     key: 'training', spec: trainingLog, preinstall: false, // marketplace only: a fresh install keeps just the first three
     chat: [
       { role: 'user', text: 'Build me a workout tracker: log sets with exercise, reps and weight, and show my progress.' },
-      { role: 'agent', text: 'Built Training Log. It has a home with your totals and recent sets, a quick screen to log a set, a full history, and a progress page with charts. It needs write access to one table with a date, a few numbers and an exercise name.' },
+      { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen where you log each set, and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },
     ],
   },
-  { key: 'mileage', placeholder: { name: 'Mileage Tracker', icon: '🚗', color: '#6741d9', description: 'Trips, distance and purpose for tax time.' } },
-  { key: 'habits', placeholder: { name: 'Habit Streaks', icon: '🔥', color: '#c2255c', description: 'Daily check-ins with streak counts.' } },
-  { key: 'reading', placeholder: { name: 'Reading List', icon: '📚', color: '#0b7285', description: 'Books finished, with ratings and notes.' } },
+  ...GALLERY,
 ];
 
 // App bookkeeping tables. Created with seed data on first run, or on their own

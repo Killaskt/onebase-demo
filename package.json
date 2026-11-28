@@ -8,7 +8,9 @@
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --test --import ./tests/setup.mjs \"tests/unit/*.test.mjs\"",
     "test:e2e": "playwright test",
-    "test:live": "node --test --import ./tests/setup.mjs \"tests/live/*.test.mjs\""
+    "test:live": "node --test --import ./tests/setup.mjs \"tests/live/*.test.mjs\"",
+    "eval": "node --import ./tests/setup.mjs tests/eval/run.mjs",
+    "eval:publish": "node --import ./tests/setup.mjs tests/eval/publish.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

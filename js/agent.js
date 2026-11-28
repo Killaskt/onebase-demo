@@ -21,6 +21,7 @@ const SYSTEM = `You design small data interfaces for OneBase, a phone app where 
 Users are not expert prompters. A short request ("workout tracker") must come back better than what was typed: decide what a good app of that kind has and build it.
 
 For a NEW interface reply in this order: (1) a <brief>...</brief> section, never shown to the user, about 150 words: who it is for; core records and how they relate; 3-5 intents (what the user comes to do); the screens; smart defaults they did not ask for but would expect; what is out of scope. (2) The user-facing reply: plain text, no markdown, 2-3 sentences: what you built, the key assumptions in plain words ("I assumed you train in sessions of several exercises"), then one short sentence inviting them to correct anything. (3) exactly one \`\`\`json fenced block holding the COMPLETE spec. For edits write no brief: one or two short sentences, then the complete spec. If the user only asks a question, answer it and send no JSON.
+After the reply and before the JSON (or at the end when there is no JSON) add <next>2 to 4 lines</next>: each a short, concrete follow-up request the user could tap, in the user's voice, specific to this app and to what the blocks below can do (e.g. "Show total minutes per week"). No numbering.
 
 Spec shape:
 {
@@ -47,6 +48,11 @@ Design like an app developer: think in intents, one primary button per screen, a
 Example for "workout tracker":
 <brief>For someone lifting at the gym. Records: sessions (a workout, start to finish) and sets (exercise, reps, weight, time) that belong to a session. Intents: start a workout and log sets quickly, review a past workout, see progress. Screens: home, active workout, history, progress, workout detail. Defaults: exercise suggest, time defaults to now, a notes column on sessions. Out of scope: routines, rest timer, PR detection.</brief>
 Built Training Log: start a workout, log sets as you go, finish, then browse past workouts and progress charts. I assumed you train in sessions of several exercises and want weights and reps, not units; say if you would rather log single sets.
+<next>
+Add a notes field to each set
+Show my heaviest lift per exercise
+Add a chart of sets per week
+</next>
 \`\`\`json
 ${JSON.stringify(trainingLog)}
 \`\`\``;
@@ -58,11 +64,31 @@ function splitBrief(text) {
   return { text: text.replace(m[0], '').trim(), brief: m[1].trim() };
 }
 
+// <next> holds tappable follow-up requests. Tolerate it missing, unclosed or oddly bulleted.
+function splitNext(text) {
+  const m = /<next>([\s\S]*?)<\/next>/i.exec(text);
+  let rest = m ? text.replace(m[0], '') : text;
+  rest = rest.replace(/<\/?next>/gi, '').replace(/\n{3,}/g, '\n\n').trim();
+  const lines = m ? m[1].split('\n').map((l) => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, '').replace(/^["\u201C]|["\u201D]$/g, '').trim()).filter(Boolean) : [];
+  return { text: rest, next: [...new Set(lines.map((l) => l.slice(0, 90)))].slice(0, 4) };
+}
+
 function extractSpec(raw) {
-  const { text, brief } = splitBrief(raw);
-  const out = extractFenced(text);
-  if (brief) out.brief = brief;
+  const b = splitBrief(raw);
+  const n = splitNext(b.text);
+  const out = extractFenced(n.text);
+  if (b.brief) out.brief = b.brief;
+  if (n.next.length) out.next = n.next;
   return out;
+}
+
+// Which step the model is on, from the text received so far.
+export function stageOf(text) {
+  const t = text.trimStart();
+  if (!t || (t[0] === '<' && '<brief>'.startsWith(t.toLowerCase()))) return 'thinking';
+  if (/<brief>/i.test(t) && !/<\/brief>/i.test(t)) return 'planning';
+  if (t.includes('```')) return 'building';
+  return 'writing';
 }
 
 function extractFenced(text) {
@@ -87,7 +113,65 @@ function reachError(e, timedOut) {
 
 const stopped = () => Object.assign(new Error('Stopped'), { name: 'AbortError' });
 
-async function post(key, messages, effort = 'low', signal = null) {
+// Reads the server-sent events of a streamed Messages response and returns the text.
+// onText gets the text received so far; touch() is called per chunk (idle timeout).
+async function readStream(res, { signal, touch, onText }) {
+  const reader = res.body.getReader();
+  const cancel = () => { reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  const dec = new TextDecoder();
+  const blocks = [];
+  let stop = null;
+  let buf = '';
+  const handle = (block) => {
+    let event = '';
+    const data = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+    if (!data.length) return;
+    let d;
+    try { d = JSON.parse(data.join('\n')); } catch { return; }
+    const type = d.type || event;
+    if (type === 'error') {
+      const e = d.error || {};
+      throw Object.assign(new Error(`Claude returned an error${e.type ? ` (${e.type})` : ''}. ${e.message || ''}`.trim()), { final: true });
+    }
+    if (type === 'content_block_start' && d.content_block && d.content_block.type === 'text') {
+      blocks[d.index] = d.content_block.text || '';
+    } else if (type === 'content_block_delta' && d.delta && d.delta.type === 'text_delta') {
+      blocks[d.index] = (blocks[d.index] || '') + (d.delta.text || '');
+      if (onText) onText(blocks.filter((x) => x !== undefined).join('\n'));
+    } else if (type === 'message_delta' && d.delta && d.delta.stop_reason) {
+      stop = d.delta.stop_reason;
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      touch();
+      buf += dec.decode(value, { stream: true });
+      let m;
+      while ((m = /\r?\n\r?\n/.exec(buf))) {
+        handle(buf.slice(0, m.index));
+        buf = buf.slice(m.index + m[0].length);
+      }
+    }
+    buf += dec.decode();
+    if (buf.trim()) handle(buf);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+  if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+  if (stop === 'refusal') throw Object.assign(new Error('The model declined that request.'), { final: true });
+  return blocks.filter((x) => x !== undefined).join('\n');
+}
+
+// onText(textSoFar) is called as the reply streams in. Falls back to reading a plain JSON
+// reply when the response is not an event stream (old browsers, proxies).
+async function post(key, messages, effort = 'low', signal = null, onText = null) {
   if (!/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key contains characters that can\'t be sent. Remove it in the key settings and paste it again.');
   if (signal && signal.aborted) throw stopped();
   const ctl = new AbortController();
@@ -95,9 +179,13 @@ async function post(key, messages, effort = 'low', signal = null) {
   let byUser = false;
   const onAbort = () => { byUser = true; ctl.abort(); };
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, TIMEOUT_MS);
+  let timer;
+  // No bytes for two minutes counts as no answer; every streamed chunk restarts the clock.
+  const touch = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ctl.abort(); }, TIMEOUT_MS); };
+  touch();
   let res;
   let body;
+  let streamed = null;
   try {
     res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -112,20 +200,31 @@ async function post(key, messages, effort = 'low', signal = null) {
       body: JSON.stringify({
         model: MODEL,
         max_tokens: 16000,
+        stream: true,
         output_config: { effort },
         fallbacks: 'default',
         system: SYSTEM,
         messages,
       }),
     });
-    body = await res.text();
+    const type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+    if (res.ok && /text\/event-stream/i.test(type) && res.body && typeof res.body.getReader === 'function') {
+      streamed = await readStream(res, { signal: ctl.signal, touch, onText });
+    } else {
+      body = await res.text();
+    }
   } catch (e) {
     if (byUser) throw stopped();
-    throw reachError(e, timedOut);
+    if (timedOut) throw reachError(e, true);
+    // A failure reported inside the stream is already worded for the user.
+    if (e && e.final) throw e;
+    if (e && e.name === 'AbortError') throw e;
+    throw reachError(e, false);
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
   }
+  if (streamed !== null) return streamed;
   let data = null;
   try { data = JSON.parse(body); } catch { /* not JSON */ }
   if (!res.ok) {
@@ -139,9 +238,10 @@ async function post(key, messages, effort = 'low', signal = null) {
   return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 }
 
-// chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, brief?}.
+// chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, brief?, suggestions?}.
+// onProgress(stage): thinking, planning, writing, building, checking, fixing.
 // New interfaces get a thinking step (the brief), domain recipes and effort 'medium'.
-export async function askModel({ chat, schema, currentSpec, signal }) {
+export async function askModel({ chat, schema, currentSpec, signal, onProgress }) {
   const key = getKey();
   const isNew = !currentSpec;
   const userText = chat.filter((m) => m.role === 'user').map((m) => m.text).join('\n');
@@ -166,10 +266,16 @@ export async function askModel({ chat, schema, currentSpec, signal }) {
   const done = (o) => {
     const res = { reply: o.reply || (o.spec ? `Here is ${o.spec.name}.` : ''), spec: o.spec };
     if (o.brief) res.brief = o.brief;
+    if (o.next) res.suggestions = o.next;
     return res;
   };
 
-  let out = extractSpec(await post(key, messages, effort, signal));
+  let stage = '';
+  const progress = (st) => { if (st !== stage) { stage = st; if (onProgress) { try { onProgress(st); } catch { /* UI only */ } } } };
+  progress('thinking');
+  const raw = await post(key, messages, effort, signal, (t) => progress(stageOf(t)));
+  progress('checking');
+  let out = extractSpec(raw);
   let { hard, soft } = check(out);
   if (hard.length || soft.length) {
     // One repair attempt: show the model exactly what the validator and the quality lint found.
@@ -180,7 +286,9 @@ export async function askModel({ chat, schema, currentSpec, signal }) {
       { role: 'user', content: `${note}\nSend a corrected reply with the complete spec.` }];
     const first = out;
     const firstHard = hard;
+    progress('fixing');
     out = extractSpec(await post(key, retry, effort, signal));
+    progress('checking');
     ({ hard, soft } = check(out));
     if (hard.length) {
       // A spec that only had soft problems is still better than a failed repair.
@@ -188,6 +296,7 @@ export async function askModel({ chat, schema, currentSpec, signal }) {
       return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null };
     }
     if (!out.brief && first.brief) out.brief = first.brief;
+    if (!out.next && first.next) out.next = first.next;
   }
   return done(out);
 }

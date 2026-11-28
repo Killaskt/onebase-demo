@@ -13,11 +13,11 @@ const PROMPT = 'Which bowling alley do I score best at?';
 
 async function aboveKeyboard(page, scope, px) {
   await page.waitForTimeout(450); // let the sheet's slide-in finish
-  await page.evaluate((v) => document.documentElement.style.setProperty('--kb', v), `${px}px`);
+  await page.evaluate((v) => { window.__obKeyboardSim = true; document.documentElement.style.setProperty('--kb', v); }, `${px}px`);
   const bottom = await page.locator(`${scope} .composer-wrap`).evaluate((el) => el.getBoundingClientRect().bottom);
   const win = await page.evaluate(() => window.innerHeight);
   expect(win - bottom).toBeGreaterThanOrEqual(px - 1);
-  await page.evaluate(() => document.documentElement.style.removeProperty('--kb'));
+  await page.evaluate(() => { window.__obKeyboardSim = null; document.documentElement.style.removeProperty('--kb'); });
 }
 
 test('new interface chat: multi-line, clear, send, copy, draft survives a render, keyboard inset', async ({ page }) => {
@@ -105,20 +105,101 @@ test('agent sheet in an installed interface: textarea, scripted edit applies, ke
 
   await aboveKeyboard(page, '.sheet.tall', 300);
   // The header stays inside the window with the keyboard up.
-  await page.evaluate(() => document.documentElement.style.setProperty('--kb', '300px'));
+  await page.evaluate(() => { window.__obKeyboardSim = true; document.documentElement.style.setProperty('--kb', '300px'); });
   expect((await sheet.locator('.version-bar').boundingBox()).y).toBeGreaterThanOrEqual(0);
-  await page.evaluate(() => document.documentElement.style.removeProperty('--kb'));
+  await page.evaluate(() => { window.__obKeyboardSim = null; document.documentElement.style.removeProperty('--kb'); });
 
   const chip = sheet.locator('.chip').first();
   const text = (await chip.innerText()).trim();
   await chip.click();
   await expect(sheet.locator('.msg.me .bubble').last()).toHaveText(text);
   await expect(sheet.locator('.msg.them .bubble').last()).toBeVisible({ timeout: 15_000 });
-  await expect(sheet.locator('.msg.them .bubble').last()).not.toHaveClass(/typing/);
+  await expect(sheet.locator('.status')).toHaveCount(0, { timeout: 15_000 });
 
   // Typing a free message still sends with Enter.
   await msg.fill('hello there');
   await msg.press('Enter');
   await expect(sheet.locator('.msg.me .bubble').last()).toHaveText('hello there');
   await expect(sheet.locator('.msg.them').last().getByRole('button', { name: 'Copy message' })).toBeVisible({ timeout: 15_000 });
+});
+
+test('starter ideas: cards on an empty New interface chat, a tap sends the scripted prompt, they vanish', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('[data-act="new"]').first().click();
+  const cards = page.locator('.starter');
+  await expect(cards.first()).toBeVisible();
+  await expect(cards.first()).toContainText('Workout log');
+  expect(await cards.count()).toBeGreaterThanOrEqual(2);
+  await cards.first().click(); // no key: scripted, sends at once
+  await expect(page.locator('.msg.me .bubble')).toHaveText('Build me a workout tracker');
+  await expect(page.locator('.msg.them .bubble').last()).toContainText('Training Log', { timeout: 15_000 });
+  await expect(cards).toHaveCount(0);
+});
+
+test('starter ideas with a key: all six, a tap fills the composer without sending', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
+  await page.goto('/');
+  await page.locator('[data-act="new"]').first().click();
+  await expect(page.locator('.starter')).toHaveCount(6);
+  await page.locator('.starter', { hasText: 'Plant care' }).click();
+  await expect(page.locator(MSG)).toHaveValue(/plants/);
+  await expect(page.locator(MSG)).toBeFocused();
+  await expect(page.locator('.msg.me')).toHaveCount(0);
+});
+
+test('progress line shows while the agent works and is not a message bubble', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('[data-act="new"]').first().click();
+  await page.locator(MSG).fill(PROMPT);
+  await page.locator(MSG).press('Enter');
+  await expect(page.locator('.status .label')).toHaveText('Thinking…');
+  await expect(page.locator('.status')).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('a scripted edit shows the what-changed card and its Undo restores the previous version', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
+  await page.locator('[data-act="drawer"]').click();
+  await page.locator('[data-act="agent-open"]').click();
+  const sheet = page.locator('.sheet.tall');
+  const before = (await sheet.locator('.version-bar .v-text').innerText()).trim();
+  await sheet.locator('.chip', { hasText: 'Add a chart by' }).click();
+  const card = sheet.locator('.changes');
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toContainText('What changed');
+  await expect(card.locator('li').first()).toContainText('added a chart');
+  await expect(sheet.locator('.version-bar .v-text')).not.toHaveText(before);
+  await card.getByRole('button', { name: 'Undo' }).click();
+  await expect(sheet.locator('.msg.them .bubble').last()).toContainText('Undid');
+  await expect(sheet.locator('.version-bar .v-text')).toHaveText(before);
+  // The card is no longer the active one: it shows its version instead of Undo.
+  await expect(card.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await expect(card).toContainText('Version 2');
+});
+
+test('a message with a brief shows the collapsed "How I thought about this" disclosure', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    const id = db.query('SELECT id FROM _ob_interfaces LIMIT 1')[0].id;
+    const chat = [
+      { role: 'user', text: 'Make it better' },
+      { role: 'agent', text: 'Done.', brief: 'For someone who bowls weekly.\n<b>not html</b> & more', suggestions: ['Add a chart of scores', 'Show my best game'] },
+    ];
+    db.run('UPDATE _ob_interfaces SET chat = ? WHERE id = ?', [JSON.stringify(chat), id]);
+    await db.whenSaved();
+  });
+  await page.reload();
+  await page.locator('.tile[data-id]').first().click();
+  await page.locator('[data-act="drawer"]').click();
+  await page.locator('[data-act="agent-open"]').click();
+  const plan = page.locator('.sheet.tall details.plan');
+  await expect(plan.locator('summary')).toHaveText('How I thought about this');
+  await expect(plan).not.toHaveAttribute('open', '');
+  await plan.locator('summary').click();
+  await expect(plan.locator('.plan-body')).toContainText('For someone who bowls weekly.');
+  await expect(plan.locator('.plan-body')).toContainText('<b>not html</b> & more');
+  await expect(page.locator('.sheet.tall .next-chips .chip')).toHaveCount(2);
+  await expect(page.locator('.sheet.tall .msg.them .bubble').last()).not.toContainText('brief');
 });

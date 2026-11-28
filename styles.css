@@ -460,3 +460,29 @@ svg.inline { width: 17px; height: 17px; vertical-align: -3px; color: var(--accen
 .sheet.tall .version-bar { margin: 2px 16px 6px; }
 .sheet.tall .scroll.chat { flex: 1; }
 @media (prefers-color-scheme: dark) { .msg.me .bubble { background: #3d6bdc; } }
+
+/* ---- chat: progress, plan, changes, next steps, starters ---- */
+.status { display: inline-flex; align-items: center; gap: 8px; padding: 6px 2px; color: var(--muted); font-size: 14px; }
+.status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.1); } }
+.plan { max-width: 94%; margin: 0 2px 2px; font-size: 13px; color: var(--muted); }
+.plan summary { cursor: pointer; list-style: none; padding: 4px 0; font-weight: 600; color: var(--faint); }
+.plan summary::-webkit-details-marker { display: none; }
+.plan summary::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 8px 1px 3px; border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
+.plan[open] summary::before { transform: rotate(45deg); }
+.plan ~ .draft { margin-top: 8px; }
+.plan-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; padding: 8px 12px; border-radius: 12px; background: var(--fill); user-select: text; -webkit-user-select: text; }
+.changes { align-self: stretch; margin: 4px 2px 2px; padding: 8px 12px 10px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); font-size: 13.5px; }
+.changes-head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; color: var(--muted); font-size: 12.5px; }
+.changes-head b { color: var(--text); font-size: 13px; }
+.changes-head .link { padding: 4px 0 4px 8px; }
+.changes ul { margin: 2px 0 0; padding-left: 18px; line-height: 1.45; }
+.next-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 2px 2px; }
+.next-chips .chip { white-space: normal; text-align: left; line-height: 1.3; }
+.starters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0; }
+.starter { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 11px 12px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); text-align: left; touch-action: manipulation; min-width: 0; }
+.starter:active { background: var(--fill); }
+.starter-icon { font-size: 22px; line-height: 1.1; }
+.starter b { font-size: 14.5px; }
+.starter span:last-child { font-size: 12.5px; line-height: 1.35; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .status .dot { animation: none; } .plan summary::before { transition: none; } }

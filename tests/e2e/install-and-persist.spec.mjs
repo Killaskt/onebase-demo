@@ -15,7 +15,7 @@ test('create, install, add a row, reload: the row persists', async ({ page }) =>
   await page.locator('[data-act="new"]').first().click();
   const msg = page.locator('form[data-form="chat"] [name="msg"]');
   await msg.fill('Track my car mileage for work trips');
-  await msg.press('Enter');
+  await page.locator('form[data-form="chat"] .send').click();
   await expect(page.locator('.msg.them .bubble').last()).toContainText('Mileage', { timeout: 15_000 });
 
   // Install: bind the "trips" slot to a new table.

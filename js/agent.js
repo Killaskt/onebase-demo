@@ -85,10 +85,16 @@ function reachError(e, timedOut) {
   return new Error(`Couldn't reach Claude: ${msg}. ${hint}`);
 }
 
-async function post(key, messages, effort = 'low') {
+const stopped = () => Object.assign(new Error('Stopped'), { name: 'AbortError' });
+
+async function post(key, messages, effort = 'low', signal = null) {
   if (!/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key contains characters that can\'t be sent. Remove it in the key settings and paste it again.');
+  if (signal && signal.aborted) throw stopped();
   const ctl = new AbortController();
   let timedOut = false;
+  let byUser = false;
+  const onAbort = () => { byUser = true; ctl.abort(); };
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, TIMEOUT_MS);
   let res;
   let body;
@@ -114,9 +120,11 @@ async function post(key, messages, effort = 'low') {
     });
     body = await res.text();
   } catch (e) {
+    if (byUser) throw stopped();
     throw reachError(e, timedOut);
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
   }
   let data = null;
   try { data = JSON.parse(body); } catch { /* not JSON */ }
@@ -133,7 +141,7 @@ async function post(key, messages, effort = 'low') {
 
 // chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, brief?}.
 // New interfaces get a thinking step (the brief), domain recipes and effort 'medium'.
-export async function askModel({ chat, schema, currentSpec }) {
+export async function askModel({ chat, schema, currentSpec, signal }) {
   const key = getKey();
   const isNew = !currentSpec;
   const userText = chat.filter((m) => m.role === 'user').map((m) => m.text).join('\n');
@@ -161,7 +169,7 @@ export async function askModel({ chat, schema, currentSpec }) {
     return res;
   };
 
-  let out = extractSpec(await post(key, messages, effort));
+  let out = extractSpec(await post(key, messages, effort, signal));
   let { hard, soft } = check(out);
   if (hard.length || soft.length) {
     // One repair attempt: show the model exactly what the validator and the quality lint found.
@@ -172,7 +180,7 @@ export async function askModel({ chat, schema, currentSpec }) {
       { role: 'user', content: `${note}\nSend a corrected reply with the complete spec.` }];
     const first = out;
     const firstHard = hard;
-    out = extractSpec(await post(key, retry, effort));
+    out = extractSpec(await post(key, retry, effort, signal));
     ({ hard, soft } = check(out));
     if (hard.length) {
       // A spec that only had soft problems is still better than a failed repair.

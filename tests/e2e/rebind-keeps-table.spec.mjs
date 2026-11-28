@@ -13,7 +13,7 @@ test('an edit that needs a new column extends the bound table instead of re-bind
   await page.locator('[data-act="new"]').first().click();
   const msg = page.locator('form[data-form="chat"] [name="msg"]');
   await msg.fill('Track my car mileage for work trips');
-  await msg.press('Enter');
+  await page.locator('form[data-form="chat"] .send').click();
   await expect(page.locator('.msg.them .bubble').last()).toContainText('Mileage', { timeout: 15_000 });
   await page.locator('[data-act="draft-bind"]').click();
   const sheet = page.locator('.sheet');
@@ -35,7 +35,7 @@ test('an edit that needs a new column extends the bound table instead of re-bind
   await page.locator('[data-act="agent-open"]').click();
   const chat = page.locator('form[data-form="chat"] [name="msg"]');
   await chat.fill('Add a notes field');
-  await chat.press('Enter');
+  await page.locator('form[data-form="chat"] .send').click();
 
   // The bind sheet preselects the existing table and says it will add the column.
   const bind = page.locator('.sheet');

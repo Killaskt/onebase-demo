@@ -200,7 +200,7 @@ function marketScreen() {
       : `<button class="get" data-act="get" data-key="${c.key}">Get</button>`;
     return `<div class="row market-row">${appIcon(s)}
       <span class="item-main"><span class="item-title">${esc(s.name)}</span><span class="item-sub">${esc(s.description)}</span>
-      ${c.spec ? `<span class="item-needs">${esc(needsLine(c.spec))}</span>` : ''}</span>${btn}</div>`;
+      ${c.spec ? `<span class="item-needs">${c.generated ? 'Built by the agent from one short prompt · ' : ''}${esc(needsLine(c.spec))}</span>` : ''}</span>${btn}</div>`;
   }).join('');
   return `<main class="scroll">
     <h1 class="large-title">Marketplace</h1>

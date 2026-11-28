@@ -40,7 +40,7 @@ export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out
   }
   const yn = (b) => (b ? 'yes' : 'no');
   log(`${'prompt'.padEnd(28)} screens  flow  ref  lint  valid  note`);
-  for (const r of rows) log(`${r.prompt.padEnd(28)} ${String(r.screens).padStart(7)}  ${yn(r.flow).padEnd(4)}  ${yn(r.ref).padEnd(3)}  ${String(r.lint).padStart(4)}  ${yn(r.valid).padEnd(5)}  ${r.note}`);
+  for (const r of rows) log(`${r.prompt.slice(0, 28).padEnd(28)} ${String(r.screens).padStart(7)}  ${yn(r.flow).padEnd(4)}  ${yn(r.ref).padEnd(3)}  ${String(r.lint).padStart(4)}  ${yn(r.valid).padEnd(5)}  ${r.note}`);
   const ok = rows.filter((r) => r.valid).length;
   log(`\n${ok}/${rows.length} valid, ${rows.filter((r) => r.valid && r.lint === 0).length} lint-clean. Specs saved in ${outDir}`);
   return rows;

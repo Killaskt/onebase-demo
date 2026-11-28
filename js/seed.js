@@ -1,3 +1,4 @@
+import { GALLERY } from './gallery.js';
 // First-run data and the marketplace catalog. Every interface here is a plain spec.
 import { batch, query } from './db.js';
 
@@ -186,9 +187,7 @@ export const CATALOG = [
       { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen where you log each set, and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },
     ],
   },
-  { key: 'mileage', placeholder: { name: 'Mileage Tracker', icon: '🚗', color: '#6741d9', description: 'Trips, distance and purpose for tax time.' } },
-  { key: 'habits', placeholder: { name: 'Habit Streaks', icon: '🔥', color: '#c2255c', description: 'Daily check-ins with streak counts.' } },
-  { key: 'reading', placeholder: { name: 'Reading List', icon: '📚', color: '#0b7285', description: 'Books finished, with ratings and notes.' } },
+  ...GALLERY,
 ];
 
 // App bookkeeping tables. Created with seed data on first run, or on their own

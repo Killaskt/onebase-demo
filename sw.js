@@ -1,7 +1,7 @@
 // Offline support. Everything the app needs is precached on install.
 // Requests go network-first so a new deploy shows up immediately when online,
 // and fall back to the cache when offline.
-const CACHE = 'onebase-v7';
+const CACHE = 'onebase-v8';
 const FILES = [
   './',
   'index.html',
@@ -16,6 +16,7 @@ const FILES = [
   'js/lock.js',
   'js/recipes.js',
   'js/lint.js',
+  'js/gallery.js',
   'vendor/sql-wasm.js',
   'vendor/sql-wasm.wasm',
   'icons/icon-192.png',

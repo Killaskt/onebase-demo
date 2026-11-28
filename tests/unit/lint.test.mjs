@@ -93,7 +93,7 @@ describe('eval harness (mocked fetch)', () => {
     assert.ok(rows.every((r) => r.valid && r.flow && r.ref && r.lint === 0 && r.screens === 5));
     assert.ok(existsSync(path.join(dir, 'workout.json')));
     assert.equal(JSON.parse(readFileSync(path.join(dir, 'workout.json'), 'utf8')).brief, 'b');
-    assert.match(lines.join('\n'), /8\/8 valid/);
+    assert.match(lines.join('\n'), new RegExp(`${PROMPTS.length}/${PROMPTS.length} valid`));
   });
   test('a failing call is reported, not thrown', async () => {
     globalThis.fetch = async () => new Response('{}', { status: 500 });

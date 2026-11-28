@@ -13,11 +13,11 @@ const PROMPT = 'Which bowling alley do I score best at?';
 
 async function aboveKeyboard(page, scope, px) {
   await page.waitForTimeout(450); // let the sheet's slide-in finish
-  await page.evaluate((v) => document.documentElement.style.setProperty('--kb', v), `${px}px`);
+  await page.evaluate((v) => { window.__obKeyboardSim = true; document.documentElement.style.setProperty('--kb', v); }, `${px}px`);
   const bottom = await page.locator(`${scope} .composer-wrap`).evaluate((el) => el.getBoundingClientRect().bottom);
   const win = await page.evaluate(() => window.innerHeight);
   expect(win - bottom).toBeGreaterThanOrEqual(px - 1);
-  await page.evaluate(() => document.documentElement.style.removeProperty('--kb'));
+  await page.evaluate(() => { window.__obKeyboardSim = null; document.documentElement.style.removeProperty('--kb'); });
 }
 
 test('new interface chat: multi-line, clear, send, copy, draft survives a render, keyboard inset', async ({ page }) => {
@@ -105,9 +105,9 @@ test('agent sheet in an installed interface: textarea, scripted edit applies, ke
 
   await aboveKeyboard(page, '.sheet.tall', 300);
   // The header stays inside the window with the keyboard up.
-  await page.evaluate(() => document.documentElement.style.setProperty('--kb', '300px'));
+  await page.evaluate(() => { window.__obKeyboardSim = true; document.documentElement.style.setProperty('--kb', '300px'); });
   expect((await sheet.locator('.version-bar').boundingBox()).y).toBeGreaterThanOrEqual(0);
-  await page.evaluate(() => document.documentElement.style.removeProperty('--kb'));
+  await page.evaluate(() => { window.__obKeyboardSim = null; document.documentElement.style.removeProperty('--kb'); });
 
   const chip = sheet.locator('.chip').first();
   const text = (await chip.innerText()).trim();

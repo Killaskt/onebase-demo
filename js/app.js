@@ -1209,6 +1209,7 @@ $app.addEventListener('focusin', (e) => {
 });
 const vv = window.visualViewport;
 function syncKeyboard() {
+  if (window.__obKeyboardSim != null) return; // tests simulate a keyboard by setting --kb themselves
   const raw = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
   // A keyboard can only be up while a text field has focus. Small gaps are browser toolbars.
   // (An installed iOS app can keep reporting a gap after the keyboard closes; never keep that.)
@@ -1224,8 +1225,16 @@ function syncKeyboard() {
   if (ae && ae.matches && ae.matches('textarea[name="msg"]')) scrollChatBottom();
 }
 if (vv) { vv.addEventListener('resize', syncKeyboard); vv.addEventListener('scroll', syncKeyboard); }
-$app.addEventListener('focusout', () => setTimeout(syncKeyboard, 50));
-$app.addEventListener('focusin', () => setTimeout(syncKeyboard, 50));
+// iOS does not always fire a viewport event when the keyboard opens a second time, so after any
+// focus change keep re-measuring for a second and a half instead of trusting the events.
+let kbPoll = null;
+function watchKeyboard() {
+  clearInterval(kbPoll);
+  let n = 0;
+  kbPoll = setInterval(() => { syncKeyboard(); if (++n >= 15) clearInterval(kbPoll); }, 100);
+}
+$app.addEventListener('focusout', watchKeyboard);
+$app.addEventListener('focusin', watchKeyboard);
 
 $app.addEventListener('pointerdown', (e) => {
   const tile = e.target.closest('.tile[data-id]');

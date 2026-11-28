@@ -38,7 +38,7 @@ describe('valid specs', () => {
   test('vocabulary constants', () => {
     assert.deepEqual(KINDS, ['date', 'datetime', 'number', 'text', 'ref']);
     assert.deepEqual(AGGS, ['avg', 'max', 'min', 'sum', 'count']);
-    assert.deepEqual(BLOCK_TYPES, ['form', 'stats', 'chart', 'list', 'note', 'button']);
+    assert.deepEqual(BLOCK_TYPES, ['form', 'stats', 'chart', 'list', 'note', 'button', 'filter']);
     assert.deepEqual(BUTTON_STYLES, ['primary', 'secondary', 'link']);
     assert.equal(accessLabel('write'), 'Read & write');
     assert.equal(accessLabel('read'), 'Read only');

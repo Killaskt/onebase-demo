@@ -4,9 +4,10 @@ import {
   NotOwnerError, ExistsError, inspectSqlite, replaceWith,
 } from './db.js';
 import { createWriterLock } from './lock.js';
+import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit } from './spec.js';
-import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow } from './render.js';
+import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
+import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
@@ -238,7 +239,19 @@ function dataScreen() {
     <label class="btn wide file-btn">Restore from a .sqlite file…<input type="file" data-change="restore-file" hidden></label>
     <p class="hint center">Restore replaces everything on this device. A backup of your current data downloads first.</p>
     ${tables}
+    ${gapsCard()}
   </main>`;
+}
+
+function gapsCard() {
+  const gaps = listGaps();
+  if (!gaps.length) return '';
+  return `<section class="block">
+    <div class="table-head"><h3 class="table-name">Things OneBase couldn't do yet</h3><span class="count">${gaps.length}</span></div>
+    <p class="used-by">Requests the agent had to turn down or work around. Kept on this device only.</p>
+    <div class="card">${gaps.slice(0, 50).map((g) => `<div class="row item"><span class="item-main"><span class="item-title">${esc(g.text)}</span><span class="item-sub">${esc(g.iface || '')}${g.at ? ` · ${esc(fmtDate(String(g.at).slice(0, 10)))}` : ''}</span></span></div>`).join('')}</div>
+    <div class="sheet-actions"><button class="btn" data-act="gaps-clear">Clear</button><button class="btn primary" data-act="gaps-copy">Copy list</button></div>
+  </section>`;
 }
 
 function storageCard() {
@@ -373,12 +386,12 @@ function screenStack(iface) {
 const topOf = (stack) => parseEntry(stack[stack.length - 1]);
 
 // Slim bar shown while a flow of this interface is open and the user is elsewhere.
-function activeBar(iface, top) {
+function activeBar(iface, top, aboveTabs = false) {
   let f = null;
   try { f = activeFlow(iface); } catch (e) { console.error(e); }
   if (!f || f.screen === top.id) return { html: '', on: false };
   const dur = f.minutes >= 60 ? `${Math.floor(f.minutes / 60)} h ${f.minutes % 60} min` : `${f.minutes} min`;
-  return { on: true, html: `<button class="active-bar" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
+  return { on: true, html: `<button class="active-bar${aboveTabs ? ' above-tabs' : ''}" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
 }
 
 function ifaceScreen() {
@@ -391,8 +404,16 @@ function ifaceScreen() {
   const head = stack.length > 1
     ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span></div>`
     : `<div class="iface-head">${appIcon(iface.spec)}<h1 class="large-title">${esc(screen.title)}</h1></div>`;
-  const bar = activeBar(iface, top);
-  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''}">${head}${renderScreen(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row })}</main>${bar.html}${edgeTab()}`;
+  const tabs = ifaceTabs(iface, top, stack);
+  const bar = activeBar(iface, top, !!tabs);
+  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''}">${head}${renderScreen(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters })}</main>${bar.html}${tabs || ''}${edgeTab()}`;
+}
+
+// The interface's own bottom tab bar: only on a tab screen at the root of the stack.
+function ifaceTabs(iface, top, stack) {
+  const tabs = tabsOf(iface.spec);
+  if (!tabs.length || stack.length !== 1 || top.row !== null || !tabs.some((t) => t.screen === top.id)) return '';
+  return `<nav class="iface-tabs" aria-label="Tabs">${tabs.map((t) => `<button class="iface-tab ${t.screen === top.id ? 'on' : ''}" data-act="iface-tab" data-screen="${esc(t.screen)}" ${t.screen === top.id ? 'aria-current="page"' : ''}><span class="iface-tab-ico" aria-hidden="true">${esc(t.icon || '●')}</span><span class="iface-tab-label">${esc(t.label)}</span></button>`).join('')}</nav>`;
 }
 
 // The only OneBase control inside an interface. Pulses once, the first time it is ever shown.
@@ -472,7 +493,7 @@ function bindSheet(s) {
       <p class="need-cols">Needs a table with ${need.columns.map((x) => `<span class="kind">${esc(x.kind)}${x.kind === 'ref' ? ` → ${esc(x.to)}` : ''}</span>`).join(' ')}</p>
       <label class="row field"><span class="field-label">Table</span><select data-change="bind-table" data-slot="${esc(need.slot)}">${opts}<option value="__new__" ${choice.table === '__new__' ? 'selected' : ''}>Create new table…</option></select></label>
       ${detail}
-      <p class="access-line">${need.access === 'write' ? 'It can read this table and add rows to it.' : 'It can read this table. It cannot change it.'}</p>
+      <p class="access-line">${need.access === 'write' ? 'It can read this table, add rows, and change or delete them.' : 'It can read this table. It cannot change it.'}</p>
     </div>`;
   }).join('');
   const install = s.mode === 'install';
@@ -560,9 +581,44 @@ function currentSummary() {
   return { tables: tables.length, rows: tables.reduce((n, t) => n + rowCount(t), 0), interfaces: isSeeded() ? loadInterfaces().length : 0 };
 }
 
+// Edit sheet for one row of a list with edit: true. Typed values live in the sheet state so a re-render never loses them.
+function editSheet(s) {
+  const v = state.view;
+  const iface = getIface(v.id);
+  const m = iface ? editFields(iface, s.slot, s.row) : null;
+  if (!m) return `<div class="sheet-head"><div><h2>Row not found</h2><p>It was removed already.</p></div></div><div class="sheet-actions"><button class="btn" data-act="close-sheet">Close</button></div>`;
+  if (s.confirm) {
+    const im = s.impact || { linked: [], total: 0, blocked: false };
+    const lines = im.linked.filter((l) => l.count > 0).map((l) => `<div class="row"><span class="item-main"><span class="item-title">This also deletes ${l.count} linked row${l.count === 1 ? '' : 's'} in ${esc(l.table)}</span></span></div>`).join('');
+    return `<div class="sheet-head"><span class="app-icon" style="background:#d23f31">🗑️</span><div><h2>Delete this row?</h2><p>It is removed from <b>${esc(m.table)}</b>. This can't be undone.</p></div></div>
+      ${lines ? `<div class="card linked">${lines}</div>` : ''}
+      ${im.blocked ? '<p class="error">This interface can only read the linked rows, so it can\'t delete them. Nothing will be deleted.</p>' : ''}
+      ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+      <div class="sheet-actions"><button class="btn" data-act="cancel-delete">Keep it</button><button class="btn danger" data-act="confirm-delete-row" ${im.blocked ? 'disabled' : ''}>Delete</button></div>`;
+  }
+  const input = (f) => {
+    const val = esc(s.values && f.key in s.values ? s.values[f.key] : f.value);
+    const name = esc(f.key);
+    if (f.kind === 'date') return `<input type="date" name="${name}" value="${val}">`;
+    if (f.kind === 'datetime') return `<input type="datetime-local" name="${name}" value="${val}">`;
+    if (f.kind === 'number') return `<input type="number" inputmode="decimal" step="any" name="${name}" value="${val}">`;
+    return `<input type="text" name="${name}" value="${val}" autocomplete="off">`;
+  };
+  return `<div class="sheet-head"><div><h2>Edit ${esc(m.label)}</h2><p>Saved to <b>${esc(m.table)}</b>. Leave a field empty to clear it.</p></div></div>
+    <form class="card form" id="edit-row-form" data-form="edit-row">${m.fields.map((f) => `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input(f)}</label>`).join('')}</form>
+    ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+    <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" type="submit" form="edit-row-form">Save</button></div>
+    <button class="btn wide danger-link" data-act="delete-row">Delete…</button>`;
+}
+
 function sheetHtml() {
   const s = state.sheet;
   if (!s) return '';
+  if (s.kind === 'edit-row') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit ${fresh}" role="dialog" aria-label="Edit row"><div class="grabber"></div>${editSheet(s)}</div>`;
+  }
   if (s.kind === 'drawer') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -630,6 +686,8 @@ function render() {
   if (!refocus && ae && ae.matches && ae.matches('textarea[name="msg"]') && ae.form) {
     refocus = { id: ae.form.dataset.chat, start: ae.selectionStart, end: ae.selectionEnd };
   }
+  const chipScroll = {};
+  $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
   let body;
   if (v && v.type === 'iface') body = ifaceScreen();
   else if (v && v.type === 'new') body = newScreen();
@@ -638,6 +696,7 @@ function render() {
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '');
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
+  if (key === lastKey) $app.querySelectorAll('[data-chips]').forEach((el) => { if (chipScroll[el.dataset.chips]) el.scrollLeft = chipScroll[el.dataset.chips]; });
   const chat = chatScroller();
   const ck = chatId();
   if (chat) {
@@ -729,6 +788,8 @@ function startRequest(v) {
 }
 
 // What an agent message keeps from the model's answer: the plan and the follow-up ideas.
+// Things the user asked for that the vocabulary can't do yet: keep them on the device (My Data).
+const noteGaps = (out, name) => { if (out && out.gaps && out.gaps.length && isWritable()) Promise.resolve(recordGaps(out.gaps, name)).catch((e) => console.error(e)); };
 const extras = (out) => ({ ...(out.brief ? { brief: out.brief } : {}), ...(out.suggestions && out.suggestions.length ? { suggestions: out.suggestions } : {}) });
 
 async function sendNew(text) {
@@ -737,6 +798,7 @@ async function sendNew(text) {
   const ctl = startRequest(v);
   render();
   const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text), ctl.signal, (st) => setStage(v, st));
+  noteGaps(out, (out.spec && out.spec.name) || (v.draft && v.draft.name) || 'New interface');
   if (ctl.signal.aborted || state.view !== v) return;
   v.busy = false;
   v.chat.forEach((m) => { m.draft = false; });
@@ -759,6 +821,7 @@ async function sendIface(text) {
   const ctl = startRequest(v);
   render();
   const out = await ask(text, chat.map(({ role, text: t }) => ({ role, text: t })), iface.spec, () => scriptedEdit(text, iface.spec), ctl.signal, (st) => setStage(v, st));
+  noteGaps(out, iface ? iface.spec.name : 'Interface');
   if (ctl.signal.aborted) return;
   iface = getIface(v.id);
   if (!iface) return;
@@ -1004,6 +1067,67 @@ const actions = {
     v.ruleOpen = null;
     render();
   },
+  // Bottom tab bar: switching tabs replaces the stack.
+  'iface-tab'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    const iface = getIface(v.id);
+    if (!tabsOf(iface.spec).some((t) => t.screen === el.dataset.screen)) return;
+    v.stack = [el.dataset.screen];
+    v.ruleOpen = null;
+    render();
+  },
+  // A filter block's chip or period. The choice lives in the view only.
+  'filter-set'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    const iface = getIface(v.id);
+    const b = blockAt(iface.spec, el.dataset.block);
+    if (!b || b.type !== 'filter') return;
+    const need = iface.spec.needs.find((n) => n.slot === b.slot);
+    const meta = need && need.columns.find((c) => c.key === b.col);
+    if (!meta) return;
+    let val = el.dataset.value || '';
+    if (DATE_KINDS.includes(meta.kind)) { if (!filterPeriods(b).includes(val)) return; } else if (val === '') val = null;
+    (v.filters ||= {})[el.dataset.block] = val;
+    render();
+  },
+  'edit-row'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface' || state.sheet) return;
+    const iface = getIface(v.id);
+    const b = blockAt(iface.spec, el.dataset.block);
+    if (!b || b.type !== 'list' || !b.edit || !iface.bindings[b.slot] || iface.bindings[b.slot].access !== 'write') return;
+    const m = editFields(iface, b.slot, el.dataset.row);
+    if (!m) { toast('That row no longer exists'); render(); return; }
+    state.sheet = { kind: 'edit-row', slot: b.slot, row: m.id, values: Object.fromEntries(m.fields.map((f) => [f.key, f.value])), confirm: false, impact: null, error: null, fresh: true };
+    render();
+  },
+  'delete-row'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'edit-row') return;
+    s.impact = deleteImpact(getIface(state.view.id), s.slot, s.row);
+    s.confirm = true;
+    s.error = null;
+    render();
+  },
+  'cancel-delete'() { const s = state.sheet; if (s && s.kind === 'edit-row') { s.confirm = false; s.error = null; render(); } },
+  'confirm-delete-row'() {
+    const s = state.sheet;
+    const v = state.view;
+    if (!s || s.kind !== 'edit-row' || !s.confirm) return;
+    try {
+      const iface = getIface(v.id);
+      const r = deleteRow(iface, s.slot, s.row, { confirm: true });
+      state.sheet = null;
+      dropGoneRows(iface);
+      toast(`Deleting from ${r.table}…`);
+      whenSaved().then((ok) => { if (ok) toast('Deleted'); else state.toast = null; render(); });
+    } catch (err) {
+      s.error = err.message;
+    }
+    render();
+  },
   // A tapped list row opens its detail screen, which receives the row id.
   'open-row'(el) {
     const v = state.view;
@@ -1043,6 +1167,8 @@ const actions = {
   'take-over'() { state.block = { kind: 'loading' }; render(); writerLock.takeOver(); },
   'persist-ask'() { requestPersistence(true); },
   'a2hs-dismiss'() { try { localStorage.setItem(A2HS_KEY, '1'); } catch { /* private mode */ } render(); },
+  'gaps-copy'() { copyText(gapsAsText()); },
+  async 'gaps-clear'() { await clearGaps(); toast('List cleared'); render(); },
   export() {
     download(exportBytes(), 'onebase.sqlite');
     toast('Exported onebase.sqlite');
@@ -1075,6 +1201,22 @@ const actions = {
     render();
   },
 };
+
+// After a delete: screens opened for a row that no longer exists are popped (with anything above them).
+function dropGoneRows(iface) {
+  const stack = screenStack(iface);
+  for (let i = 0; i < stack.length; i++) {
+    const p = parseEntry(stack[i]);
+    if (!p || p.row === null) continue;
+    const slots = rowSlotsOf(iface.spec, p.id).filter((sl) => iface.bindings[sl]);
+    const gone = slots.length > 0 && slots.every((sl) => {
+      try { return !query(`SELECT 1 AS x FROM ${qi(iface.bindings[sl].table)} WHERE rowid = ?`, [p.row]).length; } catch { return false; }
+    });
+    if (gone) { stack.length = i; break; }
+  }
+  if (!stack.length) stack.push(homeScreenId(iface.spec));
+  state.view.ruleOpen = null;
+}
 
 function goFlowScreen(screenId) {
   const v = state.view;
@@ -1145,6 +1287,20 @@ $app.addEventListener('submit', (e) => {
     state.view.type === 'new' ? sendNew(text) : sendIface(text);
     return;
   }
+  if (kind === 'edit-row') {
+    const s = state.sheet;
+    if (!s || s.kind !== 'edit-row') return;
+    try {
+      const { table } = updateRow(getIface(state.view.id), s.slot, s.row, new FormData(form));
+      state.sheet = null;
+      toast(`Saving to ${table}…`);
+      whenSaved().then((ok) => { if (ok) toast(`Saved to ${table}`); else state.toast = null; render(); });
+    } catch (err) {
+      s.error = err.message;
+    }
+    render();
+    return;
+  }
   try {
     const iface = getIface(state.view.id);
     const top = topOf(screenStack(iface));
@@ -1178,6 +1334,7 @@ $app.addEventListener('input', (e) => {
     syncComposer(el.form);
     return;
   }
+  if (state.sheet && state.sheet.kind === 'edit-row' && el.name && el.closest('form[data-form="edit-row"]')) { state.sheet.values[el.name] = el.value; return; }
   if (el.dataset.input === 'bind-name') state.sheet.choice[el.dataset.slot].newName = el.value;
 });
 
@@ -1204,6 +1361,14 @@ $app.addEventListener('focusin', (e) => {
   if (!e.target.matches || !e.target.matches('textarea[name="msg"]')) return;
   const later = () => { window.scrollTo(0, 0); scrollChatBottom(); };
   later();
+  setTimeout(later, 120);
+  setTimeout(later, 350);
+});
+// In the edit sheet, keep the field being typed in visible above the keyboard.
+$app.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (!el.matches || !el.matches('.sheet.edit input')) return;
+  const later = () => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'center' }); };
   setTimeout(later, 120);
   setTimeout(later, 350);
 });

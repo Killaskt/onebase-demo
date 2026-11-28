@@ -101,7 +101,27 @@ describe('scriptedSuggestions and scriptedEdit', () => {
     const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Training Log').spec;
     const out = scriptedEdit('Make the chart a bar chart', spec);
     assert.equal(out.spec.screens[3].id, 'progress');
-    assert.equal(out.spec.screens[3].blocks[0].kind, 'bar');
+    assert.equal(out.spec.screens[3].blocks.find((b) => b.type === 'chart').kind, 'bar');
+  });
+  test('the workout session uses tabs, a filter, range and edit, and explain mentions the tab bar', () => {
+    const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Training Log').spec;
+    assert.deepEqual(spec.tabs.map((t) => t.screen), ['home', 'history', 'progress']);
+    const bs = allBlocks(spec).map((x) => x.block);
+    assert.ok(bs.some((b) => b.type === 'filter') && bs.some((b) => b.range) && bs.some((b) => b.edit));
+    const out = scriptedEdit('What does this interface do?', spec);
+    assert.match(out.reply, /tab bar at the bottom switches between Training, History, Progress/);
+    assert.match(out.reply, /period filter/);
+    assert.equal(out.spec, undefined);
+    assert.doesNotMatch(scriptedEdit('Add a notes field', spec).reply, /undefined/);
+    for (const chip of scriptedSuggestions(spec)) {
+      const r = scriptedEdit(chip, spec);
+      assert.ok(r.reply && !/undefined/.test(r.reply), chip);
+      if (r.spec) assert.deepEqual(validateSpec(r.spec), [], chip);
+    }
+  });
+  test('explain says nothing about tabs when there are none', () => {
+    const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Mileage Tracker').spec;
+    assert.doesNotMatch(scriptedEdit('What does this interface do?', spec).reply, /tab bar/);
   });
   test('free-text edits match by keyword', () => {
     const out = scriptedEdit('add the lowest score', SCRIPTED_NEW[0].spec);

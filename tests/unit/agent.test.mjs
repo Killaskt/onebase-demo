@@ -94,7 +94,16 @@ describe('system prompt', () => {
     await ask();
     const sys = calls[0].body.system;
     for (const word of ['"screens"', '"button"', '"then"', 'reachable', 'primary', 'Training Log', 'sessions', '<brief>', 'datetime', '"flow"', '"scope"', '"open"']) assert.ok(sys.includes(word), word);
-    assert.match(sys, /single screen only/);
+    assert.doesNotMatch(sys, /single screen only/);
+  });
+  test('teaches tabs, where, range, filter and edit, and what to steer toward', async () => {
+    mockFetch(textReply('Sure.'));
+    await ask();
+    const sys = calls[0].body.system;
+    for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>', 'link buttons on home']) assert.ok(sys.includes(word), word);
+    assert.match(sys, /3 or more top-level destinations/);
+    assert.ok(sys.length < 11800, `system prompt is ${sys.length} chars`);
+    assert.doesNotMatch(sys, /tab bars? (is|are) not|cannot (filter|edit)/i);
   });
   test('its worked example is a valid spec', async () => {
     mockFetch(textReply('Sure.'));
@@ -117,11 +126,12 @@ describe('new interfaces: brief, recipes, effort, lint repair', () => {
   const GOOD = { // validates and lints clean
     name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
     screens: [
-      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }, { type: 'button', label: 'All', to: 'all', style: 'link' }, { type: 'button', label: 'Progress', to: 'prog', style: 'link' }] },
+      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }] },
       { id: 'add', title: 'Add', blocks: [{ type: 'form', slot: 'trips', then: 'back', fields: [{ col: 'date' }, { col: 'miles' }] }] },
-      { id: 'all', title: 'All', blocks: [{ type: 'list', slot: 'trips', rule: true, cols: { title: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50 }] },
+      { id: 'all', title: 'All', blocks: [{ type: 'filter', slot: 'trips', col: 'date', periods: ['month', 'all'] }, { type: 'list', slot: 'trips', rule: true, edit: true, cols: { title: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50 }] },
       { id: 'prog', title: 'Progress', blocks: [{ type: 'chart', slot: 'trips', kind: 'line', x: 'date', y: 'miles' }] },
     ],
+    tabs: [{ screen: 'home', label: 'Home', icon: '🏠' }, { screen: 'all', label: 'All', icon: '🕘' }, { screen: 'prog', label: 'Progress', icon: '📈' }],
   };
   test('a new interface runs at medium effort and gets the checklist and matching recipe in the last user message', async () => {
     mockFetch(textReply('Sure.'));
@@ -185,7 +195,7 @@ describe('new interfaces: brief, recipes, effort, lint repair', () => {
 describe('response parsing', () => {
   test('a question-only answer returns the text and no spec', async () => {
     mockFetch(textReply('You have one table.'));
-    assert.deepEqual(await ask('What tables do I have?'), { reply: 'You have one table.', spec: null });
+    assert.deepEqual(await ask('What tables do I have?'), { reply: 'You have one table.', spec: null, gaps: [] });
   });
   test('a fenced JSON spec is extracted and the fence removed from the reply', async () => {
     mockFetch(textReply(fenced(SPEC, 'Built Mileage.')));
@@ -207,7 +217,7 @@ describe('response parsing', () => {
     assert.equal(last.role, 'user');
     assert.match(last.content, /rejected by the validator/);
     assert.match(last.content, /type must be one of/);
-    assert.deepEqual(out, { reply: 'Fixed.', spec: SPEC });
+    assert.deepEqual(out, { reply: 'Fixed.', spec: SPEC, gaps: [] });
   });
   test('broken JSON twice gives up with a readable message and no spec', async () => {
     mockFetch(textReply('Oops\n```json\n{not json\n```'));
@@ -446,6 +456,48 @@ describe('progress stages', () => {
   });
 });
 
+describe('gaps', () => {
+  test('<gaps> lines are returned and the tag never reaches the reply', async () => {
+    mockFetch(textReply(`Built it.\n<gaps>\n- A chart of two columns added together\n2. Push notifications\n</gaps>\n<next>\nAdd a chart\n</next>\n${fenced(SPEC, '')}`));
+    const out = await ask();
+    assert.equal(out.reply, 'Built it.');
+    assert.deepEqual(out.gaps, ['A chart of two columns added together', 'Push notifications']);
+    assert.deepEqual(out.suggestions, ['Add a chart']);
+    assert.deepEqual(out.spec, SPEC);
+    assert.ok(!/gaps/i.test(out.reply));
+  });
+  test('a missing <gaps> gives an empty list', async () => {
+    mockFetch(textReply(fenced(SPEC, 'Built it.')));
+    const out = await ask();
+    assert.deepEqual(out.gaps, []);
+    assert.equal(out.reply, 'Built it.');
+  });
+  test('an unclosed <gaps> is removed from the reply and its lines are kept', async () => {
+    mockFetch(textReply(`Done.\n<gaps>\nVoice input\n${fenced(SPEC, '')}`));
+    const out = await ask();
+    assert.deepEqual(out.gaps, ['Voice input']);
+    assert.equal(out.reply, 'Done.');
+    assert.deepEqual(out.spec, SPEC);
+    mockFetch(textReply('Hi.\n<gaps>\nSync across devices'));
+    const q = await ask('hi');
+    assert.equal(q.reply, 'Hi.');
+    assert.deepEqual(q.gaps, ['Sync across devices']);
+  });
+  test('an empty <gaps> and long or repeated lines are tidied', async () => {
+    mockFetch(textReply('Hi.\n<gaps></gaps>'));
+    assert.deepEqual((await ask('hi')).gaps, []);
+    mockFetch(textReply(`Hi.\n<gaps>\n${'x'.repeat(300)}\nSame\nSame\n</gaps>`));
+    const g = (await ask('hi')).gaps;
+    assert.equal(g.length, 2);
+    assert.equal(g[0].length, 200);
+  });
+  test('gaps survive a repair round', async () => {
+    const bad = { ...SPEC, blocks: [{ type: 'map', slot: 'trips' }] };
+    mockFetch(textReply(`<gaps>\nOffline maps\n</gaps>\n${fenced(bad)}`), textReply(fenced(SPEC, 'Fixed.')));
+    assert.deepEqual((await ask()).gaps, ['Offline maps']);
+  });
+});
+
 describe('next steps and the brief', () => {
   test('<next> lines become suggestions and the tag never reaches the reply', async () => {
     mockFetch(textReply(`Built it.\n<next>\n- Add a notes field to each set\n2. Show total minutes per week\n• “Chart weight over time”\n\n</next>\n${'```json'}\n${JSON.stringify(SPEC)}\n${'```'}`));
@@ -465,9 +517,9 @@ describe('next steps and the brief', () => {
     mockFetch(textReply('Hi.\n<next>\na\nb\nc\nd\ne\nf\n</next>'));
     assert.equal((await ask('hi')).suggestions.length, 4);
     mockFetch(textReply('Hi.\n<next></next>'));
-    assert.deepEqual(await ask('hi'), { reply: 'Hi.', spec: null });
+    assert.deepEqual(await ask('hi'), { reply: 'Hi.', spec: null, gaps: [] });
     mockFetch(textReply('Hi.'));
-    assert.deepEqual(await ask('hi'), { reply: 'Hi.', spec: null });
+    assert.deepEqual(await ask('hi'), { reply: 'Hi.', spec: null, gaps: [] });
   });
   test('an unclosed <next> tag is removed rather than shown', async () => {
     mockFetch(textReply('Hi there.\n<next>\nAdd more'));

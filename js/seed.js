@@ -1,6 +1,7 @@
 import { GALLERY } from './gallery.js';
 // First-run data and the marketplace catalog. Every interface here is a plain spec.
 import { batch, query } from './db.js';
+import { GAPS_SQL } from './gaps.js';
 
 function daysAgo(n) {
   const d = new Date();
@@ -101,7 +102,7 @@ const expenseLog = {
 
 // Sessions-based worked example (also the one in the agent prompt): a workout is a
 // session (a flow with Start/Finish) that holds many sets. Uses datetime, ref, flow,
-// scope and list "open", so it only validates with the slice 2 vocabulary.
+// scope and list "open", plus the slice 3 vocabulary: tabs, range, filter and edit.
 export const trainingLog = {
   name: 'Training Log',
   icon: '🏋️',
@@ -124,13 +125,16 @@ export const trainingLog = {
         { key: 'weight', kind: 'number', label: 'Weight' },
       ] },
   ],
+  tabs: [
+    { screen: 'home', label: 'Training', icon: '🏋️' },
+    { screen: 'history', label: 'History', icon: '🕘' },
+    { screen: 'progress', label: 'Progress', icon: '📈' },
+  ],
   screens: [
     { id: 'home', title: 'Training', blocks: [
-      { type: 'stats', slot: 'sessions', items: [{ label: 'Workouts', agg: 'count' }] },
-      { type: 'stats', slot: 'sets', items: [{ label: 'Sets', agg: 'count' }, { label: 'Best weight', agg: 'max', col: 'weight' }] },
+      { type: 'stats', slot: 'sessions', range: { col: 'started_at', period: 'week' }, items: [{ label: 'Workouts this week', agg: 'count' }] },
+      { type: 'stats', slot: 'sets', range: { col: 'at', period: 'week' }, items: [{ label: 'Sets this week', agg: 'count' }, { label: 'Best weight this week', agg: 'max', col: 'weight' }] },
       { type: 'button', label: 'Start workout', action: 'start', slot: 'sessions', style: 'primary' },
-      { type: 'button', label: 'History', to: 'history', style: 'link' },
-      { type: 'button', label: 'Progress', to: 'progress', style: 'link' },
       { type: 'list', slot: 'sessions', title: 'Recent workouts', cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 3, open: 'session_detail' },
     ] },
     { id: 'active', title: 'Workout', blocks: [
@@ -140,19 +144,21 @@ export const trainingLog = {
         { col: 'weight', label: 'Weight', min: 0, step: 0.5 },
         { col: 'at', label: 'Time' },
       ] },
-      { type: 'list', slot: 'sets', title: 'This workout', scope: 'open', cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'desc' }, limit: 50 },
+      { type: 'list', slot: 'sets', title: 'This workout', scope: 'open', edit: true, cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'desc' }, limit: 50 },
       { type: 'button', label: 'Finish workout', action: 'finish', slot: 'sessions', style: 'primary' },
     ] },
     { id: 'history', title: 'History', blocks: [
-      { type: 'list', slot: 'sessions', title: 'All workouts', rule: true, cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 50, open: 'session_detail' },
+      { type: 'filter', slot: 'sessions', col: 'started_at', periods: ['week', 'month', 'year', 'all'] },
+      { type: 'list', slot: 'sessions', title: 'All workouts', rule: true, edit: true, cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 50, open: 'session_detail' },
     ] },
     { id: 'progress', title: 'Progress', blocks: [
+      { type: 'filter', slot: 'sets', col: 'at', periods: ['month', 'year', 'all'] },
       { type: 'chart', slot: 'sets', title: 'Weight over time', kind: 'line', x: 'at', y: 'weight' },
       { type: 'chart', slot: 'sets', title: 'Sets by exercise', kind: 'bar', x: 'exercise', groupBy: 'value', agg: 'count' },
     ] },
     { id: 'session_detail', title: 'Workout', blocks: [
       { type: 'stats', slot: 'sets', scope: 'row', items: [{ label: 'Sets', agg: 'count' }, { label: 'Top weight', agg: 'max', col: 'weight' }] },
-      { type: 'list', slot: 'sets', title: 'Sets', scope: 'row', cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'asc' }, limit: 100 },
+      { type: 'list', slot: 'sets', title: 'Sets', scope: 'row', edit: true, cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'asc' }, limit: 100 },
     ] },
   ],
 };
@@ -195,6 +201,7 @@ export const CATALOG = [
 const META = [
   'CREATE TABLE IF NOT EXISTS _ob_interfaces (id TEXT PRIMARY KEY, spec TEXT, bindings TEXT, chat TEXT, position INTEGER, source TEXT)',
   'CREATE TABLE IF NOT EXISTS _ob_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, iface TEXT, spec TEXT, note TEXT, at TEXT)',
+  GAPS_SQL,
 ];
 export const META_SQL = META;
 

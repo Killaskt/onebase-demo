@@ -13,7 +13,7 @@ const $app = document.getElementById('app');
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const rowsText = (n) => `${n} row${n === 1 ? '' : 's'}`;
 // block: a full-screen state that replaces the app (loading, read error, other tab).
-const state = { tab: 'home', view: null, sheet: null, toast: null, block: { kind: 'loading' }, storage: { supported: false, persisted: null } };
+const state = { drafts: {}, tab: 'home', view: null, sheet: null, toast: null, block: { kind: 'loading' }, storage: { supported: false, persisted: null } };
 
 // ---------- interface store (bookkeeping tables in the same database) ----------
 
@@ -75,6 +75,12 @@ const ICON = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   chev: svg('<path d="M9 5l7 7-7 7"/>', 'class="chev"'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  copy: svg('<rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>'),
+  edit: svg('<path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/>'),
+  retry: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>'),
+  send: svg('<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>', 'stroke-width="2.4"'),
+  stop: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>',
+  down: svg('<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>', 'stroke-width="2.2"'),
   lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 'class="sm"'),
 };
 
@@ -251,9 +257,22 @@ function privacyNote() {
   return `<p class="privacy">${ICON.lock}<span>The agent sees your table and column names and what you type here. It never sees your rows. ${getKey() ? 'Live model.' : 'No API key set: scripted examples.'}</span></p>`;
 }
 
+const WELCOME = 'Describe the interface you want. I\'ll write a spec for it, then you choose which of your tables it can use.';
+
+function msgActions(m, i, chat) {
+  const v = state.view;
+  const lastUser = chat.map((x) => x.role).lastIndexOf('user');
+  const btn = (act, icon, label, text = '') => `<button class="act" type="button" data-act="${act}" data-i="${i}" data-keepfocus aria-label="${label}">${icon}${text ? `<span>${text}</span>` : ''}</button>`;
+  const copy = btn('copy', ICON.copy, 'Copy message');
+  if (m.role === 'user') return `<div class="msg-actions">${i === lastUser && !v.busy ? btn('edit-last', ICON.edit, 'Edit message', 'Edit') : ''}${copy}</div>`;
+  const retry = m.error && i === chat.length - 1 && !v.busy ? btn('retry', ICON.retry, 'Try again', 'Try again') : '';
+  return `<div class="msg-actions">${copy}${retry}</div>`;
+}
+
 function bubbles(chat) {
-  return chat.map((m) => `<div class="msg ${m.role === 'user' ? 'me' : 'them'}"><div class="bubble">${esc(m.text)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>
-    ${m.draft ? draftCard(state.view.draft) : ''}</div>`).join('');
+  return chat.map((m, i) => `<div class="msg ${m.role === 'user' ? 'me' : 'them'}"><div class="bubble">${esc(m.text)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>
+    ${msgActions(m, i, chat)}${m.draft ? draftCard(state.view.draft) : ''}</div>`).join('') +
+    (state.view.stopped && !state.view.busy ? '<p class="stopped">Stopped.</p>' : '');
 }
 
 function draftCard(spec) {
@@ -264,11 +283,17 @@ function draftCard(spec) {
   </div>`;
 }
 
-function composer(chips, placeholder, busy) {
+function composer(id, chips, placeholder, busy) {
+  const draft = state.drafts[id] || '';
   return `<div class="composer-wrap">
+    <button class="to-latest" type="button" data-act="to-latest" data-keepfocus aria-label="Scroll to latest" hidden>${ICON.down}</button>
     ${chips.length ? `<div class="chips">${chips.map((c) => `<button class="chip" data-act="chip" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
-    <form class="composer" data-form="chat"><input name="msg" type="text" placeholder="${esc(placeholder)}" autocomplete="off" ${busy ? 'disabled' : ''}>
-    <button class="send" type="submit" aria-label="Send" ${busy ? 'disabled' : ''}>↑</button></form>
+    <form class="composer" data-form="chat" data-chat="${esc(id)}">
+      <div class="field"><textarea name="msg" rows="1" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="sentences" enterkeyhint="send">${esc(draft)}</textarea>
+      <button class="clear" type="button" data-act="clear-draft" data-keepfocus aria-label="Clear message" ${draft ? '' : 'hidden'}>${ICON.close}</button></div>
+      ${busy ? `<button class="send stop" type="button" data-act="stop" data-keepfocus aria-label="Stop">${ICON.stop}</button>`
+        : `<button class="send" type="submit" data-keepfocus aria-label="Send" ${draft.trim() ? '' : 'disabled'}>${ICON.send}</button>`}
+    </form>
   </div>`;
 }
 
@@ -279,10 +304,10 @@ function newScreen() {
   return `<div class="navbar"><button class="nav-back" data-act="back">${ICON.back}Home</button><span class="nav-title">New interface</span><span class="nav-spacer"></span></div>
   <main class="scroll chat">
     ${privacyNote()}
-    <div class="msg them"><div class="bubble">Describe the interface you want. I'll write a spec for it, then you choose which of your tables it can use.</div></div>
+    <div class="msg them"><div class="bubble">${esc(WELCOME)}</div><div class="msg-actions"><button class="act" type="button" data-act="copy" data-i="w" data-keepfocus aria-label="Copy message">${ICON.copy}</button></div></div>
     ${bubbles(v.chat)}${v.busy ? typing : ''}
   </main>
-  ${composer(v.draft || getKey() ? [] : SCRIPTED_NEW.map((s) => s.prompt), 'Describe an interface…', v.busy)}`;
+  ${composer('new', v.draft || getKey() ? [] : SCRIPTED_NEW.map((s) => s.prompt), 'Describe an interface…', v.busy)}`;
 }
 
 // The open interface's screen stack, reset to home when its top screen no longer exists
@@ -357,7 +382,7 @@ function agentSheet(s) {
   <div class="version-bar"><span class="v-text"><b>Version ${vs.length}</b> · ${esc(last ? last.note : '')}</span>
     <button class="link" data-act="undo" ${vs.length < 2 ? 'disabled' : ''}>Undo</button><button class="link" data-act="history">History</button></div>
   <main class="scroll chat">${privacyNote()}${bubbles(iface.chat)}${v.busy ? typing : ''}</main>
-  ${composer(getKey() ? [] : scriptedSuggestions(iface.spec), 'Ask about it or request a change…', v.busy)}`;
+  ${composer(s.id, getKey() ? [] : scriptedSuggestions(iface.spec), 'Ask about it or request a change…', v.busy)}`;
 }
 
 // ---------- sheets ----------
@@ -511,6 +536,35 @@ function sheetHtml() {
 // ---------- render ----------
 
 let lastKey = '';
+let lastChatKey = null;
+let forceBottom = false;
+let pendingFocus = null;
+const chatScroller = () => $app.querySelector('.scroll.chat');
+const gap = (el) => el.scrollHeight - el.scrollTop - el.clientHeight;
+function autosize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight, 142)}px`;
+}
+function syncComposer(form) {
+  const ta = form.querySelector('textarea');
+  const has = ta.value.length > 0;
+  const clear = form.querySelector('.clear');
+  if (clear) clear.hidden = !has;
+  const send = form.querySelector('.send:not(.stop)');
+  if (send) send.disabled = !ta.value.trim();
+  autosize(ta);
+}
+function updateToLatest() {
+  const sc = chatScroller();
+  const b = $app.querySelector('.to-latest');
+  if (sc && b) b.hidden = gap(sc) <= 200;
+}
+function scrollChatBottom() {
+  const sc = chatScroller();
+  if (sc) { sc.scrollTop = sc.scrollHeight; updateToLatest(); }
+}
+const chatId = () => (state.sheet && state.sheet.kind === 'agent' ? state.sheet.id : state.view && state.view.type === 'new' ? 'new' : null);
+
 function render() {
   if (state.block) {
     $app.innerHTML = blockScreen();
@@ -521,6 +575,14 @@ function render() {
   const key = v ? `${v.type}:${v.id || ''}:${v.stack ? v.stack[v.stack.length - 1] : ''}` : `tab:${state.tab}`;
   const old = $app.querySelector('.scroll:not(.chat)');
   const keep = old && key === lastKey ? old.scrollTop : 0;
+  const oldChat = chatScroller();
+  const prev = oldChat ? { top: oldChat.scrollTop, near: gap(oldChat) < 80 } : null;
+  const ae = document.activeElement;
+  let refocus = pendingFocus;
+  pendingFocus = null;
+  if (!refocus && ae && ae.matches && ae.matches('textarea[name="msg"]') && ae.form) {
+    refocus = { id: ae.form.dataset.chat, start: ae.selectionStart, end: ae.selectionEnd };
+  }
   let body;
   if (v && v.type === 'iface') body = ifaceScreen();
   else if (v && v.type === 'new') body = newScreen();
@@ -529,10 +591,54 @@ function render() {
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '');
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
-  const chat = $app.querySelector('.scroll.chat');
-  if (chat) chat.scrollTop = chat.scrollHeight;
+  const chat = chatScroller();
+  const ck = chatId();
+  if (chat) {
+    if (forceBottom || !prev || lastChatKey !== ck || prev.near) chat.scrollTop = chat.scrollHeight;
+    else chat.scrollTop = prev.top;
+  }
+  forceBottom = false;
+  lastChatKey = chat ? ck : null;
+  const ta = $app.querySelector('textarea[name="msg"]');
+  if (ta) {
+    syncComposer(ta.form);
+    if (refocus && refocus.id === ck) {
+      ta.focus({ preventScroll: true });
+      const n = ta.value.length;
+      const has = typeof refocus.start === 'number';
+      ta.setSelectionRange(has ? Math.min(refocus.start, n) : n, has ? Math.min(refocus.end, n) : n);
+    }
+  }
+  updateToLatest();
   lastKey = key;
   syncUi();
+}
+
+function currentChat() {
+  const v = state.view;
+  if (state.sheet && state.sheet.kind === 'agent') { const i = getIface(state.sheet.id); return i ? i.chat : []; }
+  return v && v.type === 'new' ? v.chat : [];
+}
+
+async function copyText(text) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { /* fall back below */ }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+  }
+  toast(ok ? 'Copied' : 'Couldn\'t copy');
+  // Show it without a full render, so a text selection in the chat is left alone.
+  let t = $app.querySelector('.toast');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; $app.appendChild(t); }
+  t.textContent = state.toast;
 }
 
 let toastTimer;
@@ -544,29 +650,43 @@ function toast(text) {
 
 // ---------- agent flows ----------
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const STOPPED = { aborted: true };
+const abortableWait = (ms, signal) => new Promise((resolve) => {
+  const t = setTimeout(resolve, ms);
+  signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+});
 
-async function ask(text, chat, currentSpec, scripted) {
+async function ask(text, chat, currentSpec, scripted, signal) {
   if (getKey()) {
     try {
-      return await askModel({ chat, schema: schemaSummary(), currentSpec });
+      return await askModel({ chat, schema: schemaSummary(), currentSpec, signal });
     } catch (e) {
+      if (e && e.name === 'AbortError') return STOPPED;
       // Show what actually went wrong. Scripted replies are only for when no key is set.
       console.error('model call failed', e);
-      return { reply: e instanceof TypeError ? `Something went wrong talking to Claude: ${e.message}` : e.message, spec: null };
+      return { reply: e instanceof TypeError ? `Something went wrong talking to Claude: ${e.message}` : e.message, spec: null, error: true };
     }
   }
-  await wait(650);
-  return scripted();
+  await abortableWait(650, signal);
+  return signal.aborted ? STOPPED : scripted();
+}
+
+// A request being stopped by the user: the reply (if any) is dropped, nothing is applied.
+function startRequest(v) {
+  v.ctl = new AbortController();
+  v.busy = true;
+  v.stopped = false;
+  forceBottom = true;
+  return v.ctl;
 }
 
 async function sendNew(text) {
   const v = state.view;
   v.chat.push({ role: 'user', text });
-  v.busy = true;
+  const ctl = startRequest(v);
   render();
-  const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text));
-  if (state.view !== v) return;
+  const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text), ctl.signal);
+  if (ctl.signal.aborted || state.view !== v) return;
   v.busy = false;
   v.chat.forEach((m) => { m.draft = false; });
   const errs = out.spec ? validateSpec(out.spec) : [];
@@ -574,7 +694,7 @@ async function sendNew(text) {
     v.draft = out.spec;
     v.chat.push({ role: 'agent', text: out.reply, draft: true });
   } else {
-    v.chat.push({ role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, draft: !!v.draft && !out.spec && false });
+    v.chat.push({ role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, draft: !!v.draft && !out.spec && false, ...(out.error || errs.length ? { error: true } : {}) });
     if (v.draft) v.chat[v.chat.length - 1].draft = true;
   }
   render();
@@ -585,17 +705,20 @@ async function sendIface(text) {
   let iface = getIface(v.id);
   const chat = [...iface.chat, { role: 'user', text }];
   saveChat(iface.id, chat);
-  v.busy = true;
+  const ctl = startRequest(v);
   render();
-  const out = await ask(text, chat.map(({ role, text: t }) => ({ role, text: t })), iface.spec, () => scriptedEdit(text, iface.spec));
+  const out = await ask(text, chat.map(({ role, text: t }) => ({ role, text: t })), iface.spec, () => scriptedEdit(text, iface.spec), ctl.signal);
+  if (ctl.signal.aborted) return;
   iface = getIface(v.id);
   if (!iface) return;
   v.busy = false;
   const msg = { role: 'agent', text: out.reply };
+  if (out.error) msg.error = true;
   if (out.spec) {
     const errs = validateSpec(out.spec);
     if (errs.length) {
       msg.text = `I couldn't apply that (${errs[0]})`;
+      msg.error = true;
     } else if (JSON.stringify(out.spec) !== JSON.stringify(iface.spec)) {
       const note = out.note || (text.length > 44 ? `${text.slice(0, 43)}…` : text);
       const r = reconcile(out.spec, iface.bindings);
@@ -650,7 +773,46 @@ const actions = {
     state.sheet = { kind: 'drawer', id: state.view.id, fresh: true };
     render();
   },
-  'agent-open'() { state.sheet = { kind: 'agent', id: state.view.id, fresh: true }; render(); },
+  'agent-open'() { state.view.stopped = false; state.sheet = { kind: 'agent', id: state.view.id, fresh: true }; render(); },
+  stop() {
+    const v = state.view;
+    if (!v || !v.busy || !v.ctl) return;
+    v.ctl.abort();
+    v.busy = false;
+    v.stopped = true;
+    forceBottom = true;
+    render();
+  },
+  copy(el) { const m = el.dataset.i === 'w' ? WELCOME : (currentChat()[Number(el.dataset.i)] || {}).text; if (m) copyText(m); },
+  'edit-last'() {
+    const id = chatId();
+    const chat = currentChat();
+    const i = chat.map((x) => x.role).lastIndexOf('user');
+    if (i < 0 || state.view.busy) return;
+    state.drafts[id] = chat[i].text;
+    pendingFocus = { id };
+    render();
+  },
+  retry() {
+    const v = state.view;
+    const chat = currentChat();
+    const last = chat[chat.length - 1];
+    if (v.busy || !last || !last.error) return;
+    const rest = chat.slice(0, -1);
+    const u = rest.length && rest[rest.length - 1].role === 'user' ? rest.pop() : null;
+    if (!u) return;
+    if (v.type === 'new') v.chat = rest; else saveChat(v.id, rest);
+    v.type === 'new' ? sendNew(u.text) : sendIface(u.text);
+  },
+  'clear-draft'(el) {
+    const form = el.closest('form');
+    const ta = form.querySelector('textarea');
+    ta.value = '';
+    state.drafts[form.dataset.chat] = '';
+    syncComposer(form);
+    ta.focus({ preventScroll: true });
+  },
+  'to-latest'() { const sc = chatScroller(); if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
   new() { state.view = { type: 'new', chat: [], draft: null, busy: false }; render(); },
   chip(el) { if (state.view.busy) return; state.view.type === 'new' ? sendNew(el.dataset.text) : sendIface(el.dataset.text); },
   key() { state.sheet = { kind: 'key', fresh: true }; render(); },
@@ -907,6 +1069,7 @@ $app.addEventListener('submit', (e) => {
   if (kind === 'chat') {
     const text = new FormData(form).get('msg').trim();
     if (!text || state.view.busy) return;
+    state.drafts[form.dataset.chat] = '';
     state.view.type === 'new' ? sendNew(text) : sendIface(text);
     return;
   }
@@ -938,12 +1101,54 @@ $app.addEventListener('change', (e) => {
 
 $app.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.matches('textarea[name="msg"]')) {
+    state.drafts[el.form.dataset.chat] = el.value;
+    syncComposer(el.form);
+    return;
+  }
   if (el.dataset.input === 'bind-name') state.sheet.choice[el.dataset.slot].newName = el.value;
 });
 
 // Long-press (or right-click) an interface tile for its menu.
 let pressTimer = null;
 const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
+// Enter sends on a desktop keyboard; on touch devices it is a newline and the button sends.
+$app.addEventListener('keydown', (e) => {
+  const el = e.target;
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229 || !el.matches || !el.matches('textarea[name="msg"]')) return;
+  if (matchMedia('(pointer: coarse)').matches) return;
+  e.preventDefault();
+  if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+});
+
+// Tapping Send, Clear, Copy ... must not take focus (and the keyboard) away from the message box.
+$app.addEventListener('mousedown', (e) => { if (e.target.closest('[data-keepfocus]')) e.preventDefault(); });
+
+// The message list is a scroller; scroll events don't bubble, so listen in the capture phase.
+$app.addEventListener('scroll', (e) => { if (e.target.classList && e.target.classList.contains('chat')) updateToLatest(); }, true);
+
+// Keep the message box above the on-screen keyboard (iOS standalone PWA, Safari, Android).
+$app.addEventListener('focusin', (e) => {
+  if (!e.target.matches || !e.target.matches('textarea[name="msg"]')) return;
+  const later = () => { window.scrollTo(0, 0); scrollChatBottom(); };
+  later();
+  setTimeout(later, 120);
+  setTimeout(later, 350);
+});
+const vv = window.visualViewport;
+function syncKeyboard() {
+  const raw = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+  const kb = raw < 60 ? 0 : raw; // small gaps are browser toolbars, not a keyboard
+  const root = document.documentElement;
+  root.style.setProperty('--kb', `${kb}px`);
+  root.toggleAttribute('data-kb', kb > 0);
+  root.toggleAttribute('data-tight', kb > 0 && vv.height < 560);
+  if (vv && vv.offsetTop) window.scrollTo(0, 0);
+  const ae = document.activeElement;
+  if (ae && ae.matches && ae.matches('textarea[name="msg"]')) scrollChatBottom();
+}
+if (vv) { vv.addEventListener('resize', syncKeyboard); vv.addEventListener('scroll', syncKeyboard); }
+
 $app.addEventListener('pointerdown', (e) => {
   const tile = e.target.closest('.tile[data-id]');
   if (!tile) return;

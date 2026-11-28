@@ -273,3 +273,23 @@ describe('error mapping', () => {
     assert.equal(signal.aborted, true);
   });
 });
+
+describe('stopping a request', () => {
+  const hang = () => (url, init) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })));
+  });
+  test('aborting the signal rejects with an AbortError, not a "couldn\'t reach" failure', async () => {
+    mockFetch(hang());
+    const ctl = new AbortController();
+    const p = ask('Track my car mileage for work trips', { signal: ctl.signal });
+    ctl.abort();
+    await assert.rejects(p, (e) => e.name === 'AbortError' && !/reach/.test(e.message));
+  });
+  test('an already-aborted signal never calls fetch', async () => {
+    mockFetch(textReply('hi'));
+    const ctl = new AbortController();
+    ctl.abort();
+    await assert.rejects(ask('hi', { signal: ctl.signal }), { name: 'AbortError' });
+    assert.equal(calls.length, 0);
+  });
+});

@@ -1,7 +1,7 @@
 // validateSpec: the safety gate between a spec (catalog, agent or file) and the renderer.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSpec, KINDS, AGGS, BLOCK_TYPES, BUTTON_STYLES, MAX_SCREENS, MAX_BLOCKS_PER_SCREEN, accessLabel, screensOf, homeScreenId, screenById, allBlocks, blockAt } from '../../js/spec.js';
+import { validateSpec, KINDS, AGGS, BLOCK_TYPES, BUTTON_STYLES, MAX_SCREENS, MAX_BLOCKS_PER_SCREEN, accessLabel, screensOf, homeScreenId, screenById, allBlocks, blockAt, scopeOf, rowSlotsOf, kindsFit } from '../../js/spec.js';
 import { CATALOG } from '../../js/seed.js';
 import { SCRIPTED_NEW } from '../../js/agent.js';
 
@@ -36,7 +36,7 @@ describe('valid specs', () => {
     assert.deepEqual(validateSpec(s), []);
   });
   test('vocabulary constants', () => {
-    assert.deepEqual(KINDS, ['date', 'number', 'text']);
+    assert.deepEqual(KINDS, ['date', 'datetime', 'number', 'text', 'ref']);
     assert.deepEqual(AGGS, ['avg', 'max', 'min', 'sum', 'count']);
     assert.deepEqual(BLOCK_TYPES, ['form', 'stats', 'chart', 'list', 'note', 'button']);
     assert.deepEqual(BUTTON_STYLES, ['primary', 'secondary', 'link']);
@@ -196,5 +196,112 @@ describe('screen helpers', () => {
     assert.equal(blockAt(spec, 'log.0').text, 'c');
     assert.equal(blockAt({ name: 'x', blocks: spec.screens[0].blocks }, 'home.1').text, 'b');
     for (const bad of ['log.1', 'nope.0', 'log', '0', 'log.x', 'log.-1', '', null, undefined, 'log.0.0']) assert.equal(blockAt(spec, bad), null, String(bad));
+  });
+});
+
+describe('slice 2: datetime, refs, flows, scope, open', () => {
+  const workout = () => ({
+    name: 'Workout',
+    needs: [
+      { slot: 'sessions', access: 'write', flow: { start: 'started_at', end: 'ended_at', screen: 'active' },
+        columns: [{ key: 'started_at', kind: 'datetime' }, { key: 'ended_at', kind: 'datetime' }, { key: 'notes', kind: 'text' }] },
+      { slot: 'sets', access: 'write', columns: [{ key: 'session', kind: 'ref', to: 'sessions' }, { key: 'exercise', kind: 'text' }, { key: 'reps', kind: 'number' }, { key: 'weight', kind: 'number' }] },
+    ],
+    screens: [
+      { id: 'home', title: 'Workout', blocks: [
+        { type: 'button', label: 'Start workout', action: 'start', slot: 'sessions' },
+        { type: 'list', slot: 'sessions', cols: { title: 'started_at', value: 'notes' }, open: 'session_detail' }] },
+      { id: 'active', title: 'Workout', blocks: [
+        { type: 'form', slot: 'sets', scope: 'open', fields: [{ col: 'exercise' }, { col: 'reps' }, { col: 'weight' }] },
+        { type: 'list', slot: 'sets', scope: 'open', cols: { title: 'exercise', value: 'reps' } },
+        { type: 'button', label: 'Finish workout', action: 'finish', slot: 'sessions' }] },
+      { id: 'session_detail', title: 'Session', blocks: [
+        { type: 'stats', slot: 'sets', scope: 'row', items: [{ agg: 'count' }, { agg: 'sum', col: 'reps' }] },
+        { type: 'list', slot: 'sets', scope: 'row', cols: { title: 'exercise', value: 'reps' } }] },
+    ],
+  });
+  const has = (spec, re) => { const e = validateSpec(spec); assert.ok(e.some((x) => re.test(x)), `expected ${re} in ${JSON.stringify(e)}`); };
+  const ok = (spec) => assert.deepEqual(validateSpec(spec), []);
+
+  test('the workout spec is valid (flow screen and list.open target count as reachable)', () => ok(workout()));
+  test('datetime is allowed for chart x, groupBy month, list sort and form fields', () => {
+    const s = base();
+    s.needs[0].columns.push({ key: 'at', kind: 'datetime' });
+    s.blocks = [
+      { type: 'chart', slot: 'trips', kind: 'line', x: 'at', y: 'miles' },
+      { type: 'chart', slot: 'trips', kind: 'bar', x: 'at', y: 'miles', groupBy: 'month', agg: 'sum' },
+      { type: 'list', slot: 'trips', cols: { title: 'purpose', subtitle: 'at' }, sort: { col: 'at', dir: 'desc' } },
+      { type: 'form', slot: 'trips', fields: [{ col: 'at' }, { col: 'miles' }] }];
+    ok(s);
+  });
+  test('refs: valid in a v1 spec too; `to` must be another existing slot', () => {
+    const s = base();
+    s.needs.push({ slot: 'parents', access: 'read', columns: [{ key: 'n', kind: 'text' }] });
+    s.needs[0].columns.push({ key: 'parent', kind: 'ref', to: 'parents' });
+    ok(s);
+    s.needs[0].columns[3].to = 'nope'; has(s, /ref "to" must name another slot/);
+    s.needs[0].columns[3].to = 'trips'; has(s, /can't point to its own slot/);
+    delete s.needs[0].columns[3].to; has(s, /ref "to" must name another slot/);
+  });
+  test('a form field naming a ref column is an error', () => {
+    const s = workout(); s.screens[1].blocks[0].fields.push({ col: 'session' });
+    has(s, /field "session" is a ref column/);
+  });
+  test('flow: start and end must be datetime columns of the slot', () => {
+    let s = workout(); s.needs[0].flow.start = 'notes'; has(s, /flow\.start "notes" must be a datetime column/);
+    s = workout(); s.needs[0].flow.end = 'nope'; has(s, /flow\.end "nope" is not a column/);
+    s = workout(); s.needs[0].flow.end = 'started_at'; has(s, /different columns/);
+  });
+  test('flow: screen must exist; flow needs screens', () => {
+    let s = workout(); s.needs[0].flow.screen = 'nope'; has(s, /flow\.screen goes to unknown screen "nope"/);
+    s = workout(); s.needs[0].flow.screen = undefined; has(s, /flow\.screen goes to unknown screen/);
+    s = base(); s.needs[0].columns.push({ key: 'a', kind: 'datetime' }, { key: 'b', kind: 'datetime' }); s.needs[0].flow = { start: 'a', end: 'b', screen: 'active' };
+    has(s, /flow\.screen goes to unknown screen/);
+  });
+  test('flow must be an object', () => { const s = workout(); s.needs[0].flow = 'yes'; has(s, /flow must be an object/); });
+  test('button actions: need a flow slot with write access, either to or action', () => {
+    let s = workout(); s.screens[0].blocks[0].slot = 'sets'; has(s, /slot "sets" has no flow to start/);
+    s = workout(); s.screens[0].blocks[0].slot = 'nope'; has(s, /unknown/);
+    s = workout(); s.screens[0].blocks[0].action = 'pause'; has(s, /action must be one of start, finish/);
+    s = workout(); s.needs[0].access = 'read'; s.screens[1].blocks[0].scope = undefined; has(s, /action needs write access on slot "sessions"/);
+    s = workout(); s.screens[0].blocks[0].to = 'active'; has(s, /either "to" or "action", not both/);
+    s = workout(); s.screens[0].blocks[0].label = ''; has(s, /button needs a label/);
+  });
+  test('scope: only on form, list and stats', () => {
+    let s = workout(); s.screens[1].blocks[2].scope = 'open'; has(s, /scope only applies to form, list or stats/);
+    s = base(); s.blocks = [{ type: 'chart', slot: 'trips', kind: 'line', x: 'date', y: 'miles', scope: 'open' }]; has(s, /scope only applies/);
+    s = base(); s.blocks = [{ type: 'note', text: 'x', scope: 'row' }]; has(s, /scope only applies/);
+  });
+  test('scope: value must be open or row', () => { const s = workout(); s.screens[1].blocks[1].scope = 'all'; has(s, /scope must be open or row/); });
+  test('scope open: needs a ref column pointing at a slot with a flow', () => {
+    let s = workout(); s.screens[1].blocks[1].slot = 'sessions'; has(s, /scope "open" needs a ref column in slot "sessions"/);
+    s = workout(); delete s.needs[0].flow; s.screens[0].blocks.shift(); s.screens[1].blocks.pop(); has(s, /scope "open" needs a ref column in slot "sets"/);
+    s = workout(); s.needs[1].columns[0].to = 'sets'; has(s, /own slot/);
+  });
+  test('scope row: needs a screen opened by a list, and the slot or a ref to the list slot', () => {
+    let s = workout(); s.screens[2].blocks[0].slot = 'sessions'; s.screens[2].blocks[0].items = [{ agg: 'count' }]; ok(s); // same slot as the opening list
+    s = workout(); s.screens[1].blocks[1].scope = 'row'; has(s, /^Screen "active", block 2: scope "row" needs a screen opened by a list/);
+    s = workout(); s.screens[0].blocks[1].open = undefined; s.screens[0].blocks[1].open = null; s.screens.push({ id: 'x', title: 'x', blocks: [{ type: 'note', text: 'x' }] }); s.screens[0].blocks.push({ type: 'button', label: 'd', to: 'session_detail' });
+    has(s, /scope "row" needs a screen opened by a list/);
+    s = workout(); s.screens[2].blocks.push({ type: 'form', slot: 'sessions', scope: 'row', fields: [{ col: 'notes' }] }); has(s, /scope "row" needs a screen opened by a list/); // a same-slot form has nothing to fill
+    s = workout(); s.screens[2].blocks.push({ type: 'form', slot: 'sets', scope: 'row', fields: [{ col: 'exercise' }, { col: 'reps' }] }); ok(s); // child form fills the ref
+  });
+  test('list open: v2 only, must name an existing screen, only on lists, counts as reachable', () => {
+    let s = workout(); s.screens[0].blocks[1].open = 'nope'; has(s, /list "open" goes to unknown screen "nope"/);
+    s = base(); s.blocks = [{ type: 'list', slot: 'trips', cols: { title: 'purpose' }, open: 'x' }]; has(s, /list "open" needs screens/);
+    s = workout(); s.screens[0].blocks[0].open = 'active'; has(s, /open only applies to a list/);
+    s = workout(); s.screens[0].blocks.pop(); has(s, /Screen "session_detail" can't be reached/);
+  });
+  test('v1 column kinds message lists the new kinds', () => {
+    const s = base(); s.needs[0].columns[0].kind = 'blob'; has(s, /kind must be date, datetime, number, text or ref/);
+  });
+  test('scopeOf / rowSlotsOf', () => {
+    const s = workout();
+    assert.deepEqual(rowSlotsOf(s, 'session_detail'), ['sessions']);
+    assert.deepEqual(scopeOf(s, s.screens[1].blocks[0], 'active'), { mode: 'open', ref: 'session', parent: 'sessions' });
+    assert.deepEqual(scopeOf(s, s.screens[2].blocks[0], 'session_detail'), { mode: 'row', ref: 'session', parent: 'sessions' });
+    assert.equal(scopeOf(s, s.screens[0].blocks[1], 'home'), null);
+    assert.equal(kindsFit('ref', 'number'), true);
+    assert.equal(kindsFit('number', 'ref'), false);
   });
 });

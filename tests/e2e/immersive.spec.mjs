@@ -44,7 +44,9 @@ test('reload resumes the open interface on the same screen', async ({ page }) =>
   await page.locator('[data-act="tab"][data-tab="market"]').click();
   await page.locator('.market-row', { hasText: 'Training Log' }).locator('[data-act="get"]').click();
   const sheet = page.locator('.sheet');
-  await sheet.locator('select[data-change="bind-table"]').selectOption('__new__');
+  // Training Log needs two tables (sessions and their sets): create both.
+  const selects = sheet.locator('select[data-change="bind-table"]');
+  for (let i = 0; i < await selects.count(); i++) await selects.nth(i).selectOption('__new__');
   await sheet.locator('[data-act="bind-allow"]').click();
   await expect(page.locator('.iface-head .large-title')).toHaveText('Training');
 

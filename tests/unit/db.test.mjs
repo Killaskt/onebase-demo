@@ -184,7 +184,8 @@ describe('identifiers and table matching', () => {
   });
   test('kindOf maps declared types', () => {
     assert.equal(db.kindOf('DATE'), 'date');
-    assert.equal(db.kindOf('DATETIME'), 'date');
+    assert.equal(db.kindOf('DATETIME'), 'datetime');
+    assert.equal(db.kindOf('TIMESTAMP'), 'datetime');
     assert.equal(db.kindOf('INTEGER'), 'number');
     assert.equal(db.kindOf('REAL'), 'number');
     assert.equal(db.kindOf('TEXT'), 'text');
@@ -233,5 +234,42 @@ describe('addColumns', () => {
     assert.throws(() => db.addColumns('t', [{ key: 'b', kind: 'text' }]), /another tab/);
     db.setWritable(true);
     assert.deepEqual(db.columns('t').map((c) => c.name), ['a']);
+  });
+});
+
+describe('datetime and ref kinds (slice 2)', () => {
+  test('createTable maps datetime to DATETIME and ref to INTEGER; kinds read back', async () => {
+    await boot();
+    await db.createTable('sets', [{ key: 'at', kind: 'datetime' }, { key: 'session', kind: 'ref' }, { key: 'reps', kind: 'number' }]);
+    const info = db.query('PRAGMA table_info("sets")').map((c) => [c.name, c.type]);
+    assert.deepEqual(info, [['id', 'INTEGER'], ['at', 'DATETIME'], ['session', 'INTEGER'], ['reps', 'REAL']]);
+    assert.deepEqual(db.columns('sets').map((c) => [c.name, c.kind]), [['at', 'datetime'], ['session', 'number'], ['reps', 'number']]);
+  });
+  test('a datetime round-trips through save and reopen as an ISO local string', async () => {
+    await boot();
+    await db.createTable('logs', [{ key: 'at', kind: 'datetime' }]);
+    await db.run('INSERT INTO logs (at) VALUES (?)', ['2026-11-28T08:38']);
+    assert.equal(await db.whenSaved(), true);
+    await db.openFromStore();
+    assert.deepEqual(db.query('SELECT at FROM logs'), [{ at: '2026-11-28T08:38' }]);
+  });
+  test('addColumns adds datetime and ref columns with the right kinds', async () => {
+    await boot();
+    await db.run('CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT)');
+    await db.run("INSERT INTO t (a) VALUES ('keep')");
+    await db.addColumns('t', [{ key: 'at', kind: 'datetime' }, { key: 'parent', kind: 'ref' }]);
+    assert.deepEqual(db.columns('t').map((c) => [c.name, c.kind]), [['a', 'text'], ['at', 'datetime'], ['parent', 'number']]);
+    assert.deepEqual(db.query('SELECT a, at, parent FROM t'), [{ a: 'keep', at: null, parent: null }]);
+  });
+  test('matchTable: ref matches an INTEGER column; date and datetime needs are interchangeable', async () => {
+    await boot();
+    await db.run('CREATE TABLE sets (id INTEGER PRIMARY KEY AUTOINCREMENT, session INTEGER, at DATETIME, day DATE, note TEXT)');
+    const need = { slot: 'sets', access: 'write', columns: [{ key: 'session', kind: 'ref', to: 'sessions' }, { key: 'at', kind: 'datetime' }, { key: 'note', kind: 'text' }] };
+    assert.deepEqual(matchTable(need, 'sets').columns, { session: 'session', at: 'at', note: 'note' });
+    const day = { slot: 'x', access: 'read', columns: [{ key: 'at', kind: 'date' }] };
+    assert.equal(matchTable(day, 'sets').columns.at, 'at'); // a date need accepts a DATETIME column by name
+    const none = { slot: 'x', access: 'read', columns: [{ key: 'when', kind: 'datetime' }] };
+    assert.equal(matchTable(none, 'sets').columns.when, 'at'); // exact kind preferred over the DATE column
+    assert.equal(matchTable({ slot: 'x', access: 'read', columns: [{ key: 'p', kind: 'ref', to: 'y' }, { key: 'q', kind: 'ref', to: 'y' }, { key: 'r', kind: 'ref', to: 'y' }] }, 'sets').ok, false);
   });
 });

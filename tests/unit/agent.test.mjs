@@ -4,6 +4,7 @@ import { test, describe, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { getKey, setKey, askModel } from '../../js/agent.js';
 import { validateSpec } from '../../js/spec.js';
+import { lintSpec } from '../../js/lint.js';
 
 const KEY_STORE = 'onebase.apiKey';
 const FAKE = 'sk-ant-test-0000';
@@ -26,6 +27,7 @@ const SPEC = {
   name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
   blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }],
 };
+const clone = (o) => JSON.parse(JSON.stringify(o));
 const fenced = (spec, pre = 'Here you go.') => `${pre}\n\`\`\`json\n${JSON.stringify(spec)}\n\`\`\``;
 
 beforeEach(() => { calls = []; localStorage.clear(); setKey(FAKE); });
@@ -77,7 +79,7 @@ describe('request shape', () => {
     assert.ok(init.headers['anthropic-version']);
     assert.ok(init.signal instanceof AbortSignal);
     assert.equal(body.model, 'claude-opus-5-5');
-    assert.deepEqual(body.output_config, { effort: 'low' });
+    assert.deepEqual(body.output_config, { effort: 'low' }, 'edits run at low effort');
     assert.equal(body.messages.length, 1, 'leading agent turn dropped, consecutive user turns merged');
     assert.equal(body.messages[0].role, 'user');
     assert.match(body.messages[0].content, /"table":"games"/);
@@ -91,7 +93,7 @@ describe('system prompt', () => {
     mockFetch(textReply('Sure.'));
     await ask();
     const sys = calls[0].body.system;
-    for (const word of ['"screens"', '"button"', '"then"', 'reachable', 'primary', 'Training Log', 'workouts']) assert.ok(sys.includes(word), word);
+    for (const word of ['"screens"', '"button"', '"then"', 'reachable', 'primary', 'Training Log', 'sessions', '<brief>', 'datetime', '"flow"', '"scope"', '"open"']) assert.ok(sys.includes(word), word);
     assert.match(sys, /single screen only/);
   });
   test('its worked example is a valid spec', async () => {
@@ -99,6 +101,84 @@ describe('system prompt', () => {
     await ask();
     const m = /```json\n([\s\S]*?)\n```/.exec(calls[0].body.system);
     assert.deepEqual(validateSpec(JSON.parse(m[1])), []);
+  });
+});
+
+describe('system prompt example', () => {
+  test('is the sessions-based Training Log and lints clean', async () => {
+    mockFetch(textReply('Sure.'));
+    await ask();
+    const m = /```json\n([\s\S]*?)\n```/.exec(calls[0].body.system);
+    assert.deepEqual(lintSpec(JSON.parse(m[1])), []);
+  });
+});
+
+describe('new interfaces: brief, recipes, effort, lint repair', () => {
+  const GOOD = { // validates and lints clean
+    name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
+    screens: [
+      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }, { type: 'button', label: 'All', to: 'all', style: 'link' }, { type: 'button', label: 'Progress', to: 'prog', style: 'link' }] },
+      { id: 'add', title: 'Add', blocks: [{ type: 'form', slot: 'trips', then: 'back', fields: [{ col: 'date' }, { col: 'miles' }] }] },
+      { id: 'all', title: 'All', blocks: [{ type: 'list', slot: 'trips', rule: true, cols: { title: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50 }] },
+      { id: 'prog', title: 'Progress', blocks: [{ type: 'chart', slot: 'trips', kind: 'line', x: 'date', y: 'miles' }] },
+    ],
+  };
+  test('a new interface runs at medium effort and gets the checklist and matching recipe in the last user message', async () => {
+    mockFetch(textReply('Sure.'));
+    await ask('workout tracker');
+    assert.deepEqual(calls[0].body.output_config, { effort: 'medium' });
+    const last = calls[0].body.messages.at(-1).content;
+    assert.match(last, /Checklist for any app/);
+    assert.match(last, /Domain notes: Workouts and strength training/);
+    assert.match(last, /User message:\nworkout tracker$/);
+    assert.ok(!/"rows"/.test(last));
+  });
+  test('an edit runs at low effort and gets no recipes', async () => {
+    mockFetch(textReply('Sure.'));
+    await ask('make it blue', { currentSpec: SPEC });
+    assert.deepEqual(calls[0].body.output_config, { effort: 'low' });
+    assert.ok(!/Domain notes|Checklist for any app/.test(calls[0].body.messages.at(-1).content));
+  });
+  test('the brief is stripped from the reply and returned separately', async () => {
+    mockFetch(textReply(`<brief>for lifters; sessions and sets</brief>\n${fenced(GOOD, 'Built it. I assumed X.')}`));
+    const out = await ask('workout tracker');
+    assert.equal(out.reply, 'Built it. I assumed X.');
+    assert.equal(out.brief, 'for lifters; sessions and sets');
+    assert.deepEqual(out.spec, GOOD);
+    assert.equal(calls.length, 1, 'clean spec needs no repair');
+  });
+  test('a brief sent on an edit is stripped too', async () => {
+    mockFetch(textReply(`<brief>x</brief>Done.\n${fenced(GOOD, '')}`));
+    const out = await ask('change it', { currentSpec: SPEC });
+    assert.equal(out.reply, 'Done.');
+  });
+  test('a lint problem triggers the one repair call and the fixed spec is used', async () => {
+    const flat = clone(GOOD);
+    flat.screens[0].blocks[0].style = 'link';
+    assert.ok(lintSpec(flat).length);
+    mockFetch(textReply(fenced(flat, 'First.')), textReply(fenced(GOOD, 'Better.')));
+    const out = await ask('track my miles');
+    assert.equal(calls.length, 2);
+    const last = calls[1].body.messages.at(-1).content;
+    assert.match(last, /Quality problems to fix/);
+    assert.match(last, /no primary button/);
+    assert.deepEqual(out.spec, GOOD);
+    assert.equal(out.reply, 'Better.');
+  });
+  test('if only lint problems remain after the repair the spec is still accepted', async () => {
+    const flat = clone(GOOD);
+    flat.screens[0].blocks[0].style = 'link';
+    mockFetch(textReply(fenced(flat, 'Flat.')));
+    const out = await ask('track my miles');
+    assert.equal(calls.length, 2);
+    assert.deepEqual(out.spec, flat);
+  });
+  test('a repair that breaks the spec falls back to the first spec that only had lint problems', async () => {
+    const flat = clone(GOOD);
+    flat.screens[0].blocks[0].style = 'link';
+    mockFetch(textReply(fenced(flat, 'Flat.')), textReply('no json\n```json\n{bad\n```'));
+    const out = await ask('track my miles');
+    assert.deepEqual(out.spec, flat);
   });
 });
 

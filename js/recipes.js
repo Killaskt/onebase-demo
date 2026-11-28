@@ -1,0 +1,110 @@
+// What an experienced app developer already knows about common tracking domains.
+// Matching recipes are added to the context of a NEW-interface request so a vague
+// prompt ("workout tracker") comes back as a real app. Plain data, no logic beyond matching.
+
+export const GENERAL_CHECKLIST = [
+  'Checklist for any app:',
+  '- Home answers "how am I doing?" (1-2 stats blocks) and offers the ONE main action as the primary button.',
+  '- Design for the 2-3 intents the user returns for; logging must take few taps (sensible defaults, suggest on text, datetime defaults to now).',
+  '- A history screen (list, rule:true, limit 50) so entries can be found again; a progress screen when there is a date plus a number.',
+  '- Parent/child data (a session with many sets, a book with many readings) uses ref + scope, not one flat table.',
+  '- Anything with a start and an end (workout, sleep, fast) is a flow with Start/Finish buttons so it survives a reload.',
+  '- Do not bake in personal targets. Say your assumptions to the user and invite correction.',
+].join('\n');
+
+export const RECIPES = [
+  {
+    id: 'workouts', match: /workout|gym|lift|strength|training|exercise|\bsets?\b|\breps?\b|bodybuild|powerlift/i,
+    title: 'Workouts and strength training',
+    assumptions: ['A workout is a session of 2-5 exercises, each logged as sets (exercise, reps, weight).', 'Weight units are the user\'s own; do not label kg or lb.', 'Sessions are timed: Start workout, log sets, Finish workout.'],
+    intents: ['Start a workout and log sets fast', 'See what I did last time', 'Check I am getting stronger'],
+    screens: ['home: stats (sessions, sets, best weight), primary Start workout, links History and Progress, recent sessions', 'active: set form (exercise suggest, reps, weight, time), this session\'s sets, Finish workout', 'session_detail: that session\'s sets and totals', 'history: all sessions', 'progress: weight over time, sets by exercise'],
+    stats: ['sessions count', 'sets count', 'best (max) weight'],
+    niceToHave: ['volume = sets x reps x weight and personal records (future, needs computed columns)', 'rest timer, routines/templates (future)', 'a notes field on the session'],
+  },
+  {
+    id: 'cardio', match: /\bruns?\b|running|jog|cycl|\bbik(e|ing)\b|\brides?\b|cardio|swim|\bwalks?\b|hik(e|ing)|\bpace\b|marathon/i,
+    title: 'Running, cycling and cardio',
+    assumptions: ['One row per activity: when, kind, distance, duration, notes.', 'Pace is derived from distance and duration; log both, do not ask for pace.', 'Distance unit is the user\'s own.'],
+    intents: ['Log an activity right after finishing', 'See this week\'s total distance', 'See whether I am getting faster or going further'],
+    screens: ['home: stats (activities, total distance, longest), primary Log activity, links History and Progress, last 3', 'log: form (when, kind with options, distance, duration, notes)', 'history: list rule:true', 'progress: distance by month (bar), duration or distance over time (line)'],
+    stats: ['activities count', 'distance sum', 'longest (max distance)'],
+    niceToHave: ['weekly distance chart', 'pace per activity and best pace (future)', 'live Start/Stop timer as a flow with a Finish button'],
+  },
+  {
+    id: 'habits', match: /habit|streak|routine|daily check|every day|check[- ]?in/i,
+    title: 'Habits and streaks',
+    assumptions: ['A check-in is one row: day, habit name, done count or 1.', 'Streaks are future; show total check-ins and this month\'s count instead.', 'The habit list is free text with suggest so it learns the user\'s habits.'],
+    intents: ['Check in today in one tap', 'See how consistent I have been', 'Add or review a habit'],
+    screens: ['home: stats (check-ins, this month), primary Check in, link History and Progress, last 5', 'checkin: form (date, habit suggest, note) then back', 'history: list rule:true', 'progress: check-ins by month (bar), by habit (bar)'],
+    stats: ['check-ins count', 'count per habit via a bar chart'],
+    niceToHave: ['streak length (future)', 'weekly target per habit (future)', 'reminders (out of scope)'],
+  },
+  {
+    id: 'spending', match: /spend|spent|money|expense|budget|cost|purchase|where does my/i,
+    title: 'Spending and budget',
+    assumptions: ['One row per expense: date, amount (currency), category, note.', 'Categories are suggested from earlier entries, with a few starter options.', 'Budgets are future; show totals and the biggest expenses.'],
+    intents: ['Add an expense in seconds', 'See where the money goes this month', 'Find a past expense'],
+    screens: ['home: stats (total, largest, entries), primary Add expense, links History and Insights, last 5', 'add: form (amount, category options+suggest, date, note) then back', 'history: list rule:true sorted by date', 'insights: by category (bar sum), by month (bar sum)'],
+    stats: ['total sum', 'largest max', 'entries count'],
+    niceToHave: ['monthly budget per category (future)', 'recurring expenses (future)', 'split by person (out of scope)'],
+  },
+  {
+    id: 'reading', match: /\bbooks?\b|reading|\bread\b|novel|library|to-?read/i,
+    title: 'Reading list',
+    assumptions: ['One row per book: title, author, status (options: Want to read, Reading, Finished), rating 1-5, finished date, notes.', 'Status is a text field with options; the list filter is editable.', 'Reading sessions or page counts are future.'],
+    intents: ['Add a book I want to read', 'Mark what I am reading or finished', 'See what I read this year and what I rated highest'],
+    screens: ['home: stats (books, average rating), primary Add a book, links Library and Stats, currently reading list (filter status Reading)', 'add: form (title, author, status options, rating, finished date, notes) then back', 'library: list rule:true limit 100', 'stats: finished by month (bar), rating by status'],
+    stats: ['books count', 'average rating', 'best rating'],
+    niceToHave: ['reading goal (future)', 'page count and pages per day (future)', 'quotes (future)'],
+  },
+  {
+    id: 'meals', match: /meal|\beat\b|\bate\b|eating|food|calorie|nutrition|diet|protein|macro|breakfast|dinner/i,
+    title: 'Meals and nutrition',
+    assumptions: ['One row per meal or snack: when, meal type, what, calories (optional), notes.', 'Calories and macros are optional; plain "what I ate" must be quick.', 'No targets baked in; the user sets their own.'],
+    intents: ['Log what I just ate', 'See today and this week at a glance', 'Spot patterns in what I eat'],
+    screens: ['home: stats (meals, calories sum), primary Log a meal, links History and Trends, today\'s last 5', 'log: form (when, meal options, what suggest, calories, notes) then back', 'history: list rule:true', 'trends: calories by day or month (bar), meals by type (bar count)'],
+    stats: ['meals count', 'calories sum', 'average calories'],
+    niceToHave: ['protein/carbs/fat columns (future)', 'daily calorie goal (future)', 'favourite meals shortcut'],
+  },
+  {
+    id: 'sleep', match: /sleep|mood|journal|energy|feeling|diary|stress|gratitude/i,
+    title: 'Sleep and mood journal',
+    assumptions: ['One row per day: date, hours slept, mood 1-5, energy 1-5, note.', 'Sleep can be a flow (Going to bed / Woke up) if the user wants timing; default to simple daily entries.', 'No medical claims; only show the user\'s own numbers.'],
+    intents: ['Log today in under 10 seconds', 'See my last week', 'Notice what goes with good days'],
+    screens: ['home: stats (average sleep, average mood), primary Log today, links History and Trends, last 3', 'log: form (date, hours, mood, energy, note) then back', 'history: list rule:true', 'trends: sleep over time (line), mood over time (line), mood by month (bar avg)'],
+    stats: ['average hours', 'average mood', 'entries count'],
+    niceToHave: ['correlation of sleep and mood (future)', 'tags like caffeine or exercise (future)'],
+  },
+  {
+    id: 'generic', fallback: true, match: /./,
+    title: 'Generic "track X"',
+    assumptions: ['One main record per thing tracked, with a date or datetime, a number if anything is measurable, and a note.', 'If one thing contains many (a trip with stops, a project with tasks) use two slots with a ref.', 'Pick sensible column names yourself; the user binds them to a table.'],
+    intents: ['Add an entry quickly', 'See recent entries and a total or count', 'Look back over time'],
+    screens: ['home: stats, primary Add button, link History, link Progress when there is a number, last 3', 'add: form then back', 'history: list rule:true limit 50', 'progress: line or bar chart when there is a date and a number'],
+    stats: ['entries count', 'sum or average of the main number'],
+    niceToHave: ['notes field', 'category with options'],
+  },
+];
+
+// Matching recipes, best first (most keyword hits). The generic one only when nothing else matches.
+export function pickRecipes(text, max = 2) {
+  const t = String(text || '');
+  const hits = RECIPES.filter((r) => !r.fallback).map((r) => {
+    const re = new RegExp(r.match.source, r.match.flags.includes('g') ? r.match.flags : `${r.match.flags}g`);
+    return { r, n: (t.match(re) || []).length };
+  }).filter((h) => h.n > 0).sort((a, b) => b.n - a.n);
+  if (!hits.length) return RECIPES.filter((r) => r.fallback).slice(0, max);
+  return hits.slice(0, max).map((h) => h.r);
+}
+
+export function formatRecipes(recipes) {
+  return (recipes || []).map((r) => [
+    `Domain notes: ${r.title}`,
+    `Assumptions: ${r.assumptions.join(' ')}`,
+    `Intents: ${r.intents.join('; ')}.`,
+    `Screens: ${r.screens.join(' | ')}`,
+    `Stats: ${r.stats.join(', ')}.`,
+    `Nice to have: ${r.niceToHave.join('; ')}.`,
+  ].join('\n')).join('\n\n');
+}

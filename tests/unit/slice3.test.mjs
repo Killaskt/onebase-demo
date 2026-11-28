@@ -465,3 +465,13 @@ describe('delete rows', () => {
     assert.equal(db.rowCount('sets'), 4);
   });
 });
+
+// Optional form fields: left empty they save NULL; required ones still block.
+import { validateSpec as vs2 } from '../../js/spec.js';
+test('form field "optional" must be a boolean', () => {
+  const spec = { name: 'T', needs: [{ slot: 't', access: 'write', columns: [{ key: 'a', kind: 'text' }, { key: 'n', kind: 'number' }] }],
+    blocks: [{ type: 'form', slot: 't', fields: [{ col: 'a' }, { col: 'n', optional: true }] }] };
+  assert.deepEqual(vs2(spec), []);
+  spec.blocks[0].fields[1].optional = 'yes';
+  assert.ok(vs2(spec).some((e) => /optional/.test(e)));
+});

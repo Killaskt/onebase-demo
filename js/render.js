@@ -234,23 +234,24 @@ function formBlock(b, ref, h, ctx) {
     const meta = h.meta(b.slot, f.col);
     const label = esc(f.label || colLabel(meta));
     const name = esc(f.col);
+    const req = f.optional === true ? '' : 'required';
     let input;
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
-      input = `<input type="date" name="${name}" value="${new Date().toLocaleDateString('en-CA')}" required>`;
+      input = `<input type="date" name="${name}" value="${new Date().toLocaleDateString('en-CA')}" ${req}>`;
     } else if (meta.kind === 'datetime') {
-      input = `<input type="datetime-local" name="${name}" value="${nowIso()}" required>`;
+      input = `<input type="datetime-local" name="${name}" value="${nowIso()}" ${req}>`;
     } else if (meta.kind === 'number') {
       const attrs = ['min', 'max', 'step'].filter((k) => f[k] != null).map((k) => `${k}="${esc(f[k])}"`).join(' ');
-      input = `<input type="number" inputmode="decimal" name="${name}" ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || '')}" required>`;
+      input = `<input type="number" inputmode="decimal" name="${name}" ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || (f.optional === true ? 'Optional' : ''))}" ${req}>`;
     } else {
       let list = '';
       if (f.suggest) {
         const vals = query(`SELECT DISTINCT ${h.C(b.slot, f.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, f.col)} IS NOT NULL ORDER BY 1 LIMIT 30`);
         list = `<datalist id="dl-${dl}-${name}">${vals.map((r) => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
       }
-      input = `<input type="text" name="${name}" placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" required>${list}`;
+      input = `<input type="text" name="${name}" placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" ${req}>${list}`;
     }
     return `<label class="row field"><span class="field-label">${label}</span>${input}</label>`;
   }).join('');
@@ -494,7 +495,11 @@ export function submitForm(iface, ref, formData, ctx = {}) {
     const meta = h.meta(b.slot, f.col);
     if (meta.kind === 'ref') continue;
     let v = String(formData.get(f.col) ?? '').trim();
-    if (v === '') throw new Error(`${f.label || colLabel(meta)} is required.`);
+    if (v === '') {
+      if (f.optional !== true) throw new Error(`${f.label || colLabel(meta)} is required.`);
+      cols.push(h.C(b.slot, f.col)); vals.push(null); // optional and left empty
+      continue;
+    }
     if (meta.kind === 'number') {
       v = Number(v);
       if (!Number.isFinite(v)) throw new Error(`${f.label || colLabel(meta)} must be a number.`);

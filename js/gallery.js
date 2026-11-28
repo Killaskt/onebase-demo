@@ -13,7 +13,7 @@ export const GALLERY = [
    "needs": [
     {
      "slot": "sessions",
-     "label": "Workout sessions",
+     "label": "Workouts",
      "access": "write",
      "flow": {
       "start": "started_at",
@@ -30,6 +30,11 @@ export const GALLERY = [
        "key": "ended_at",
        "kind": "datetime",
        "label": "Finished"
+      },
+      {
+       "key": "notes",
+       "kind": "text",
+       "label": "Notes"
       }
      ]
     },
@@ -42,7 +47,7 @@ export const GALLERY = [
        "key": "session",
        "kind": "ref",
        "to": "sessions",
-       "label": "Session"
+       "label": "Workout"
       },
       {
        "key": "at",
@@ -50,19 +55,14 @@ export const GALLERY = [
        "label": "Time"
       },
       {
+       "key": "muscle_group",
+       "kind": "text",
+       "label": "Muscle group"
+      },
+      {
        "key": "exercise",
        "kind": "text",
        "label": "Exercise"
-      },
-      {
-       "key": "area",
-       "kind": "text",
-       "label": "Body area"
-      },
-      {
-       "key": "reps",
-       "kind": "number",
-       "label": "Reps"
       },
       {
        "key": "weight",
@@ -70,9 +70,9 @@ export const GALLERY = [
        "label": "Weight"
       },
       {
-       "key": "effort",
+       "key": "reps",
        "kind": "number",
-       "label": "Effort (1-10)"
+       "label": "Reps"
       },
       {
        "key": "notes",
@@ -83,14 +83,14 @@ export const GALLERY = [
     },
     {
      "slot": "cardio",
-     "label": "Cardio entries",
+     "label": "Cardio",
      "access": "write",
      "columns": [
       {
        "key": "session",
        "kind": "ref",
        "to": "sessions",
-       "label": "Session"
+       "label": "Workout"
       },
       {
        "key": "at",
@@ -103,14 +103,14 @@ export const GALLERY = [
        "label": "Activity"
       },
       {
-       "key": "distance",
-       "kind": "number",
-       "label": "Distance"
-      },
-      {
        "key": "minutes",
        "kind": "number",
        "label": "Minutes"
+      },
+      {
+       "key": "distance",
+       "kind": "number",
+       "label": "Distance"
       },
       {
        "key": "notes",
@@ -120,17 +120,38 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Training",
+     "icon": "🏋️"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "progress",
+     "label": "Progress",
+     "icon": "📈"
+    }
+   ],
    "screens": [
     {
      "id": "home",
-     "title": "Workouts",
+     "title": "Training",
      "blocks": [
       {
        "type": "stats",
        "slot": "sessions",
+       "range": {
+        "col": "started_at",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Workouts",
+         "label": "Workouts this week",
          "agg": "count"
         }
        ]
@@ -138,15 +159,39 @@ export const GALLERY = [
       {
        "type": "stats",
        "slot": "sets",
+       "range": {
+        "col": "at",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Sets",
+         "label": "Sets this week",
          "agg": "count"
         },
         {
          "label": "Best weight",
          "agg": "max",
          "col": "weight"
+        }
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "cardio",
+       "range": {
+        "col": "at",
+        "period": "week"
+       },
+       "items": [
+        {
+         "label": "Cardio minutes",
+         "agg": "sum",
+         "col": "minutes"
+        },
+        {
+         "label": "Distance",
+         "agg": "sum",
+         "col": "distance"
         }
        ]
       },
@@ -158,24 +203,12 @@ export const GALLERY = [
        "style": "primary"
       },
       {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Progress",
-       "to": "progress",
-       "style": "link"
-      },
-      {
        "type": "list",
        "slot": "sessions",
        "title": "Recent workouts",
        "cols": {
         "title": "started_at",
-        "subtitle": "ended_at"
+        "subtitle": "notes"
        },
        "sort": {
         "col": "started_at",
@@ -198,14 +231,8 @@ export const GALLERY = [
        "scope": "open",
        "fields": [
         {
-         "col": "exercise",
-         "label": "Exercise",
-         "placeholder": "Bench press",
-         "suggest": true
-        },
-        {
-         "col": "area",
-         "label": "Body area",
+         "col": "muscle_group",
+         "label": "Muscle group",
          "options": [
           "Upper body",
           "Lower body",
@@ -215,44 +242,41 @@ export const GALLERY = [
          ]
         },
         {
-         "col": "reps",
-         "label": "Reps",
-         "min": 0
+         "col": "exercise",
+         "label": "Exercise",
+         "placeholder": "Bench press",
+         "suggest": true
         },
         {
          "col": "weight",
          "label": "Weight",
          "min": 0,
-         "step": 0.5
+         "step": 0.5,
+         "optional": true
         },
         {
-         "col": "effort",
-         "label": "Effort (1-10)",
-         "min": 1,
-         "max": 10
-        },
-        {
-         "col": "notes",
-         "label": "Notes",
-         "placeholder": "Felt strong"
+         "col": "reps",
+         "label": "Reps",
+         "min": 0
         },
         {
          "col": "at",
          "label": "Time"
+        },
+        {
+         "col": "notes",
+         "label": "Notes",
+         "placeholder": "Felt easy, add weight next time",
+         "optional": true
         }
        ]
-      },
-      {
-       "type": "button",
-       "label": "Log cardio",
-       "to": "cardio_log",
-       "style": "link"
       },
       {
        "type": "list",
        "slot": "sets",
        "title": "Sets this workout",
        "scope": "open",
+       "edit": true,
        "cols": {
         "title": "exercise",
         "subtitle": "reps",
@@ -269,6 +293,7 @@ export const GALLERY = [
        "slot": "cardio",
        "title": "Cardio this workout",
        "scope": "open",
+       "edit": true,
        "cols": {
         "title": "activity",
         "subtitle": "minutes",
@@ -282,6 +307,12 @@ export const GALLERY = [
       },
       {
        "type": "button",
+       "label": "Log cardio",
+       "to": "log_cardio",
+       "style": "secondary"
+      },
+      {
+       "type": "button",
        "label": "Finish workout",
        "action": "finish",
        "slot": "sessions",
@@ -290,7 +321,7 @@ export const GALLERY = [
      ]
     },
     {
-     "id": "cardio_log",
+     "id": "log_cardio",
      "title": "Log cardio",
      "blocks": [
       {
@@ -304,67 +335,33 @@ export const GALLERY = [
         {
          "col": "activity",
          "label": "Activity",
-         "options": [
-          "Run",
-          "Treadmill",
-          "Bike",
-          "Rower",
-          "Elliptical",
-          "Stairs",
-          "Walk",
-          "Swim"
-         ],
+         "placeholder": "Run",
          "suggest": true
+        },
+        {
+         "col": "minutes",
+         "label": "Minutes",
+         "min": 0,
+         "step": 1
         },
         {
          "col": "distance",
          "label": "Distance",
          "min": 0,
-         "step": 0.1
-        },
-        {
-         "col": "minutes",
-         "label": "Minutes",
-         "min": 0
-        },
-        {
-         "col": "notes",
-         "label": "Notes",
-         "placeholder": "Intervals"
+         "step": 0.1,
+         "optional": true
         },
         {
          "col": "at",
          "label": "Time"
+        },
+        {
+         "col": "notes",
+         "label": "Notes",
+         "placeholder": "Incline 5, intervals",
+         "optional": true
         }
        ]
-      }
-     ]
-    },
-    {
-     "id": "history",
-     "title": "History",
-     "blocks": [
-      {
-       "type": "list",
-       "slot": "sessions",
-       "title": "All workouts",
-       "rule": true,
-       "cols": {
-        "title": "started_at",
-        "subtitle": "ended_at"
-       },
-       "sort": {
-        "col": "started_at",
-        "dir": "desc"
-       },
-       "limit": 50,
-       "open": "session_detail"
-      },
-      {
-       "type": "button",
-       "label": "All sets by exercise",
-       "to": "all_sets",
-       "style": "link"
       }
      ]
     },
@@ -394,27 +391,11 @@ export const GALLERY = [
        ]
       },
       {
-       "type": "stats",
-       "slot": "cardio",
-       "scope": "row",
-       "items": [
-        {
-         "label": "Distance",
-         "agg": "sum",
-         "col": "distance"
-        },
-        {
-         "label": "Cardio minutes",
-         "agg": "sum",
-         "col": "minutes"
-        }
-       ]
-      },
-      {
        "type": "list",
        "slot": "sets",
        "title": "Sets",
        "scope": "row",
+       "edit": true,
        "cols": {
         "title": "exercise",
         "subtitle": "reps",
@@ -427,10 +408,28 @@ export const GALLERY = [
        "limit": 100
       },
       {
+       "type": "stats",
+       "slot": "cardio",
+       "scope": "row",
+       "items": [
+        {
+         "label": "Cardio minutes",
+         "agg": "sum",
+         "col": "minutes"
+        },
+        {
+         "label": "Distance",
+         "agg": "sum",
+         "col": "distance"
+        }
+       ]
+      },
+      {
        "type": "list",
        "slot": "cardio",
        "title": "Cardio",
        "scope": "row",
+       "edit": true,
        "cols": {
         "title": "activity",
         "subtitle": "minutes",
@@ -440,33 +439,41 @@ export const GALLERY = [
         "col": "at",
         "dir": "asc"
        },
-       "limit": 20
+       "limit": 50
       }
      ]
     },
     {
-     "id": "all_sets",
-     "title": "All sets",
+     "id": "history",
+     "title": "History",
      "blocks": [
       {
-       "type": "note",
-       "text": "Filter by exercise to see what you lifted last time."
+       "type": "filter",
+       "slot": "sessions",
+       "col": "started_at",
+       "periods": [
+        "month",
+        "week",
+        "year",
+        "all"
+       ]
       },
       {
        "type": "list",
-       "slot": "sets",
-       "title": "Sets",
+       "slot": "sessions",
+       "title": "All workouts",
        "rule": true,
+       "edit": true,
        "cols": {
-        "title": "exercise",
-        "subtitle": "reps",
-        "value": "weight"
+        "title": "started_at",
+        "subtitle": "notes"
        },
        "sort": {
-        "col": "at",
+        "col": "started_at",
         "dir": "desc"
        },
-       "limit": 50
+       "limit": 50,
+       "open": "session_detail"
       }
      ]
     },
@@ -474,6 +481,11 @@ export const GALLERY = [
      "id": "progress",
      "title": "Progress",
      "blocks": [
+      {
+       "type": "filter",
+       "slot": "sets",
+       "col": "exercise"
+      },
       {
        "type": "chart",
        "slot": "sets",
@@ -485,38 +497,30 @@ export const GALLERY = [
       {
        "type": "chart",
        "slot": "sets",
-       "title": "Best weight by exercise",
+       "title": "Sets by muscle group",
        "kind": "bar",
-       "x": "exercise",
-       "y": "weight",
-       "groupBy": "value",
-       "agg": "max"
-      },
-      {
-       "type": "chart",
-       "slot": "sets",
-       "title": "Sets by body area",
-       "kind": "bar",
-       "x": "area",
+       "x": "muscle_group",
        "groupBy": "value",
        "agg": "count"
       },
       {
-       "type": "chart",
+       "type": "filter",
        "slot": "cardio",
-       "title": "Cardio distance over time",
-       "kind": "line",
-       "x": "at",
-       "y": "distance"
+       "col": "at",
+       "periods": [
+        "last90",
+        "year",
+        "all"
+       ]
       },
       {
        "type": "chart",
        "slot": "cardio",
-       "title": "Cardio minutes by activity",
+       "title": "Cardio minutes by month",
        "kind": "bar",
-       "x": "activity",
+       "x": "at",
        "y": "minutes",
-       "groupBy": "value",
+       "groupBy": "month",
        "agg": "sum"
       }
      ]
@@ -530,7 +534,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "I built Workout Log. You start a workout, log strength sets (exercise, body area, reps, weight, effort) or cardio (activity, distance, minutes) as you go, then finish. Afterwards you can browse past workouts, look up every set of an exercise, and see progress charts. I assumed one workout can mix strength and cardio, and that weights and distances are in your own units. Tell me if you would rather tag each whole workout as an upper, lower, legs or cardio day instead."
+    "text": "I built Workout Log. You start a workout, log strength sets and cardio as you go, then finish it. Afterwards you can browse past workouts and see progress per exercise plus your cardio distance over time. I assumed each set is tagged Upper body, Lower body, Legs, Core or Full body, that weight is in your own unit, and that cardio is logged as minutes plus an optional distance. Tell me if you'd like it organised differently."
    }
   ]
  },
@@ -542,7 +546,7 @@ export const GALLERY = [
    "name": "Plant Care",
    "icon": "🪴",
    "color": "#2f9e44",
-   "description": "Log watering, feeding and care for each of your houseplants.",
+   "description": "Log watering, feeding and repotting for each of your houseplants.",
    "needs": [
     {
      "slot": "plants",
@@ -555,19 +559,19 @@ export const GALLERY = [
        "label": "Name"
       },
       {
-       "key": "location",
-       "kind": "text",
-       "label": "Location"
-      },
-      {
        "key": "species",
        "kind": "text",
        "label": "Species"
       },
       {
-       "key": "added_on",
+       "key": "location",
+       "kind": "text",
+       "label": "Location"
+      },
+      {
+       "key": "acquired",
        "kind": "date",
-       "label": "Added"
+       "label": "Acquired"
       },
       {
        "key": "notes",
@@ -578,7 +582,7 @@ export const GALLERY = [
     },
     {
      "slot": "care",
-     "label": "Care events",
+     "label": "Care log",
      "access": "write",
      "columns": [
       {
@@ -610,6 +614,23 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Plants",
+     "icon": "🪴"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "insights",
+     "label": "Insights",
+     "icon": "📊"
+    }
+   ],
    "screens": [
     {
      "id": "home",
@@ -617,10 +638,14 @@ export const GALLERY = [
      "blocks": [
       {
        "type": "stats",
-       "slot": "plants",
+       "slot": "care",
+       "range": {
+        "col": "at",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Plants",
+         "label": "Care this week",
          "agg": "count"
         }
        ]
@@ -628,22 +653,32 @@ export const GALLERY = [
       {
        "type": "stats",
        "slot": "care",
+       "range": {
+        "col": "at",
+        "period": "week"
+       },
+       "where": [
+        {
+         "col": "action",
+         "op": "eq",
+         "value": "Water"
+        }
+       ],
        "items": [
         {
-         "label": "Care entries",
+         "label": "Waterings this week",
          "agg": "count"
-        },
-        {
-         "label": "Total water/feed (ml)",
-         "agg": "sum",
-         "col": "amount"
         }
        ]
       },
       {
+       "type": "note",
+       "text": "Tap a plant to log watering, feeding and more."
+      },
+      {
        "type": "list",
        "slot": "plants",
-       "title": "Tap a plant to log care",
+       "title": "Plants",
        "cols": {
         "title": "name",
         "subtitle": "location",
@@ -654,25 +689,14 @@ export const GALLERY = [
         "dir": "asc"
        },
        "limit": 100,
-       "open": "plant_detail"
+       "open": "plant_detail",
+       "edit": true
       },
       {
        "type": "button",
        "label": "Add plant",
        "to": "add_plant",
        "style": "primary"
-      },
-      {
-       "type": "button",
-       "label": "Care history",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Progress",
-       "to": "progress",
-       "style": "link"
       }
      ]
     },
@@ -690,28 +714,31 @@ export const GALLERY = [
         {
          "col": "name",
          "label": "Name",
-         "placeholder": "Monstera by the window"
-        },
-        {
-         "col": "location",
-         "label": "Location",
-         "placeholder": "Living room",
-         "suggest": true
+         "placeholder": "Kitchen monstera"
         },
         {
          "col": "species",
          "label": "Species",
          "placeholder": "Monstera deliciosa",
-         "suggest": true
+         "suggest": true,
+         "optional": true
         },
         {
-         "col": "added_on",
-         "label": "Added"
+         "col": "location",
+         "label": "Location",
+         "placeholder": "Living room window",
+         "suggest": true,
+         "optional": true
+        },
+        {
+         "col": "acquired",
+         "label": "Acquired",
+         "optional": true
         },
         {
          "col": "notes",
          "label": "Notes",
-         "placeholder": "Likes bright indirect light"
+         "optional": true
         }
        ]
       }
@@ -722,22 +749,6 @@ export const GALLERY = [
      "title": "Plant",
      "blocks": [
       {
-       "type": "list",
-       "slot": "plants",
-       "title": "Plant",
-       "scope": "row",
-       "cols": {
-        "title": "name",
-        "subtitle": "notes",
-        "value": "location"
-       },
-       "sort": {
-        "col": "name",
-        "dir": "asc"
-       },
-       "limit": 1
-      },
-      {
        "type": "stats",
        "slot": "care",
        "scope": "row",
@@ -747,7 +758,7 @@ export const GALLERY = [
          "agg": "count"
         },
         {
-         "label": "Total ml",
+         "label": "Total water (ml)",
          "agg": "sum",
          "col": "amount"
         }
@@ -766,28 +777,29 @@ export const GALLERY = [
          "options": [
           "Water",
           "Fertilize",
-          "Mist",
           "Repot",
           "Prune",
+          "Mist",
           "Pest treatment",
-          "Other"
+          "Rotate"
          ]
-        },
-        {
-         "col": "amount",
-         "label": "Amount (ml, optional)",
-         "min": 0,
-         "step": 10
         },
         {
          "col": "at",
          "label": "Time"
         },
         {
+         "col": "amount",
+         "label": "Amount (ml)",
+         "min": 0,
+         "step": 10,
+         "optional": true
+        },
+        {
          "col": "notes",
          "label": "Notes",
-         "placeholder": "Soil was dry",
-         "suggest": true
+         "placeholder": "Soil was bone dry",
+         "optional": true
         }
        ]
       },
@@ -796,53 +808,82 @@ export const GALLERY = [
        "slot": "care",
        "title": "Care history",
        "scope": "row",
+       "edit": true,
        "cols": {
         "title": "action",
-        "subtitle": "at",
-        "value": "amount"
-       },
-       "sort": {
-        "col": "at",
-        "dir": "desc"
-       },
-       "limit": 30
-      }
-     ]
-    },
-    {
-     "id": "history",
-     "title": "Care history",
-     "blocks": [
-      {
-       "type": "list",
-       "slot": "care",
-       "title": "All care",
-       "rule": true,
-       "cols": {
-        "title": "action",
-        "subtitle": "at",
-        "value": "amount"
+        "subtitle": "notes",
+        "value": "at"
        },
        "sort": {
         "col": "at",
         "dir": "desc"
        },
        "limit": 50
-      },
-      {
-       "type": "note",
-       "text": "Open a plant from the home screen to see care for that plant only."
       }
      ]
     },
     {
-     "id": "progress",
-     "title": "Progress",
+     "id": "history",
+     "title": "History",
      "blocks": [
+      {
+       "type": "filter",
+       "slot": "care",
+       "col": "action"
+      },
+      {
+       "type": "list",
+       "slot": "care",
+       "title": "All care",
+       "rule": true,
+       "edit": true,
+       "cols": {
+        "title": "action",
+        "subtitle": "notes",
+        "value": "at"
+       },
+       "sort": {
+        "col": "at",
+        "dir": "desc"
+       },
+       "limit": 50
+      }
+     ]
+    },
+    {
+     "id": "insights",
+     "title": "Insights",
+     "blocks": [
+      {
+       "type": "filter",
+       "slot": "care",
+       "col": "at",
+       "periods": [
+        "last30",
+        "last90",
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "care",
+       "items": [
+        {
+         "label": "Care entries",
+         "agg": "count"
+        },
+        {
+         "label": "Water given (ml)",
+         "agg": "sum",
+         "col": "amount"
+        }
+       ]
+      },
       {
        "type": "chart",
        "slot": "care",
-       "title": "Care by type",
+       "title": "Care by action",
        "kind": "bar",
        "x": "action",
        "groupBy": "value",
@@ -850,11 +891,12 @@ export const GALLERY = [
       },
       {
        "type": "chart",
-       "slot": "care",
-       "title": "Amount per entry over time",
-       "kind": "line",
-       "x": "at",
-       "y": "amount"
+       "slot": "plants",
+       "title": "Plants by location",
+       "kind": "bar",
+       "x": "location",
+       "groupBy": "value",
+       "agg": "count"
       }
      ]
     }
@@ -867,7 +909,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "Built Plant Care: tap a plant to log watering, fertilizer, misting, repotting and more, see its care history, and browse all care and charts over time. I assumed you want one entry per plant per care action, with an optional amount such as millilitres. Reminders and \"next watering due\" are not possible yet, so this is a log rather than a schedule. Let me know if you would rather track things differently."
+    "text": "Built Plant Care: add your plants, tap one to log watering, fertilizing, repotting and more, then browse everything in History and see your habits in Insights. I assumed each care entry belongs to one plant and that amounts (like ml of water) are optional. Reminders and \"due for water\" alerts aren't possible yet. Tell me if you track plants differently."
    }
   ]
  },
@@ -876,7 +918,7 @@ export const GALLERY = [
   "generated": true,
   "preinstall": false,
   "spec": {
-   "name": "Money Map",
+   "name": "Spending",
    "icon": "💸",
    "color": "#1c7ed6",
    "description": "Log expenses and see where your money goes.",
@@ -910,6 +952,23 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Home",
+     "icon": "🏠"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "insights",
+     "label": "Insights",
+     "icon": "📊"
+    }
+   ],
    "screens": [
     {
      "id": "home",
@@ -918,6 +977,11 @@ export const GALLERY = [
       {
        "type": "stats",
        "slot": "expenses",
+       "title": "This month",
+       "range": {
+        "col": "date",
+        "period": "month"
+       },
        "items": [
         {
          "label": "Total spent",
@@ -942,21 +1006,9 @@ export const GALLERY = [
        "style": "primary"
       },
       {
-       "type": "button",
-       "label": "Insights",
-       "to": "insights",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
        "type": "list",
        "slot": "expenses",
-       "title": "Recent expenses",
+       "title": "Recent",
        "cols": {
         "title": "category",
         "subtitle": "note",
@@ -966,7 +1018,8 @@ export const GALLERY = [
         "col": "date",
         "dir": "desc"
        },
-       "limit": 5
+       "limit": 5,
+       "edit": true
       }
      ]
     },
@@ -978,7 +1031,7 @@ export const GALLERY = [
        "type": "form",
        "slot": "expenses",
        "title": "New expense",
-       "submit": "Save expense",
+       "submit": "Save",
        "then": "back",
        "fields": [
         {
@@ -1011,7 +1064,8 @@ export const GALLERY = [
         {
          "col": "note",
          "label": "Note",
-         "placeholder": "What was it?"
+         "placeholder": "What was it?",
+         "optional": true
         }
        ]
       }
@@ -1022,20 +1076,52 @@ export const GALLERY = [
      "title": "History",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "expenses",
+       "col": "category"
+      },
+      {
+       "type": "filter",
+       "slot": "expenses",
+       "col": "date",
+       "periods": [
+        "month",
+        "last90",
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "expenses",
+       "items": [
+        {
+         "label": "Total",
+         "agg": "sum",
+         "col": "amount"
+        },
+        {
+         "label": "Entries",
+         "agg": "count"
+        }
+       ]
+      },
+      {
        "type": "list",
        "slot": "expenses",
        "title": "All expenses",
-       "rule": true,
        "cols": {
         "title": "category",
-        "subtitle": "date",
+        "subtitle": "note",
         "value": "amount"
        },
        "sort": {
         "col": "date",
         "dir": "desc"
        },
-       "limit": 50
+       "limit": 50,
+       "rule": true,
+       "edit": true
       }
      ]
     },
@@ -1043,6 +1129,17 @@ export const GALLERY = [
      "id": "insights",
      "title": "Insights",
      "blocks": [
+      {
+       "type": "filter",
+       "slot": "expenses",
+       "col": "date",
+       "periods": [
+        "month",
+        "last90",
+        "year",
+        "all"
+       ]
+      },
       {
        "type": "chart",
        "slot": "expenses",
@@ -1076,7 +1173,8 @@ export const GALLERY = [
         "col": "amount",
         "dir": "desc"
        },
-       "limit": 10
+       "limit": 5,
+       "edit": true
       }
      ]
     }
@@ -1089,7 +1187,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "Built Money Map: add an expense in a couple of taps, then see your spending by category and by month, plus your biggest expenses and a searchable history. I assumed you want to log one expense at a time with an amount, category, date and optional note, and that totals on the home screen cover everything you have logged rather than just this month (the monthly chart shows that). Tell me if you would rather track different categories or add income too."
+    "text": "I built Spending: add an expense in a few taps, see this month's total at a glance, and open Insights to see which categories and months take the most money. I assumed one entry per expense with an amount, a category, a date and an optional note, and that you track spending only, not income. Tell me if you want different categories or anything else changed."
    }
   ]
  },
@@ -1101,7 +1199,7 @@ export const GALLERY = [
    "name": "Habit Tracker",
    "icon": "✅",
    "color": "#7048e8",
-   "description": "Check in on your habits and see how consistent you are.",
+   "description": "Check in your habits daily and see how consistent you are.",
    "needs": [
     {
      "slot": "checkins",
@@ -1119,11 +1217,6 @@ export const GALLERY = [
        "label": "Habit"
       },
       {
-       "key": "count",
-       "kind": "number",
-       "label": "Count"
-      },
-      {
        "key": "note",
        "kind": "text",
        "label": "Note"
@@ -1131,23 +1224,53 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Today",
+     "icon": "✅"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "progress",
+     "label": "Progress",
+     "icon": "📈"
+    }
+   ],
    "screens": [
     {
      "id": "home",
-     "title": "Habits",
+     "title": "Today",
      "blocks": [
       {
        "type": "stats",
        "slot": "checkins",
+       "range": {
+        "col": "day",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Check-ins",
+         "label": "Check-ins this week",
          "agg": "count"
-        },
+        }
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "checkins",
+       "range": {
+        "col": "day",
+        "period": "month"
+       },
+       "items": [
         {
-         "label": "Total done",
-         "agg": "sum",
-         "col": "count"
+         "label": "Check-ins this month",
+         "agg": "count"
         }
        ]
       },
@@ -1158,31 +1281,20 @@ export const GALLERY = [
        "style": "primary"
       },
       {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Progress",
-       "to": "progress",
-       "style": "link"
-      },
-      {
        "type": "list",
        "slot": "checkins",
        "title": "Recent check-ins",
        "cols": {
         "title": "habit",
-        "subtitle": "day",
-        "value": "count"
+        "subtitle": "note",
+        "value": "day"
        },
        "sort": {
         "col": "day",
         "dir": "desc"
        },
-       "limit": 5
+       "limit": 5,
+       "edit": true
       }
      ]
     },
@@ -1194,7 +1306,7 @@ export const GALLERY = [
        "type": "form",
        "slot": "checkins",
        "title": "Check in a habit",
-       "submit": "Save check-in",
+       "submit": "Done",
        "then": "back",
        "fields": [
         {
@@ -1208,16 +1320,10 @@ export const GALLERY = [
          "label": "Day"
         },
         {
-         "col": "count",
-         "label": "Count",
-         "placeholder": "1",
-         "min": 1,
-         "step": 1
-        },
-        {
          "col": "note",
          "label": "Note",
-         "placeholder": "Optional"
+         "placeholder": "How it went",
+         "optional": true
         }
        ]
       }
@@ -1228,18 +1334,31 @@ export const GALLERY = [
      "title": "History",
      "blocks": [
       {
-       "type": "note",
-       "text": "Use the filter to see check-ins for a single habit."
+       "type": "filter",
+       "slot": "checkins",
+       "col": "habit"
+      },
+      {
+       "type": "filter",
+       "slot": "checkins",
+       "col": "day",
+       "periods": [
+        "all",
+        "week",
+        "month",
+        "last30"
+       ]
       },
       {
        "type": "list",
        "slot": "checkins",
        "title": "All check-ins",
        "rule": true,
+       "edit": true,
        "cols": {
         "title": "habit",
-        "subtitle": "day",
-        "value": "count"
+        "subtitle": "note",
+        "value": "day"
        },
        "sort": {
         "col": "day",
@@ -1254,9 +1373,30 @@ export const GALLERY = [
      "title": "Progress",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "checkins",
+       "col": "day",
+       "periods": [
+        "year",
+        "last90",
+        "last30",
+        "all"
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "checkins",
+       "items": [
+        {
+         "label": "Total check-ins",
+         "agg": "count"
+        }
+       ]
+      },
+      {
        "type": "chart",
        "slot": "checkins",
-       "title": "Check-ins by month",
+       "title": "Check-ins per month",
        "kind": "bar",
        "x": "day",
        "groupBy": "month",
@@ -1270,16 +1410,6 @@ export const GALLERY = [
        "x": "habit",
        "groupBy": "value",
        "agg": "count"
-      },
-      {
-       "type": "chart",
-       "slot": "checkins",
-       "title": "Total done by habit",
-       "kind": "bar",
-       "x": "habit",
-       "y": "count",
-       "groupBy": "value",
-       "agg": "sum"
       }
      ]
     }
@@ -1292,7 +1422,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "Built Habit Tracker: tap Check in, pick or type the habit, and save. History lets you filter by habit, and Progress charts your check-ins by month and by habit. I assumed one check-in per habit per day, with an optional count for things you do several times, and streaks are not available yet. Tell me if you would rather track it differently."
+    "text": "Built Habit Tracker: tap Check in, pick a habit, and save. Today shows your check-ins this week and this month, History lets you filter by habit and fix mistakes, and Progress charts your consistency by month and by habit. I assumed one check-in means you did a habit once on a day, and that you type habit names freely (they are suggested after the first time) rather than setting them up in advance. Tell me if you'd rather track amounts like minutes or pages."
    }
   ]
  },
@@ -1303,8 +1433,8 @@ export const GALLERY = [
   "spec": {
    "name": "Bookshelf",
    "icon": "📚",
-   "color": "#7c4a2d",
-   "description": "Keep track of the books you want to read, are reading and have finished.",
+   "color": "#7b4b2a",
+   "description": "Track the books you want, read and finished.",
    "needs": [
     {
      "slot": "books",
@@ -1349,17 +1479,45 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Reading",
+     "icon": "📖"
+    },
+    {
+     "screen": "library",
+     "label": "Library",
+     "icon": "📚"
+    },
+    {
+     "screen": "stats",
+     "label": "Stats",
+     "icon": "📊"
+    }
+   ],
    "screens": [
     {
      "id": "home",
-     "title": "Bookshelf",
+     "title": "Reading",
      "blocks": [
       {
        "type": "stats",
        "slot": "books",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Finished"
+        }
+       ],
+       "range": {
+        "col": "finished_on",
+        "period": "year"
+       },
        "items": [
         {
-         "label": "Books",
+         "label": "Finished this year",
          "agg": "count"
         },
         {
@@ -1376,21 +1534,17 @@ export const GALLERY = [
        "style": "primary"
       },
       {
-       "type": "button",
-       "label": "Library",
-       "to": "library",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Stats",
-       "to": "stats",
-       "style": "link"
-      },
-      {
        "type": "list",
        "slot": "books",
        "title": "Currently reading",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Reading"
+        }
+       ],
+       "edit": true,
        "cols": {
         "title": "title",
         "subtitle": "author"
@@ -1399,11 +1553,30 @@ export const GALLERY = [
         "col": "added_at",
         "dir": "desc"
        },
-       "filter": {
-        "col": "status",
-        "value": "Reading"
+       "limit": 20
+      },
+      {
+       "type": "list",
+       "slot": "books",
+       "title": "Recently finished",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Finished"
+        }
+       ],
+       "edit": true,
+       "cols": {
+        "title": "title",
+        "subtitle": "author",
+        "value": "rating"
        },
-       "limit": 10
+       "sort": {
+        "col": "finished_on",
+        "dir": "desc"
+       },
+       "limit": 3
       }
      ]
     },
@@ -1443,26 +1616,25 @@ export const GALLERY = [
          "label": "Rating (1-5)",
          "min": 1,
          "max": 5,
-         "step": 1
+         "step": 1,
+         "optional": true
         },
         {
          "col": "finished_on",
-         "label": "Finished on"
+         "label": "Finished on",
+         "optional": true
         },
         {
          "col": "notes",
          "label": "Notes",
-         "placeholder": "What stayed with you?"
+         "placeholder": "What stayed with you",
+         "optional": true
         },
         {
          "col": "added_at",
          "label": "Added"
         }
        ]
-      },
-      {
-       "type": "note",
-       "text": "Leave rating and finished date empty if you have not finished the book yet."
       }
      ]
     },
@@ -1471,20 +1643,25 @@ export const GALLERY = [
      "title": "Library",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "books",
+       "col": "status"
+      },
+      {
        "type": "list",
        "slot": "books",
        "title": "All books",
        "rule": true,
+       "edit": true,
        "cols": {
         "title": "title",
         "subtitle": "author",
-        "value": "rating"
+        "value": "status"
        },
        "sort": {
         "col": "added_at",
         "dir": "desc"
        },
-       "filter": null,
        "limit": 100
       }
      ]
@@ -1494,11 +1671,28 @@ export const GALLERY = [
      "title": "Stats",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "books",
+       "col": "finished_on",
+       "periods": [
+        "year",
+        "month",
+        "all"
+       ]
+      },
+      {
        "type": "stats",
        "slot": "books",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Finished"
+        }
+       ],
        "items": [
         {
-         "label": "Books",
+         "label": "Books finished",
          "agg": "count"
         },
         {
@@ -1516,26 +1710,47 @@ export const GALLERY = [
       {
        "type": "chart",
        "slot": "books",
-       "title": "Books finished per month",
+       "title": "Finished per month",
        "kind": "bar",
        "x": "finished_on",
        "groupBy": "month",
-       "agg": "count"
+       "agg": "count",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Finished"
+        }
+       ]
       },
       {
        "type": "chart",
        "slot": "books",
-       "title": "Average rating by status",
+       "title": "Average rating by author",
        "kind": "bar",
-       "x": "status",
+       "x": "author",
        "y": "rating",
        "groupBy": "value",
-       "agg": "avg"
+       "agg": "avg",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Finished"
+        }
+       ]
       },
       {
        "type": "list",
        "slot": "books",
-       "title": "Highest rated",
+       "title": "Top rated",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Finished"
+        }
+       ],
        "cols": {
         "title": "title",
         "subtitle": "author",
@@ -1558,7 +1773,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "I built Bookshelf, where you add books with a status, a rating and notes. It shows what you are reading now on the home screen, keeps a library you can filter by status, and charts how many books you finish each month. I assumed one entry per book with a 1-5 rating. Changing a book's status after adding it is not possible yet, so add it again as Finished when you finish it. Tell me if you would rather track reading sessions or pages."
+    "text": "Built Bookshelf: add books as want to read, reading or finished, rate them 1 to 5, and see what you finished this year and your top-rated reads. I assumed one entry per book, with status updated by tapping a book in the list rather than logging each reading session. Tell me if you would rather track pages or sessions too."
    }
   ]
  },
@@ -1570,7 +1785,7 @@ export const GALLERY = [
    "name": "Car Log",
    "icon": "🚗",
    "color": "#1c7ed6",
-   "description": "Track fuel, repairs and what your car costs.",
+   "description": "Log fill-ups and repairs and see what your car costs.",
    "needs": [
     {
      "slot": "fillups",
@@ -1578,8 +1793,8 @@ export const GALLERY = [
      "access": "write",
      "columns": [
       {
-       "key": "date",
-       "kind": "date",
+       "key": "filled_at",
+       "kind": "datetime",
        "label": "Date"
       },
       {
@@ -1611,30 +1826,35 @@ export const GALLERY = [
      ]
     },
     {
-     "slot": "services",
-     "label": "Repairs and services",
+     "slot": "repairs",
+     "label": "Repairs and service",
      "access": "write",
      "columns": [
       {
-       "key": "date",
-       "kind": "date",
+       "key": "done_at",
+       "kind": "datetime",
        "label": "Date"
       },
       {
-       "key": "type",
+       "key": "odometer",
+       "kind": "number",
+       "label": "Odometer"
+      },
+      {
+       "key": "item",
        "kind": "text",
-       "label": "Type"
+       "label": "What was done"
+      },
+      {
+       "key": "category",
+       "kind": "text",
+       "label": "Category"
       },
       {
        "key": "cost",
        "kind": "number",
        "label": "Cost",
        "format": "currency"
-      },
-      {
-       "key": "odometer",
-       "kind": "number",
-       "label": "Odometer"
       },
       {
        "key": "shop",
@@ -1649,6 +1869,28 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Home",
+     "icon": "🚗"
+    },
+    {
+     "screen": "fuel",
+     "label": "Fuel",
+     "icon": "⛽"
+    },
+    {
+     "screen": "repairs",
+     "label": "Repairs",
+     "icon": "🔧"
+    },
+    {
+     "screen": "costs",
+     "label": "Costs",
+     "icon": "📊"
+    }
+   ],
    "screens": [
     {
      "id": "home",
@@ -1657,79 +1899,91 @@ export const GALLERY = [
       {
        "type": "stats",
        "slot": "fillups",
-       "title": "Fuel",
+       "title": "Fuel this month",
+       "range": {
+        "col": "filled_at",
+        "period": "month"
+       },
        "items": [
         {
-         "label": "Fill-ups",
-         "agg": "count"
-        },
-        {
-         "label": "Spent on fuel",
+         "label": "Fuel spend",
          "agg": "sum",
          "col": "cost"
         },
         {
-         "label": "Odometer",
-         "agg": "max",
-         "col": "odometer"
+         "label": "Fuel amount",
+         "agg": "sum",
+         "col": "amount"
+        },
+        {
+         "label": "Fill-ups",
+         "agg": "count"
         }
        ]
       },
       {
        "type": "stats",
-       "slot": "services",
-       "title": "Repairs",
+       "slot": "repairs",
+       "title": "Repairs this year",
+       "range": {
+        "col": "done_at",
+        "period": "year"
+       },
        "items": [
         {
-         "label": "Services",
-         "agg": "count"
-        },
-        {
-         "label": "Spent on repairs",
+         "label": "Repair spend",
          "agg": "sum",
          "col": "cost"
+        },
+        {
+         "label": "Repairs",
+         "agg": "count"
         }
        ]
       },
       {
        "type": "button",
        "label": "Log fill-up",
-       "to": "add_fillup",
+       "to": "add_fuel",
        "style": "primary"
       },
       {
        "type": "button",
        "label": "Log repair or service",
-       "to": "add_service",
-       "style": "link"
+       "to": "add_repair",
+       "style": "secondary"
       },
       {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Progress",
-       "to": "progress",
-       "style": "link"
+       "type": "list",
+       "slot": "fillups",
+       "title": "Recent fill-ups",
+       "cols": {
+        "title": "filled_at",
+        "subtitle": "station",
+        "value": "cost"
+       },
+       "sort": {
+        "col": "filled_at",
+        "dir": "desc"
+       },
+       "limit": 3,
+       "edit": true
       }
      ]
     },
     {
-     "id": "add_fillup",
-     "title": "Fill-up",
+     "id": "add_fuel",
+     "title": "Log fill-up",
      "blocks": [
       {
        "type": "form",
        "slot": "fillups",
-       "title": "Log a fill-up",
+       "title": "New fill-up",
        "submit": "Save fill-up",
        "then": "back",
        "fields": [
         {
-         "col": "date",
+         "col": "filled_at",
          "label": "Date"
         },
         {
@@ -1747,47 +2001,54 @@ export const GALLERY = [
         {
          "col": "odometer",
          "label": "Odometer",
-         "min": 0
+         "min": 0,
+         "optional": true
         },
         {
          "col": "station",
          "label": "Station",
-         "placeholder": "Shell, Main St",
-         "suggest": true
+         "placeholder": "Shell Main St",
+         "suggest": true,
+         "optional": true
         },
         {
          "col": "notes",
-         "label": "Notes"
+         "label": "Notes",
+         "optional": true
         }
        ]
       }
      ]
     },
     {
-     "id": "add_service",
-     "title": "Repair or service",
+     "id": "add_repair",
+     "title": "Log repair",
      "blocks": [
       {
        "type": "form",
-       "slot": "services",
-       "title": "Log a repair or service",
-       "submit": "Save",
+       "slot": "repairs",
+       "title": "New repair or service",
+       "submit": "Save repair",
        "then": "back",
        "fields": [
         {
-         "col": "date",
+         "col": "done_at",
          "label": "Date"
         },
         {
-         "col": "type",
-         "label": "Type",
+         "col": "item",
+         "label": "What was done",
+         "placeholder": "Oil change",
+         "suggest": true
+        },
+        {
+         "col": "category",
+         "label": "Category",
          "options": [
-          "Oil change",
-          "Tires",
-          "Brakes",
-          "Battery",
-          "Inspection",
+          "Maintenance",
           "Repair",
+          "Tires",
+          "Inspection",
           "Other"
          ]
         },
@@ -1800,55 +2061,71 @@ export const GALLERY = [
         {
          "col": "odometer",
          "label": "Odometer",
-         "min": 0
+         "min": 0,
+         "optional": true
         },
         {
          "col": "shop",
          "label": "Shop",
-         "placeholder": "Garage name",
-         "suggest": true
+         "suggest": true,
+         "optional": true
         },
         {
          "col": "notes",
          "label": "Notes",
-         "placeholder": "What was done"
+         "optional": true
         }
        ]
       }
      ]
     },
     {
-     "id": "history",
-     "title": "History",
+     "id": "fuel",
+     "title": "Fuel",
      "blocks": [
+      {
+       "type": "filter",
+       "slot": "fillups",
+       "col": "filled_at",
+       "periods": [
+        "month",
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "fillups",
+       "items": [
+        {
+         "label": "Spent",
+         "agg": "sum",
+         "col": "cost"
+        },
+        {
+         "label": "Avg per fill-up",
+         "agg": "avg",
+         "col": "cost"
+        },
+        {
+         "label": "Fill-ups",
+         "agg": "count"
+        }
+       ]
+      },
       {
        "type": "list",
        "slot": "fillups",
-       "title": "Fill-ups",
+       "title": "All fill-ups",
        "rule": true,
+       "edit": true,
        "cols": {
-        "title": "date",
+        "title": "filled_at",
         "subtitle": "station",
         "value": "cost"
        },
        "sort": {
-        "col": "date",
-        "dir": "desc"
-       },
-       "limit": 50
-      },
-      {
-       "type": "list",
-       "slot": "services",
-       "title": "Repairs and services",
-       "rule": true,
-       "cols": {
-        "title": "type",
-        "subtitle": "date",
-        "value": "cost"
-       },
-       "sort": {
-        "col": "date",
+        "col": "filled_at",
         "dir": "desc"
        },
        "limit": 50
@@ -1856,33 +2133,103 @@ export const GALLERY = [
      ]
     },
     {
-     "id": "progress",
-     "title": "Progress",
+     "id": "repairs",
+     "title": "Repairs",
      "blocks": [
+      {
+       "type": "filter",
+       "slot": "repairs",
+       "col": "category"
+      },
+      {
+       "type": "stats",
+       "slot": "repairs",
+       "items": [
+        {
+         "label": "Spent",
+         "agg": "sum",
+         "col": "cost"
+        },
+        {
+         "label": "Entries",
+         "agg": "count"
+        }
+       ]
+      },
+      {
+       "type": "list",
+       "slot": "repairs",
+       "title": "All repairs and service",
+       "rule": true,
+       "edit": true,
+       "cols": {
+        "title": "item",
+        "subtitle": "done_at",
+        "value": "cost"
+       },
+       "sort": {
+        "col": "done_at",
+        "dir": "desc"
+       },
+       "limit": 50
+      },
+      {
+       "type": "button",
+       "label": "Log repair or service",
+       "to": "add_repair",
+       "style": "secondary"
+      }
+     ]
+    },
+    {
+     "id": "costs",
+     "title": "Costs",
+     "blocks": [
+      {
+       "type": "filter",
+       "slot": "fillups",
+       "col": "filled_at",
+       "periods": [
+        "year",
+        "last90",
+        "all"
+       ]
+      },
       {
        "type": "chart",
        "slot": "fillups",
-       "title": "Fuel spending by month",
+       "title": "Fuel spend per month",
        "kind": "bar",
-       "x": "date",
+       "x": "filled_at",
+       "y": "cost",
+       "groupBy": "month",
+       "agg": "sum"
+      },
+      {
+       "type": "filter",
+       "slot": "repairs",
+       "col": "done_at",
+       "periods": [
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "chart",
+       "slot": "repairs",
+       "title": "Repair spend per month",
+       "kind": "bar",
+       "x": "done_at",
        "y": "cost",
        "groupBy": "month",
        "agg": "sum"
       },
       {
        "type": "chart",
-       "slot": "fillups",
-       "title": "Odometer over time",
-       "kind": "line",
-       "x": "date",
-       "y": "odometer"
-      },
-      {
-       "type": "chart",
-       "slot": "services",
-       "title": "Repair cost by type",
+       "slot": "repairs",
+       "title": "Repair spend by category",
        "kind": "bar",
-       "x": "type",
+       "x": "category",
        "y": "cost",
        "groupBy": "value",
        "agg": "sum"
@@ -1898,7 +2245,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "Built Car Log: log fill-ups and repairs, see what you have spent on each, browse past entries, and chart fuel spending, mileage and repair costs by type. I assumed you track one car, enter fuel in whatever unit you use (liters or gallons), and note the odometer reading for mileage. Fuel economy and service reminders are not possible yet. Tell me if you have more than one car or want other service types."
+    "text": "I built Car Log, which keeps fuel fill-ups and repairs side by side. You log either one from home, browse each history, and see what you spend per month on a Costs tab. I assumed you track one car and want the odometer reading, cost and amount of fuel for each fill-up, with repairs sorted into simple categories like maintenance or tires. Tell me if you have several cars or want to track things differently."
    }
   ]
  },
@@ -1910,7 +2257,7 @@ export const GALLERY = [
    "name": "Sleep & Mood",
    "icon": "🌙",
    "color": "#5f3dc4",
-   "description": "Log sleep, mood and energy daily and see your trends.",
+   "description": "Log your sleep and mood daily and see how they trend.",
    "needs": [
     {
      "slot": "days",
@@ -1930,12 +2277,12 @@ export const GALLERY = [
       {
        "key": "mood",
        "kind": "number",
-       "label": "Mood (1-5)"
+       "label": "Mood"
       },
       {
        "key": "energy",
        "kind": "number",
-       "label": "Energy (1-5)"
+       "label": "Energy"
       },
       {
        "key": "note",
@@ -1945,14 +2292,36 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Today",
+     "icon": "🌙"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "trends",
+     "label": "Trends",
+     "icon": "📈"
+    }
+   ],
    "screens": [
     {
      "id": "home",
-     "title": "Sleep & Mood",
+     "title": "Today",
      "blocks": [
       {
        "type": "stats",
        "slot": "days",
+       "title": "This week",
+       "range": {
+        "col": "date",
+        "period": "week"
+       },
        "items": [
         {
          "label": "Avg sleep",
@@ -1965,8 +2334,9 @@ export const GALLERY = [
          "col": "mood"
         },
         {
-         "label": "Entries",
-         "agg": "count"
+         "label": "Avg energy",
+         "agg": "avg",
+         "col": "energy"
         }
        ]
       },
@@ -1975,18 +2345,6 @@ export const GALLERY = [
        "label": "Log today",
        "to": "log",
        "style": "primary"
-      },
-      {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Trends",
-       "to": "trends",
-       "style": "link"
       },
       {
        "type": "list",
@@ -2001,7 +2359,8 @@ export const GALLERY = [
         "col": "date",
         "dir": "desc"
        },
-       "limit": 3
+       "limit": 3,
+       "edit": true
       }
      ]
     },
@@ -2023,7 +2382,6 @@ export const GALLERY = [
         {
          "col": "hours",
          "label": "Hours slept",
-         "placeholder": "7.5",
          "min": 0,
          "max": 24,
          "step": 0.5
@@ -2031,7 +2389,6 @@ export const GALLERY = [
         {
          "col": "mood",
          "label": "Mood (1-5)",
-         "placeholder": "3",
          "min": 1,
          "max": 5,
          "step": 1
@@ -2039,7 +2396,6 @@ export const GALLERY = [
         {
          "col": "energy",
          "label": "Energy (1-5)",
-         "placeholder": "3",
          "min": 1,
          "max": 5,
          "step": 1
@@ -2047,7 +2403,8 @@ export const GALLERY = [
         {
          "col": "note",
          "label": "Note",
-         "placeholder": "Anything notable today?"
+         "placeholder": "Anything worth remembering?",
+         "optional": true
         }
        ]
       }
@@ -2058,24 +2415,52 @@ export const GALLERY = [
      "title": "History",
      "blocks": [
       {
-       "type": "note",
-       "text": "Filter by mood to see what your good days have in common."
+       "type": "filter",
+       "slot": "days",
+       "col": "date",
+       "periods": [
+        "last30",
+        "last90",
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "days",
+       "items": [
+        {
+         "label": "Entries",
+         "agg": "count"
+        },
+        {
+         "label": "Avg sleep",
+         "agg": "avg",
+         "col": "hours"
+        },
+        {
+         "label": "Avg mood",
+         "agg": "avg",
+         "col": "mood"
+        }
+       ]
       },
       {
        "type": "list",
        "slot": "days",
        "title": "All days",
-       "rule": true,
        "cols": {
         "title": "date",
         "subtitle": "note",
-        "value": "hours"
+        "value": "mood"
        },
        "sort": {
         "col": "date",
         "dir": "desc"
        },
-       "limit": 50
+       "limit": 50,
+       "rule": true,
+       "edit": true
       }
      ]
     },
@@ -2083,6 +2468,17 @@ export const GALLERY = [
      "id": "trends",
      "title": "Trends",
      "blocks": [
+      {
+       "type": "filter",
+       "slot": "days",
+       "col": "date",
+       "periods": [
+        "last30",
+        "last90",
+        "year",
+        "all"
+       ]
+      },
       {
        "type": "chart",
        "slot": "days",
@@ -2110,14 +2506,27 @@ export const GALLERY = [
        "agg": "avg"
       },
       {
-       "type": "chart",
+       "type": "list",
        "slot": "days",
-       "title": "Average sleep by month",
-       "kind": "bar",
-       "x": "date",
-       "y": "hours",
-       "groupBy": "month",
-       "agg": "avg"
+       "title": "Good days (mood 4+)",
+       "where": [
+        {
+         "col": "mood",
+         "op": "gte",
+         "value": 4
+        }
+       ],
+       "cols": {
+        "title": "date",
+        "subtitle": "note",
+        "value": "hours"
+       },
+       "sort": {
+        "col": "hours",
+        "dir": "desc"
+       },
+       "limit": 20,
+       "edit": true
       }
      ]
     }
@@ -2130,7 +2539,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "I built Sleep & Mood: one quick daily entry for hours slept, mood and energy on a 1 to 5 scale, and a note, plus a history you can sort and filter and a trends screen with your own averages over time. I assumed one entry per day with hours typed in rather than timing bedtime and waking, and no tags yet. Tell me if you would rather track going to bed and waking up, or add tags like caffeine or exercise."
+    "text": "I built Sleep & Mood, a daily journal where you log hours slept, mood and energy in a few taps. It shows this week's averages, your history and trend charts, including a list of your good days so you can spot what they have in common. I assumed one entry per day with mood and energy on a 1 to 5 scale, rather than tracking bedtime and wake-up times, so tell me if you'd prefer that."
    }
   ]
  },
@@ -2142,7 +2551,7 @@ export const GALLERY = [
    "name": "Study Timer",
    "icon": "📚",
    "color": "#5f3dc4",
-   "description": "Time study sessions and see where your hours go.",
+   "description": "Time your study sessions and track which classes you study.",
    "needs": [
     {
      "slot": "study_sessions",
@@ -2163,12 +2572,17 @@ export const GALLERY = [
        "key": "ended_at",
        "kind": "datetime",
        "label": "Finished"
+      },
+      {
+       "key": "notes",
+       "kind": "text",
+       "label": "Notes"
       }
      ]
     },
     {
-     "slot": "study_entries",
-     "label": "Study entries",
+     "slot": "study_topics",
+     "label": "Topics studied",
      "access": "write",
      "columns": [
       {
@@ -2193,16 +2607,28 @@ export const GALLERY = [
        "label": "Topic"
       },
       {
-       "key": "minutes",
-       "kind": "number",
-       "label": "Minutes"
-      },
-      {
        "key": "focus",
        "kind": "number",
        "label": "Focus (1-5)"
       }
      ]
+    }
+   ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Study",
+     "icon": "📚"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "progress",
+     "label": "Progress",
+     "icon": "📈"
     }
    ],
    "screens": [
@@ -2213,21 +2639,28 @@ export const GALLERY = [
       {
        "type": "stats",
        "slot": "study_sessions",
+       "range": {
+        "col": "started_at",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Sessions",
+         "label": "Sessions this week",
          "agg": "count"
         }
        ]
       },
       {
        "type": "stats",
-       "slot": "study_entries",
+       "slot": "study_topics",
+       "range": {
+        "col": "at",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Minutes studied",
-         "agg": "sum",
-         "col": "minutes"
+         "label": "Topics this week",
+         "agg": "count"
         },
         {
          "label": "Avg focus",
@@ -2238,22 +2671,10 @@ export const GALLERY = [
       },
       {
        "type": "button",
-       "label": "Start session",
+       "label": "Start studying",
        "action": "start",
        "slot": "study_sessions",
        "style": "primary"
-      },
-      {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Progress",
-       "to": "progress",
-       "style": "link"
       },
       {
        "type": "list",
@@ -2261,7 +2682,8 @@ export const GALLERY = [
        "title": "Recent sessions",
        "cols": {
         "title": "started_at",
-        "subtitle": "ended_at"
+        "subtitle": "notes",
+        "value": "ended_at"
        },
        "sort": {
         "col": "started_at",
@@ -2278,12 +2700,12 @@ export const GALLERY = [
      "blocks": [
       {
        "type": "note",
-       "text": "Timer is running. Log each class you work on, then tap Finish."
+       "text": "Your session is running. Log what you're working on, then tap Finish when you're done."
       },
       {
        "type": "form",
-       "slot": "study_entries",
-       "title": "What did you study?",
+       "slot": "study_topics",
+       "title": "What are you studying?",
        "submit": "Save",
        "scope": "open",
        "fields": [
@@ -2296,21 +2718,17 @@ export const GALLERY = [
         {
          "col": "topic",
          "label": "Topic",
-         "placeholder": "Chapter 4 review",
-         "suggest": true
-        },
-        {
-         "col": "minutes",
-         "label": "Minutes",
-         "min": 0,
-         "step": 5
+         "placeholder": "Cell division",
+         "suggest": true,
+         "optional": true
         },
         {
          "col": "focus",
          "label": "Focus (1-5)",
          "min": 1,
          "max": 5,
-         "step": 1
+         "step": 1,
+         "optional": true
         },
         {
          "col": "at",
@@ -2320,13 +2738,14 @@ export const GALLERY = [
       },
       {
        "type": "list",
-       "slot": "study_entries",
+       "slot": "study_topics",
        "title": "This session",
        "scope": "open",
+       "edit": true,
        "cols": {
         "title": "class",
         "subtitle": "topic",
-        "value": "minutes"
+        "value": "focus"
        },
        "sort": {
         "col": "at",
@@ -2348,13 +2767,26 @@ export const GALLERY = [
      "title": "History",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "study_sessions",
+       "col": "started_at",
+       "periods": [
+        "week",
+        "month",
+        "year",
+        "all"
+       ]
+      },
+      {
        "type": "list",
        "slot": "study_sessions",
        "title": "All sessions",
        "rule": true,
+       "edit": true,
        "cols": {
         "title": "started_at",
-        "subtitle": "ended_at"
+        "subtitle": "notes",
+        "value": "ended_at"
        },
        "sort": {
         "col": "started_at",
@@ -2362,22 +2794,6 @@ export const GALLERY = [
        },
        "limit": 50,
        "open": "session_detail"
-      },
-      {
-       "type": "list",
-       "slot": "study_entries",
-       "title": "All entries",
-       "rule": true,
-       "cols": {
-        "title": "class",
-        "subtitle": "topic",
-        "value": "minutes"
-       },
-       "sort": {
-        "col": "at",
-        "dir": "desc"
-       },
-       "limit": 50
       }
      ]
     },
@@ -2386,26 +2802,33 @@ export const GALLERY = [
      "title": "Progress",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "study_topics",
+       "col": "at",
+       "periods": [
+        "month",
+        "last30",
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "filter",
+       "slot": "study_topics",
+       "col": "class"
+      },
+      {
        "type": "chart",
-       "slot": "study_entries",
-       "title": "Minutes by class",
+       "slot": "study_topics",
+       "title": "Topics by class",
        "kind": "bar",
        "x": "class",
-       "y": "minutes",
        "groupBy": "value",
-       "agg": "sum"
+       "agg": "count"
       },
       {
        "type": "chart",
-       "slot": "study_entries",
-       "title": "Minutes over time",
-       "kind": "line",
-       "x": "at",
-       "y": "minutes"
-      },
-      {
-       "type": "chart",
-       "slot": "study_entries",
+       "slot": "study_topics",
        "title": "Focus over time",
        "kind": "line",
        "x": "at",
@@ -2420,11 +2843,13 @@ export const GALLERY = [
       {
        "type": "list",
        "slot": "study_sessions",
-       "title": "Times",
+       "title": "Session",
        "scope": "row",
+       "edit": true,
        "cols": {
         "title": "started_at",
-        "subtitle": "ended_at"
+        "subtitle": "notes",
+        "value": "ended_at"
        },
        "sort": {
         "col": "started_at",
@@ -2434,34 +2859,30 @@ export const GALLERY = [
       },
       {
        "type": "stats",
-       "slot": "study_entries",
+       "slot": "study_topics",
        "scope": "row",
        "items": [
         {
-         "label": "Minutes",
-         "agg": "sum",
-         "col": "minutes"
+         "label": "Topics",
+         "agg": "count"
         },
         {
          "label": "Avg focus",
          "agg": "avg",
          "col": "focus"
-        },
-        {
-         "label": "Entries",
-         "agg": "count"
         }
        ]
       },
       {
        "type": "list",
-       "slot": "study_entries",
-       "title": "Studied",
+       "slot": "study_topics",
+       "title": "What you studied",
        "scope": "row",
+       "edit": true,
        "cols": {
         "title": "class",
         "subtitle": "topic",
-        "value": "minutes"
+        "value": "focus"
        },
        "sort": {
         "col": "at",
@@ -2480,7 +2901,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "Built Study Timer: tap Start session, note each class and topic as you work, then tap Finish. History and progress charts show your time per class and your focus over time. I assumed one sitting can cover several classes, and since the app can't yet calculate a duration from start and finish, you enter the minutes spent on each class yourself. Tell me if you'd rather log one class per session or drop the focus rating."
+    "text": "Built Study Timer: tap Start when you sit down, log the class and topic you're working on, and tap Finish when you're done. History and Progress screens show past sessions and which classes you study most. I assumed one session can cover more than one class, and I added an optional 1-5 focus rating. Tell me if you'd rather pick a single class per session."
    }
   ]
  },
@@ -2489,30 +2910,68 @@ export const GALLERY = [
   "generated": true,
   "preinstall": false,
   "spec": {
-   "name": "Mat Log",
+   "name": "Jiu Jitsu Log",
    "icon": "🥋",
-   "color": "#1c4e80",
-   "description": "Log classes, rolls and the techniques you learn.",
+   "color": "#1c3d7a",
+   "description": "Log classes, the techniques you learn and your rolls.",
    "needs": [
     {
      "slot": "classes",
      "label": "Classes",
      "access": "write",
-     "flow": {
-      "start": "started_at",
-      "end": "ended_at",
-      "screen": "active"
-     },
      "columns": [
       {
-       "key": "started_at",
+       "key": "at",
        "kind": "datetime",
-       "label": "Started"
+       "label": "Date"
       },
       {
-       "key": "ended_at",
-       "kind": "datetime",
-       "label": "Finished"
+       "key": "type",
+       "kind": "text",
+       "label": "Type"
+      },
+      {
+       "key": "minutes",
+       "kind": "number",
+       "label": "Mat minutes"
+      },
+      {
+       "key": "focus",
+       "kind": "text",
+       "label": "Focus"
+      },
+      {
+       "key": "notes",
+       "kind": "text",
+       "label": "Notes"
+      }
+     ]
+    },
+    {
+     "slot": "techniques",
+     "label": "Techniques learned",
+     "access": "write",
+     "columns": [
+      {
+       "key": "class",
+       "kind": "ref",
+       "to": "classes",
+       "label": "Class"
+      },
+      {
+       "key": "name",
+       "kind": "text",
+       "label": "Technique"
+      },
+      {
+       "key": "position",
+       "kind": "text",
+       "label": "Position"
+      },
+      {
+       "key": "category",
+       "kind": "text",
+       "label": "Type"
       },
       {
        "key": "notes",
@@ -2533,19 +2992,9 @@ export const GALLERY = [
        "label": "Class"
       },
       {
-       "key": "at",
-       "kind": "datetime",
-       "label": "Time"
-      },
-      {
        "key": "partner",
        "kind": "text",
        "label": "Partner"
-      },
-      {
-       "key": "minutes",
-       "kind": "number",
-       "label": "Minutes"
       },
       {
        "key": "result",
@@ -2553,37 +3002,9 @@ export const GALLERY = [
        "label": "Result"
       },
       {
-       "key": "notes",
-       "kind": "text",
-       "label": "Notes"
-      }
-     ]
-    },
-    {
-     "slot": "techniques",
-     "label": "Techniques",
-     "access": "write",
-     "columns": [
-      {
-       "key": "class",
-       "kind": "ref",
-       "to": "classes",
-       "label": "Class"
-      },
-      {
-       "key": "at",
-       "kind": "datetime",
-       "label": "Time"
-      },
-      {
-       "key": "name",
-       "kind": "text",
-       "label": "Technique"
-      },
-      {
-       "key": "position",
-       "kind": "text",
-       "label": "Position"
+       "key": "minutes",
+       "kind": "number",
+       "label": "Minutes"
       },
       {
        "key": "notes",
@@ -2593,31 +3014,66 @@ export const GALLERY = [
      ]
     }
    ],
+   "tabs": [
+    {
+     "screen": "home",
+     "label": "Training",
+     "icon": "🥋"
+    },
+    {
+     "screen": "history",
+     "label": "History",
+     "icon": "🕘"
+    },
+    {
+     "screen": "techniques",
+     "label": "Techniques",
+     "icon": "📖"
+    },
+    {
+     "screen": "progress",
+     "label": "Progress",
+     "icon": "📈"
+    }
+   ],
    "screens": [
     {
      "id": "home",
-     "title": "Mat Log",
+     "title": "Training",
      "blocks": [
       {
        "type": "stats",
        "slot": "classes",
+       "range": {
+        "col": "at",
+        "period": "week"
+       },
        "items": [
         {
-         "label": "Classes",
+         "label": "Classes this week",
          "agg": "count"
+        },
+        {
+         "label": "Mat minutes this week",
+         "agg": "sum",
+         "col": "minutes"
         }
        ]
       },
       {
        "type": "stats",
-       "slot": "rolls",
+       "slot": "classes",
+       "range": {
+        "col": "at",
+        "period": "month"
+       },
        "items": [
         {
-         "label": "Rolls",
+         "label": "Classes this month",
          "agg": "count"
         },
         {
-         "label": "Minutes rolled",
+         "label": "Mat minutes this month",
          "agg": "sum",
          "col": "minutes"
         }
@@ -2625,50 +3081,108 @@ export const GALLERY = [
       },
       {
        "type": "button",
-       "label": "Start class",
-       "action": "start",
-       "slot": "classes",
+       "label": "Log class",
+       "to": "log_class",
        "style": "primary"
-      },
-      {
-       "type": "button",
-       "label": "History",
-       "to": "history",
-       "style": "link"
-      },
-      {
-       "type": "button",
-       "label": "Technique library",
-       "to": "techniques_all",
-       "style": "link"
       },
       {
        "type": "list",
        "slot": "classes",
        "title": "Recent classes",
        "cols": {
-        "title": "started_at",
-        "subtitle": "notes"
+        "title": "at",
+        "subtitle": "focus",
+        "value": "type"
        },
        "sort": {
-        "col": "started_at",
+        "col": "at",
         "dir": "desc"
        },
-       "limit": 3,
+       "limit": 5,
        "open": "class_detail"
       }
      ]
     },
     {
-     "id": "active",
-     "title": "Class",
+     "id": "log_class",
+     "title": "Log class",
      "blocks": [
       {
        "type": "form",
+       "slot": "classes",
+       "title": "New class",
+       "submit": "Save class",
+       "then": "back",
+       "fields": [
+        {
+         "col": "at",
+         "label": "Date"
+        },
+        {
+         "col": "type",
+         "label": "Type",
+         "options": [
+          "Gi",
+          "No-Gi",
+          "Open mat",
+          "Private",
+          "Competition"
+         ]
+        },
+        {
+         "col": "minutes",
+         "label": "Mat minutes",
+         "min": 0,
+         "step": 5,
+         "placeholder": "60"
+        },
+        {
+         "col": "focus",
+         "label": "Focus",
+         "placeholder": "Guard passing",
+         "suggest": true,
+         "optional": true
+        },
+        {
+         "col": "notes",
+         "label": "Notes",
+         "optional": true
+        }
+       ]
+      },
+      {
+       "type": "note",
+       "text": "After saving, tap the class in Recent classes to add techniques and rolls."
+      }
+     ]
+    },
+    {
+     "id": "class_detail",
+     "title": "Class",
+     "blocks": [
+      {
+       "type": "list",
        "slot": "techniques",
-       "title": "Technique learned",
+       "title": "Techniques",
+       "scope": "row",
+       "edit": true,
+       "cols": {
+        "title": "name",
+        "subtitle": "position",
+        "value": "category"
+       },
+       "sort": {
+        "col": "name",
+        "dir": "asc"
+       },
+       "limit": 50
+      },
+      {
+       "type": "form",
+       "slot": "techniques",
+       "title": "Add technique",
        "submit": "Save technique",
-       "scope": "open",
+       "scope": "row",
        "fields": [
         {
          "col": "name",
@@ -2679,26 +3193,59 @@ export const GALLERY = [
         {
          "col": "position",
          "label": "Position",
-         "placeholder": "Closed guard",
-         "suggest": true
+         "options": [
+          "Closed guard",
+          "Open guard",
+          "Half guard",
+          "Mount",
+          "Side control",
+          "Back",
+          "Turtle",
+          "Standing"
+         ]
+        },
+        {
+         "col": "category",
+         "label": "Type",
+         "options": [
+          "Submission",
+          "Sweep",
+          "Pass",
+          "Escape",
+          "Takedown",
+          "Control"
+         ]
         },
         {
          "col": "notes",
          "label": "Notes",
-         "placeholder": "Key details"
-        },
-        {
-         "col": "at",
-         "label": "Time"
+         "optional": true
         }
        ]
       },
       {
+       "type": "list",
+       "slot": "rolls",
+       "title": "Rolls",
+       "scope": "row",
+       "edit": true,
+       "cols": {
+        "title": "partner",
+        "subtitle": "result",
+        "value": "minutes"
+       },
+       "sort": {
+        "col": "partner",
+        "dir": "asc"
+       },
+       "limit": 50
+      },
+      {
        "type": "form",
        "slot": "rolls",
-       "title": "Log a roll",
+       "title": "Add roll",
        "submit": "Save roll",
-       "scope": "open",
+       "scope": "row",
        "fields": [
         {
          "col": "partner",
@@ -2706,68 +3253,28 @@ export const GALLERY = [
          "suggest": true
         },
         {
-         "col": "minutes",
-         "label": "Minutes",
-         "min": 0,
-         "step": 0.5
-        },
-        {
          "col": "result",
          "label": "Result",
          "options": [
-          "Submitted them",
-          "Got submitted",
-          "Draw"
+          "I submitted them",
+          "They submitted me",
+          "Both",
+          "No submissions"
          ]
+        },
+        {
+         "col": "minutes",
+         "label": "Minutes",
+         "min": 0,
+         "step": 1,
+         "placeholder": "5"
         },
         {
          "col": "notes",
          "label": "Notes",
-         "placeholder": "What worked, what didn't"
-        },
-        {
-         "col": "at",
-         "label": "Time"
+         "optional": true
         }
        ]
-      },
-      {
-       "type": "list",
-       "slot": "techniques",
-       "title": "Techniques this class",
-       "scope": "open",
-       "cols": {
-        "title": "name",
-        "subtitle": "position"
-       },
-       "sort": {
-        "col": "at",
-        "dir": "desc"
-       },
-       "limit": 50
-      },
-      {
-       "type": "list",
-       "slot": "rolls",
-       "title": "Rolls this class",
-       "scope": "open",
-       "cols": {
-        "title": "partner",
-        "subtitle": "result",
-        "value": "minutes"
-       },
-       "sort": {
-        "col": "at",
-        "dir": "desc"
-       },
-       "limit": 50
-      },
-      {
-       "type": "button",
-       "label": "Finish class",
-       "action": "finish",
-       "slot": "classes",
-       "style": "primary"
       }
      ]
     },
@@ -2776,86 +3283,54 @@ export const GALLERY = [
      "title": "History",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "classes",
+       "col": "at",
+       "periods": [
+        "month",
+        "year",
+        "all"
+       ]
+      },
+      {
+       "type": "filter",
+       "slot": "classes",
+       "col": "type"
+      },
+      {
        "type": "list",
        "slot": "classes",
        "title": "All classes",
        "rule": true,
+       "edit": true,
        "cols": {
-        "title": "started_at",
-        "subtitle": "notes"
+        "title": "at",
+        "subtitle": "focus",
+        "value": "type"
        },
        "sort": {
-        "col": "started_at",
+        "col": "at",
         "dir": "desc"
        },
        "limit": 50,
        "open": "class_detail"
-      },
-      {
-       "type": "button",
-       "label": "Progress",
-       "to": "progress",
-       "style": "link"
       }
      ]
     },
     {
-     "id": "class_detail",
-     "title": "Class",
+     "id": "techniques",
+     "title": "Techniques",
      "blocks": [
       {
-       "type": "stats",
-       "slot": "rolls",
-       "scope": "row",
-       "items": [
-        {
-         "label": "Rolls",
-         "agg": "count"
-        },
-        {
-         "label": "Minutes",
-         "agg": "sum",
-         "col": "minutes"
-        }
-       ]
-      },
-      {
-       "type": "list",
+       "type": "filter",
        "slot": "techniques",
-       "title": "Techniques",
-       "scope": "row",
-       "cols": {
-        "title": "name",
-        "subtitle": "position"
-       },
-       "sort": {
-        "col": "at",
-        "dir": "asc"
-       },
-       "limit": 100
+       "col": "position"
       },
       {
-       "type": "list",
-       "slot": "rolls",
-       "title": "Rolls",
-       "scope": "row",
-       "cols": {
-        "title": "partner",
-        "subtitle": "result",
-        "value": "minutes"
-       },
-       "sort": {
-        "col": "at",
-        "dir": "asc"
-       },
-       "limit": 100
-      }
-     ]
-    },
-    {
-     "id": "techniques_all",
-     "title": "Technique library",
-     "blocks": [
+       "type": "filter",
+       "slot": "techniques",
+       "col": "category"
+      },
       {
        "type": "stats",
        "slot": "techniques",
@@ -2869,18 +3344,19 @@ export const GALLERY = [
       {
        "type": "list",
        "slot": "techniques",
-       "title": "All techniques",
+       "title": "Technique library",
        "rule": true,
+       "edit": true,
        "cols": {
         "title": "name",
         "subtitle": "position",
-        "value": "at"
+        "value": "category"
        },
        "sort": {
-        "col": "at",
-        "dir": "desc"
+        "col": "name",
+        "dir": "asc"
        },
-       "limit": 50
+       "limit": 200
       }
      ]
     },
@@ -2889,12 +3365,33 @@ export const GALLERY = [
      "title": "Progress",
      "blocks": [
       {
+       "type": "filter",
+       "slot": "classes",
+       "col": "at",
+       "periods": [
+        "year",
+        "last90",
+        "all"
+       ]
+      },
+      {
        "type": "chart",
-       "slot": "rolls",
-       "title": "Roll length over time",
-       "kind": "line",
+       "slot": "classes",
+       "title": "Mat minutes per month",
+       "kind": "bar",
        "x": "at",
-       "y": "minutes"
+       "y": "minutes",
+       "groupBy": "month",
+       "agg": "sum"
+      },
+      {
+       "type": "chart",
+       "slot": "classes",
+       "title": "Classes per month",
+       "kind": "bar",
+       "x": "at",
+       "groupBy": "month",
+       "agg": "count"
       },
       {
        "type": "chart",
@@ -2902,15 +3399,6 @@ export const GALLERY = [
        "title": "Roll results",
        "kind": "bar",
        "x": "result",
-       "groupBy": "value",
-       "agg": "count"
-      },
-      {
-       "type": "chart",
-       "slot": "rolls",
-       "title": "Rolls by partner",
-       "kind": "bar",
-       "x": "partner",
        "groupBy": "value",
        "agg": "count"
       },
@@ -2934,7 +3422,7 @@ export const GALLERY = [
    },
    {
     "role": "agent",
-    "text": "Built Mat Log. Start a class, log the techniques you learn and each roll as it happens, then finish. Afterwards you can browse past classes, your technique library and rolling charts. I assumed each roll has a partner, a length in minutes and a simple result, and that techniques are tagged by position like guard or mount. Tell me if you would rather track it differently."
+    "text": "I built a jiu jitsu log. You log each class with its type and mat time, then open it to add the techniques you learned and the rolls you did. There are also tabs for your class history, a technique library filterable by position, and progress charts. I assumed you log a class after it ends rather than timing it live, and that each roll is recorded with a partner and a result. Tell me if you train or track things differently."
    }
   ]
  }

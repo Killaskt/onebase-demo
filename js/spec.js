@@ -247,6 +247,7 @@ export function validateSpec(spec) {
         const fc = col(f.col, null, 'field');
         if (fc && fc.kind === 'ref') errs.push(`${at}: field "${f.col}" is a ref column; it is filled in by scope, never typed.`);
         if (f.options && !Array.isArray(f.options)) errs.push(`${at}: options must be a list.`);
+        if (f.optional != null && typeof f.optional !== 'boolean') errs.push(`${at}: field "optional" must be true or false.`);
       }
     }
     if (b.type === 'stats') {

@@ -3,7 +3,7 @@ import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import * as db from '../../js/db.js';
-import { FEEDBACK_SQL, saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured, syncFeedback, feedbackAsText, VERSION } from '../../js/feedback.js';
+import { FEEDBACK_SQL, saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured, syncFeedback, feedbackAsText, VERSION, inboxConsent, hasInboxConsent, setInboxConsent, INBOX_CONSENT_KEY, INBOX_CONSENT_VERSION } from '../../js/feedback.js';
 import { META_SQL } from '../../js/seed.js';
 
 async function boot() {
@@ -14,9 +14,14 @@ async function boot() {
 }
 const IMG = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 const CTX = { interface: { id: 'i1', name: 'Gym' }, screen: 'history', device: { language: 'en' } };
-const CFG = { url: 'https://abc.supabase.co/', anonKey: 'anon-key', table: 'feedback', bucket: 'feedback' };
+const CFG = { url: 'https://inbox.test/', anonKey: 'anon-key', table: 'feedback', bucket: 'feedback' };
 
-beforeEach(async () => { globalThis.indexedDB = new IDBFactory(); delete globalThis.__obFeedbackConfig; await boot(); });
+beforeEach(async () => {
+  globalThis.indexedDB = new IDBFactory();
+  delete globalThis.__obFeedbackConfig;
+  try { globalThis.localStorage.removeItem(INBOX_CONSENT_KEY); } catch { /* ignore */ }
+  await boot();
+});
 
 const fakeFetch = (status = 200, onCall) => {
   const calls = [];
@@ -73,6 +78,7 @@ describe('syncFeedback', () => {
   });
   test('uploads pictures then inserts the row, marks sent and drops image data', async () => {
     globalThis.__obFeedbackConfig = CFG;
+    setInboxConsent(true);
     assert.equal(isConfigured(), true);
     const id = await saveFeedback({ kind: 'bug', note: 'Broken', images: [IMG, IMG], context: CTX });
     const f = fakeFetch();
@@ -80,8 +86,8 @@ describe('syncFeedback', () => {
     assert.equal(r.sent, 1);
     assert.equal(f.calls.length, 3);
     const day = listFeedback()[0].created_at.slice(0, 10);
-    assert.equal(f.calls[0].url, `https://abc.supabase.co/storage/v1/object/feedback/${day}/${id}-1.jpg`);
-    assert.equal(f.calls[1].url, `https://abc.supabase.co/storage/v1/object/feedback/${day}/${id}-2.jpg`);
+    assert.equal(f.calls[0].url, `https://inbox.test/storage/v1/object/feedback/${day}/${id}-1.jpg`);
+    assert.equal(f.calls[1].url, `https://inbox.test/storage/v1/object/feedback/${day}/${id}-2.jpg`);
     for (const c of f.calls.slice(0, 2)) {
       assert.equal(c.init.method, 'POST');
       assert.equal(c.init.headers.apikey, 'anon-key');
@@ -90,7 +96,7 @@ describe('syncFeedback', () => {
       assert.ok(c.init.body instanceof Uint8Array && c.init.body[0] === 0xff);
     }
     const ins = f.calls[2];
-    assert.equal(ins.url, 'https://abc.supabase.co/rest/v1/feedback');
+    assert.equal(ins.url, 'https://inbox.test/rest/v1/feedback');
     assert.equal(ins.init.headers['Content-Type'], 'application/json');
     assert.equal(ins.init.headers.Prefer, 'return=minimal');
     const body = JSON.parse(ins.init.body);
@@ -111,6 +117,7 @@ describe('syncFeedback', () => {
   });
   test('a failed upload marks failed, keeps images, and a retry can succeed', async () => {
     globalThis.__obFeedbackConfig = CFG;
+    setInboxConsent(true);
     await saveFeedback({ kind: 'bug', note: 'n', images: [IMG] });
     const bad = fakeFetch(500);
     const r = await syncFeedback({ fetchImpl: bad });
@@ -127,10 +134,64 @@ describe('syncFeedback', () => {
   });
   test('never throws, even when fetch rejects', async () => {
     globalThis.__obFeedbackConfig = CFG;
+    setInboxConsent(true);
     await saveFeedback({ kind: 'idea', note: 'n' });
     const r = await syncFeedback({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
     assert.equal(r.failed, 1);
     assert.equal(listFeedback()[0].status, 'failed');
     assert.match(listFeedback()[0].error, /Failed to fetch/);
+  });
+});
+
+describe('inbox consent', () => {
+  test('default is off, and old or unversioned flags are not consent', () => {
+    assert.equal(inboxConsent(), null);
+    assert.equal(hasInboxConsent(), false);
+    for (const v of ['1', 'true', 'granted', 'v1:1', 'yes', INBOX_CONSENT_VERSION]) {
+      globalThis.localStorage.setItem(INBOX_CONSENT_KEY, v);
+      assert.equal(inboxConsent(), null, v);
+      assert.equal(hasInboxConsent(), false, v);
+    }
+  });
+  test('setInboxConsent is remembered as v2 granted or denied', () => {
+    setInboxConsent(true);
+    assert.equal(inboxConsent(), 'granted');
+    assert.equal(hasInboxConsent(), true);
+    assert.equal(globalThis.localStorage.getItem(INBOX_CONSENT_KEY), `${INBOX_CONSENT_VERSION}:1`);
+    setInboxConsent(false);
+    assert.equal(inboxConsent(), 'denied');
+    assert.equal(hasInboxConsent(), false);
+    assert.equal(globalThis.localStorage.getItem(INBOX_CONSENT_KEY), `${INBOX_CONSENT_VERSION}:0`);
+  });
+  test('configured but no consent: no fetch calls, rows stay pending', async () => {
+    globalThis.__obFeedbackConfig = CFG;
+    await saveFeedback({ kind: 'bug', note: 'x', images: [IMG] });
+    assert.equal(isConfigured(), true);
+    assert.equal(hasInboxConsent(), false);
+    const f = fakeFetch();
+    const r = await syncFeedback({ fetchImpl: f });
+    assert.equal(f.calls.length, 0);
+    assert.equal(r.skipped, true);
+    assert.equal(listFeedback()[0].status, 'pending');
+  });
+  test('denied consent: no upload even when configured', async () => {
+    globalThis.__obFeedbackConfig = CFG;
+    setInboxConsent(false);
+    await saveFeedback({ kind: 'bug', note: 'x' });
+    const f = fakeFetch();
+    const r = await syncFeedback({ fetchImpl: f });
+    assert.equal(f.calls.length, 0);
+    assert.equal(r.skipped, true);
+    assert.equal(listFeedback()[0].status, 'pending');
+  });
+  test('empty config: no upload even after consent is granted', async () => {
+    setInboxConsent(true);
+    await saveFeedback({ kind: 'bug', note: 'x' });
+    assert.equal(isConfigured(), false);
+    const f = fakeFetch();
+    const r = await syncFeedback({ fetchImpl: f });
+    assert.equal(f.calls.length, 0);
+    assert.equal(r.skipped, true);
+    assert.equal(listFeedback()[0].status, 'pending');
   });
 });

@@ -50,15 +50,17 @@ test('reload resumes the open interface on the same screen', async ({ page }) =>
   await sheet.locator('[data-act="bind-allow"]').click();
   await expect(page.locator('.iface-head .large-title')).toHaveText('Training');
 
-  await page.locator('[data-act="go"][data-to="history"]').click();
-  await expect(page.locator('.screen-title')).toHaveText('History');
+  // Training Log has a tab bar (slice 3): History is a tab, and a reload restores the selected tab.
+  await page.locator('.iface-tab', { hasText: 'History' }).click();
+  await expect(page.locator('.iface-head .large-title')).toHaveText('History');
   expect(await page.evaluate(async () => (await import('/js/db.js')).whenSaved())).toBe(true);
 
   await page.reload();
-  await expect(page.locator('.screen-title')).toHaveText('History');
+  await expect(page.locator('.iface-head .large-title')).toHaveText('History');
+  await expect(page.locator('.iface-tab.on')).toHaveText(/History/);
   await expect(page.locator('.tabbar')).toHaveCount(0);
 
-  await page.locator('.screen-head [data-act="go"][data-to="back"]').click();
+  await page.locator('.iface-tab', { hasText: 'Training' }).click();
   await expect(page.locator('.iface-head .large-title')).toHaveText('Training');
   expect(errors).toEqual([]);
 });

@@ -8,7 +8,15 @@ export const SCOPES = ['open', 'row'];
 export const SCOPED_BLOCKS = ['form', 'list', 'stats'];
 export const DATE_KINDS = ['date', 'datetime'];
 export const AGGS = ['avg', 'max', 'min', 'sum', 'count'];
-export const BLOCK_TYPES = ['form', 'stats', 'chart', 'list', 'note', 'button'];
+export const BLOCK_TYPES = ['form', 'stats', 'chart', 'list', 'note', 'button', 'filter'];
+// Slice 3: where-conditions, time ranges, user filters and the bottom tab bar.
+export const WHERE_OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'];
+export const PERIODS = ['today', 'week', 'month', 'year', 'last7', 'last30', 'last90'];
+export const FILTER_PERIODS = [...PERIODS, 'all'];
+export const MAX_WHERE = 3;
+export const MAX_FILTERS_PER_SCREEN = 2;
+export const MIN_TABS = 2;
+export const MAX_TABS = 5;
 export const BUTTON_STYLES = ['primary', 'secondary', 'link'];
 export const MAX_SCREENS = 8;
 export const MAX_BLOCKS_PER_SCREEN = 8;
@@ -32,6 +40,12 @@ export function blockAt(spec, ref) {
   if (!m) return null;
   const s = screenById(spec, m[1]);
   return (s && s.blocks && s.blocks[Number(m[2])]) || null;
+}
+
+// The bottom tab bar of a v2 spec: [{ screen, label, icon? }]. [] when there is none.
+export function tabsOf(spec) {
+  if (!spec || !Array.isArray(spec.screens) || !Array.isArray(spec.tabs)) return [];
+  return spec.tabs.filter((t) => t && typeof t === 'object' && typeof t.screen === 'string' && screenById(spec, t.screen));
 }
 
 // ---- flows, refs and scope (slice 2) ----
@@ -155,6 +169,8 @@ export function validateSpec(spec) {
     if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${BLOCK_TYPES.join(', ')}.`); return; }
     if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
     if (b.open != null && b.type !== 'list') errs.push(`${at}: open only applies to a list.`);
+    if (b.edit != null && b.type !== 'list') errs.push(`${at}: edit only applies to a list.`);
+    if ((b.where != null || b.range != null) && !['stats', 'chart', 'list'].includes(b.type)) errs.push(`${at}: where and range only apply to stats, chart or list.`);
     if (b.type === 'note') { if (!isStr(b.text)) errs.push(`${at}: note needs text.`); return; }
     if (b.type === 'button') {
       if (!isStr(b.label)) errs.push(`${at}: button needs a label.`);
@@ -187,6 +203,41 @@ export function validateSpec(spec) {
           : `${at}: scope "row" needs a screen opened by a list (open), and slot "${b.slot}" must${b.type === 'form' ? ' have a ref column pointing to that list\'s slot' : ' be that list\'s slot or have a ref column pointing to it'}.`);
       }
     }
+    if (b.type === 'filter') {
+      const fc = col(b.col, ['text', 'date', 'datetime'], 'filter column');
+      if (b.periods != null) {
+        if (fc && !DATE_KINDS.includes(fc.kind)) errs.push(`${at}: periods only apply to a date or datetime filter column.`);
+        else if (!Array.isArray(b.periods) || b.periods.length < 2 || b.periods.length > 5) errs.push(`${at}: periods must list 2 to 5 periods.`);
+        else if (!b.periods.every((p) => FILTER_PERIODS.includes(p))) errs.push(`${at}: periods must be from ${FILTER_PERIODS.join(', ')}.`);
+        else if (new Set(b.periods).size !== b.periods.length) errs.push(`${at}: periods must not repeat.`);
+      }
+      return;
+    }
+    if (b.where != null) {
+      if (!Array.isArray(b.where) || b.where.length > MAX_WHERE) errs.push(`${at}: where must list up to ${MAX_WHERE} conditions.`);
+      else {
+        for (const w of b.where) {
+          if (!w || typeof w !== 'object') { errs.push(`${at}: each where condition needs col, op and value.`); continue; }
+          const wc = col(w.col, null, 'where column');
+          if (!WHERE_OPS.includes(w.op)) errs.push(`${at}: where op must be one of ${WHERE_OPS.join(', ')}.`);
+          const numVal = typeof w.value === 'number' && Number.isFinite(w.value);
+          if (!numVal && typeof w.value !== 'string') errs.push(`${at}: where value must be a string or a number.`);
+          if (!wc) continue;
+          if (wc.kind === 'ref') errs.push(`${at}: where column "${w.col}" is a ref column.`);
+          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && wc.kind === 'text') errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
+          if (wc.kind === 'number' && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for number column "${w.col}" must be a number.`);
+          if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
+          if (DATE_KINDS.includes(wc.kind) && numVal) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
+        }
+      }
+    }
+    if (b.range != null) {
+      if (typeof b.range !== 'object' || Array.isArray(b.range)) errs.push(`${at}: range needs col and period.`);
+      else {
+        col(b.range.col, ['date', 'datetime'], 'range column');
+        if (!PERIODS.includes(b.range.period)) errs.push(`${at}: range period must be one of ${PERIODS.join(', ')}.`);
+      }
+    }
     if (b.type === 'form') {
       if (s.need.access !== 'write') errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
@@ -196,6 +247,7 @@ export function validateSpec(spec) {
         const fc = col(f.col, null, 'field');
         if (fc && fc.kind === 'ref') errs.push(`${at}: field "${f.col}" is a ref column; it is filled in by scope, never typed.`);
         if (f.options && !Array.isArray(f.options)) errs.push(`${at}: options must be a list.`);
+        if (f.optional != null && typeof f.optional !== 'boolean') errs.push(`${at}: field "optional" must be true or false.`);
       }
     }
     if (b.type === 'stats') {
@@ -227,6 +279,10 @@ export function validateSpec(spec) {
         if (!['asc', 'desc'].includes(b.sort.dir)) errs.push(`${at}: sort.dir must be asc or desc.`);
       }
       if (b.filter) col(b.filter.col, null, 'filter column');
+      if (b.edit != null) {
+        if (b.edit !== true) errs.push(`${at}: edit must be true.`);
+        else if (s.need.access !== 'write') errs.push(`${at}: an editable list needs write access on slot "${b.slot}".`);
+      }
       if (b.open != null) {
         if (!v2) errs.push(`${at}: list "open" needs screens (a multi-screen interface).`);
         else if (typeof b.open === 'string' && screenIds.has(b.open)) targets.add(b.open);
@@ -236,6 +292,25 @@ export function validateSpec(spec) {
     }
   };
 
+  if (spec.tabs != null) {
+    const tabs = spec.tabs;
+    if (!v2) errs.push('tabs need screens (a multi-screen interface).');
+    else if (!Array.isArray(tabs) || tabs.length < MIN_TABS || tabs.length > MAX_TABS) errs.push(`tabs must list ${MIN_TABS} to ${MAX_TABS} tabs.`);
+    else {
+      const seen = new Set();
+      tabs.forEach((t, i) => {
+        const at = `Tab ${i + 1}`;
+        if (!t || typeof t !== 'object' || Array.isArray(t)) { errs.push(`${at} must be an object with screen and label.`); return; }
+        if (typeof t.screen !== 'string' || !screenIds.has(t.screen)) errs.push(`${at} goes to unknown screen "${t.screen}".`);
+        else if (seen.has(t.screen)) errs.push(`${at}: screen "${t.screen}" is already a tab.`);
+        else { seen.add(t.screen); targets.add(t.screen); }
+        if (!isStr(t.label)) errs.push(`${at} needs a label.`);
+        if (t.icon != null && !(typeof t.icon === 'string' && t.icon.length > 0 && [...t.icon].length <= 8)) errs.push(`${at}: icon must be a short emoji or symbol.`);
+      });
+      if (tabs[0] && typeof tabs[0] === 'object' && tabs[0].screen !== spec.screens[0].id) errs.push(`The first tab must be the home screen "${spec.screens[0].id}".`);
+    }
+  }
+
   if (v2) {
     spec.screens.forEach((sc) => {
       if (!sc || typeof sc !== 'object') return;
@@ -244,12 +319,14 @@ export function validateSpec(spec) {
       if (!Array.isArray(sc.blocks) || sc.blocks.length === 0) { errs.push(`${label}: blocks must list at least one block.`); return; }
       if (sc.blocks.length > MAX_BLOCKS_PER_SCREEN) errs.push(`${label}: at most ${MAX_BLOCKS_PER_SCREEN} blocks per screen.`);
       sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`, sc.id));
+      if (sc.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
     });
     for (const id of screenIds) {
       if (id !== spec.screens[0].id && !targets.has(id)) errs.push(`Screen "${id}" can't be reached: add a button or form "then" that goes to it.`);
     }
   } else {
     spec.blocks.forEach((b, i) => checkBlock(b, `Block ${i + 1}`, 'home'));
+    if (spec.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
   }
   return errs;
 }

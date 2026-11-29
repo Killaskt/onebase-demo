@@ -1,6 +1,6 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
-import { query, run, qi } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, DATE_KINDS } from './spec.js';
+import { query, run, batch, qi } from './db.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, DATE_KINDS, FILTER_PERIODS } from './spec.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -133,6 +133,80 @@ function scopeCond(b, h, ctx) {
 }
 const andWhere = (conds) => (conds.length ? `WHERE ${conds.join(' AND ')}` : '');
 
+// ---- where, range and user filters (slice 3). Values are always bound with ?, identifiers go through qi(). ----
+
+// "Now" for period boundaries. Tests pin it with setNow(date); null means the real clock.
+let pinnedNow = null;
+export function setNow(d) { pinnedNow = d ? new Date(d) : null; }
+const currentNow = () => (pinnedNow ? new Date(pinnedNow) : new Date());
+
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Inclusive day bounds ('YYYY-MM-DD', device-local time) of a period. Weeks run Monday to Sunday.
+export function periodBounds(period, now = currentNow()) {
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const day = (yy, mm, dd) => new Date(yy, mm, dd);
+  let from, to;
+  if (period === 'today') { from = to = day(y, m, d); }
+  else if (period === 'week') { const off = (now.getDay() + 6) % 7; from = day(y, m, d - off); to = day(y, m, d - off + 6); }
+  else if (period === 'month') { from = day(y, m, 1); to = day(y, m + 1, 0); }
+  else if (period === 'year') { from = day(y, 0, 1); to = day(y, 11, 31); }
+  else if (period === 'last7') { from = day(y, m, d - 6); to = day(y, m, d); }
+  else if (period === 'last30') { from = day(y, m, d - 29); to = day(y, m, d); }
+  else if (period === 'last90') { from = day(y, m, d - 89); to = day(y, m, d); }
+  else return null;
+  return { from: ymd(from), to: ymd(to) };
+}
+// Stored values are 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM': compare their first 10 characters (the day).
+function rangeCond(h, slot, colKey, period, now) {
+  const b = periodBounds(period, now);
+  if (!b) return null;
+  const c = `substr(${h.C(slot, colKey)}, 1, 10)`;
+  return { sql: `(${c} >= ? AND ${c} <= ?)`, params: [b.from, b.to] };
+}
+const SQL_OPS = { eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
+function whereCond(h, slot, w) {
+  const meta = h.meta(slot, w.col);
+  const op = SQL_OPS[w.op];
+  const col = h.C(slot, w.col);
+  // A date-only value against a date or datetime column means "that day": compare days.
+  if (meta && DATE_KINDS.includes(meta.kind) && typeof w.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(w.value)) {
+    return { sql: `substr(${col}, 1, 10) ${op} ?`, params: [w.value] };
+  }
+  // <> would drop NULLs; "not equal" should keep rows with no value.
+  if (w.op === 'ne') return { sql: `(${col} IS NULL OR ${col} <> ?)`, params: [w.value] };
+  return { sql: `${col} ${op} ?`, params: [w.value] };
+}
+// The user's choice for a filter block: a text value (null = All) or a period (default: the first one).
+export const DEFAULT_PERIODS = ['week', 'month', 'year', 'all'];
+export function filterPeriods(fb) { return Array.isArray(fb.periods) && fb.periods.length ? fb.periods : DEFAULT_PERIODS; }
+function filterSel(fb, ref, ctx, isDate) {
+  const v = ctx.filters ? ctx.filters[ref] : undefined;
+  if (isDate) return FILTER_PERIODS.includes(v) && filterPeriods(fb).includes(v) ? v : filterPeriods(fb)[0];
+  return typeof v === 'string' && v !== '' ? v : null;
+}
+// All extra conditions for a stats, chart or list block: its where and range, then the filter blocks of the screen on the same slot.
+function extraConds(b, h, ctx) {
+  const out = [];
+  const now = ctx.now || currentNow();
+  for (const w of b.where || []) out.push(whereCond(h, b.slot, w));
+  if (b.range) { const c = rangeCond(h, b.slot, b.range.col, b.range.period, now); if (c) out.push(c); }
+  const screen = screenById(ctx.iface.spec, ctx.screenId);
+  ((screen && screen.blocks) || []).forEach((fb, i) => {
+    if (!fb || fb.type !== 'filter' || fb.slot !== b.slot) return;
+    const fm = h.meta(fb.slot, fb.col);
+    if (!fm) return;
+    const ref = `${screen.id}.${i}`;
+    if (DATE_KINDS.includes(fm.kind)) {
+      const p = filterSel(fb, ref, ctx, true);
+      if (p !== 'all') { const c = rangeCond(h, fb.slot, fb.col, p, now); if (c) out.push(c); }
+    } else {
+      const v = filterSel(fb, ref, ctx, false);
+      if (v !== null) out.push({ sql: `${h.C(fb.slot, fb.col)} = ?`, params: [v] });
+    }
+  });
+  return out;
+}
+
 function startLabel(iface, slot) {
   for (const sc of screensOf(iface.spec)) {
     for (const x of sc.blocks || []) if (x && x.type === 'button' && x.action === 'start' && x.slot === slot && x.label) return x.label;
@@ -160,23 +234,24 @@ function formBlock(b, ref, h, ctx) {
     const meta = h.meta(b.slot, f.col);
     const label = esc(f.label || colLabel(meta));
     const name = esc(f.col);
+    const req = f.optional === true ? '' : 'required';
     let input;
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
-      input = `<input type="date" name="${name}" value="${new Date().toLocaleDateString('en-CA')}" required>`;
+      input = `<input type="date" name="${name}" value="${new Date().toLocaleDateString('en-CA')}" ${req}>`;
     } else if (meta.kind === 'datetime') {
-      input = `<input type="datetime-local" name="${name}" value="${nowIso()}" required>`;
+      input = `<input type="datetime-local" name="${name}" value="${nowIso()}" ${req}>`;
     } else if (meta.kind === 'number') {
       const attrs = ['min', 'max', 'step'].filter((k) => f[k] != null).map((k) => `${k}="${esc(f[k])}"`).join(' ');
-      input = `<input type="number" inputmode="decimal" name="${name}" ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || '')}" required>`;
+      input = `<input type="number" inputmode="decimal" name="${name}" ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || (f.optional === true ? 'Optional' : ''))}" ${req}>`;
     } else {
       let list = '';
       if (f.suggest) {
         const vals = query(`SELECT DISTINCT ${h.C(b.slot, f.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, f.col)} IS NOT NULL ORDER BY 1 LIMIT 30`);
         list = `<datalist id="dl-${dl}-${name}">${vals.map((r) => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
       }
-      input = `<input type="text" name="${name}" placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" required>${list}`;
+      input = `<input type="text" name="${name}" placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" ${req}>${list}`;
     }
     return `<label class="row field"><span class="field-label">${label}</span>${input}</label>`;
   }).join('');
@@ -192,9 +267,10 @@ function formBlock(b, ref, h, ctx) {
 
 function statsBlock(b, h, ctx) {
   const cond = scopeCond(b, h, ctx);
+  const conds = [...(cond ? [cond] : []), ...extraConds(b, h, ctx)];
   const items = b.items.map((it) => {
     const expr = it.agg === 'count' ? 'COUNT(*)' : `${it.agg.toUpperCase()}(${h.C(b.slot, it.col)})`;
-    const v = query(`SELECT ${expr} AS v FROM ${h.T(b.slot)} ${andWhere(cond ? [cond.sql] : [])}`, cond ? cond.params : [])[0].v;
+    const v = query(`SELECT ${expr} AS v FROM ${h.T(b.slot)} ${andWhere(conds.map((c) => c.sql))}`, conds.flatMap((c) => c.params))[0].v;
     const meta = it.agg === 'count' ? { kind: 'number' } : h.meta(b.slot, it.col);
     return `<div class="stat"><div class="stat-value">${esc(fmt(v, meta, { decimals: it.agg === 'avg' }))}</div><div class="stat-label">${esc(it.label || it.agg)}</div></div>`;
   }).join('');
@@ -236,8 +312,10 @@ function barChart(rows, yMeta, xIsDate) {
     </div>`).join('')}</div>`;
 }
 
-function chartBlock(b, h) {
+function chartBlock(b, h, ctx) {
   const t = h.T(b.slot);
+  const extra = extraConds(b, h, ctx);
+  const xp = extra.flatMap((c) => c.params);
   const x = h.C(b.slot, b.x);
   const xMeta = h.meta(b.slot, b.x);
   const yMeta = b.y ? h.meta(b.slot, b.y) : { kind: 'number' };
@@ -246,13 +324,13 @@ function chartBlock(b, h) {
     const g = b.groupBy === 'month' ? `substr(${x}, 1, 7)` : x;
     const agg = b.agg === 'count' ? 'COUNT(*)' : `${b.agg.toUpperCase()}(${h.C(b.slot, b.y)})`;
     const order = b.groupBy === 'month' ? '1 ASC' : '2 DESC';
-    const rows = query(`SELECT ${g} AS g, ${agg} AS v FROM ${t} GROUP BY 1 ORDER BY ${order} LIMIT 12`);
+    const rows = query(`SELECT ${g} AS g, ${agg} AS v FROM ${t} ${andWhere(extra.map((c) => c.sql))} GROUP BY 1 ORDER BY ${order} LIMIT 12`, xp);
     const meta = b.agg === 'count' ? { kind: 'number' } : yMeta;
     body = rows.length ? (b.kind === 'line' && rows.length > 1
       ? lineChart(rows.map((r) => ({ x: r.g, y: r.v })), meta)
       : barChart(rows, meta, b.groupBy === 'month')) : '<p class="empty">No data yet.</p>';
   } else {
-    let rows = query(`SELECT ${x} AS x, ${h.C(b.slot, b.y)} AS y FROM ${t} WHERE ${x} IS NOT NULL AND ${h.C(b.slot, b.y)} IS NOT NULL ORDER BY ${x} ASC, rowid ASC`);
+    let rows = query(`SELECT ${x} AS x, ${h.C(b.slot, b.y)} AS y FROM ${t} WHERE ${x} IS NOT NULL AND ${h.C(b.slot, b.y)} IS NOT NULL${extra.map((c) => ` AND ${c.sql}`).join('')} ORDER BY ${x} ASC, rowid ASC`, xp);
     rows = rows.slice(-(b.limit || 30));
     if (!rows.length) body = '<p class="empty">No data yet.</p>';
     else if (b.kind === 'bar') body = barChart(rows.slice(-12).map((r) => ({ g: r.x, v: r.y })), yMeta, DATE_KINDS.includes(xMeta.kind));
@@ -295,24 +373,34 @@ export function ruleOptions(iface, b) {
 
 function listBlock(b, ref, h, iface, open, ctx) {
   const keys = [...new Set([b.cols.title, b.cols.subtitle, b.cols.value].filter(Boolean))];
-  const sel = keys.map((k) => `${h.C(b.slot, k)} AS ${qi(k)}`).concat(b.open ? ['rowid AS "_rid"'] : []).join(', ');
+  const sel = keys.map((k) => `${h.C(b.slot, k)} AS ${qi(k)}`).concat(b.open || b.edit ? ['rowid AS "_rid"'] : []).join(', ');
   const params = [];
   const conds = [];
   if (b.filter && b.filter.value != null) { conds.push(`${h.C(b.slot, b.filter.col)} = ?`); params.push(b.filter.value); }
   const cond = scopeCond(b, h, ctx);
   if (cond) { conds.push(cond.sql); params.push(...cond.params); }
+  const extra = extraConds(b, h, ctx);
+  for (const c of extra) { conds.push(c.sql); params.push(...c.params); }
   const where = andWhere(conds);
   const order = b.sort ? `ORDER BY ${h.C(b.slot, b.sort.col)} ${b.sort.dir === 'asc' ? 'ASC' : 'DESC'}, rowid DESC` : 'ORDER BY rowid DESC';
   const rows = query(`SELECT ${sel} FROM ${h.T(b.slot)} ${where} ${order} LIMIT ${Number(b.limit) || 5}`, params);
   const m = (k) => h.meta(b.slot, k);
   const chev = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="chev"><path d="M9 5l7 7-7 7"/></svg>';
-  const items = rows.map((r, n) => `<${b.open ? `button class="row item tap" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}"` : 'div class="row item"'}>
-      ${b.rule ? `<span class="rank">${n + 1}</span>` : ''}
+  const inner = (r, n) => `${b.rule ? `<span class="rank">${n + 1}</span>` : ''}
       <span class="item-main"><span class="item-title">${esc(b.cols.title ? fmt(r[b.cols.title], m(b.cols.title)) : '')}</span>
       ${b.cols.subtitle && r[b.cols.subtitle] != null && r[b.cols.subtitle] !== '' ? `<span class="item-sub">${esc(fmt(r[b.cols.subtitle], m(b.cols.subtitle)))}</span>` : ''}</span>
-      ${b.cols.value ? `<span class="item-value">${esc(fmt(r[b.cols.value], m(b.cols.value)))}</span>` : ''}
-      ${b.open ? chev : ''}
-    </${b.open ? 'button' : 'div'}>`).join('');
+      ${b.cols.value ? `<span class="item-value">${esc(fmt(r[b.cols.value], m(b.cols.value)))}</span>` : ''}`;
+  const pencil = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/></svg>';
+  const items = rows.map((r, n) => {
+    if (b.edit && b.open) {
+      // Two targets: the row opens its detail, the pencil edits it.
+      return `<div class="row item split"><button class="item-open" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}">${inner(r, n)}${chev}</button>
+      <button class="item-edit" data-act="edit-row" data-block="${esc(ref)}" data-row="${esc(r._rid)}" aria-label="Edit row">${pencil}</button></div>`;
+    }
+    if (b.edit) return `<button class="row item tap" data-act="edit-row" data-block="${esc(ref)}" data-row="${esc(r._rid)}">${inner(r, n)}<span class="edit-hint" aria-hidden="true">${pencil}</span></button>`;
+    if (b.open) return `<button class="row item tap" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}">${inner(r, n)}${chev}</button>`;
+    return `<div class="row item">${inner(r, n)}</div>`;
+  }).join('');
   const rule = b.rule ? `<button class="rule-bar" data-act="edit-rule" data-block="${esc(ref)}">
       <span class="rule-text"><span class="rule-cap">Ranking rule</span>${esc(describeRule(b, iface))}</span><span class="rule-edit">${open ? 'Done' : 'Edit ranking rule'}</span></button>` : '';
   let panel = '';
@@ -326,7 +414,24 @@ function listBlock(b, ref, h, iface, open, ctx) {
     </div>`;
   }
   return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
-    <div class="card">${rule}${panel}${items || `<p class="empty">${b.rule || (b.filter && b.filter.value != null) ? 'Nothing matches this rule.' : 'Nothing here yet.'}</p>`}</div></section>`;
+    <div class="card">${rule}${panel}${items || `<p class="empty">${b.rule || (b.filter && b.filter.value != null) || extra.length ? 'Nothing matches this rule.' : 'Nothing here yet.'}</p>`}</div></section>`;
+}
+
+const PERIOD_LABEL = { today: 'Today', week: 'Week', month: 'Month', year: 'Year', last7: '7 days', last30: '30 days', last90: '90 days', all: 'All' };
+export const periodLabel = (p) => PERIOD_LABEL[p] || p;
+
+// A filter block: chips for a text column, a segmented control of periods for a date column.
+function filterBlock(b, ref, h, ctx) {
+  const meta = h.meta(b.slot, b.col);
+  if (DATE_KINDS.includes(meta.kind)) {
+    const sel = filterSel(b, ref, ctx, true);
+    return `<section class="block"><div class="seg" role="group" aria-label="${esc(`Time range: ${colLabel(meta)}`)}">${filterPeriods(b).map((p) => `<button class="seg-btn ${p === sel ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(p)}" aria-pressed="${p === sel}">${esc(periodLabel(p))}</button>`).join('')}</div></section>`;
+  }
+  const sel = filterSel(b, ref, ctx, false);
+  const vals = query(`SELECT DISTINCT ${h.C(b.slot, b.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, b.col)} IS NOT NULL AND ${h.C(b.slot, b.col)} <> '' ORDER BY 1 LIMIT 30`).map((r) => String(r.v));
+  if (sel !== null && !vals.includes(sel)) vals.push(sel);
+  const chip = (value, label, on) => `<button class="fchip ${on ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(value)}" aria-pressed="${on}">${esc(label)}</button>`;
+  return `<section class="block"><div class="fchips" data-chips="${esc(ref)}" role="group" aria-label="${esc(`Filter: ${colLabel(meta)}`)}">${chip('', 'All', sel === null)}${vals.map((v) => chip(v, v, v === sel)).join('')}</div></section>`;
 }
 
 // A run of consecutive link buttons shares one grouped card, like an iOS settings list.
@@ -342,7 +447,7 @@ function buttonBlock(b, group) {
 export function renderScreen(iface, screenId, opts = {}) {
   const h = helpers(iface);
   const screen = screenById(iface.spec, screenId) || screenById(iface.spec, homeScreenId(iface.spec));
-  const ctx = { iface, screenId: screen.id, row: opts.row ?? null };
+  const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null };
   const out = [];
   let links = null;
   const flush = () => { if (links) { out.push(`<section class="block"><div class="card">${links.join('')}</div></section>`); links = null; } };
@@ -353,7 +458,8 @@ export function renderScreen(iface, screenId, opts = {}) {
       flush();
       if (b.type === 'form') out.push(formBlock(b, ref, h, ctx));
       else if (b.type === 'stats') out.push(statsBlock(b, h, ctx));
-      else if (b.type === 'chart') out.push(chartBlock(b, h));
+      else if (b.type === 'filter') out.push(filterBlock(b, ref, h, ctx));
+      else if (b.type === 'chart') out.push(chartBlock(b, h, ctx));
       else if (b.type === 'list') out.push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
       else if (b.type === 'button') out.push(buttonBlock(b));
       else if (b.type === 'note') out.push(`<section class="block"><p class="note-block">${esc(b.text)}</p></section>`);
@@ -389,7 +495,11 @@ export function submitForm(iface, ref, formData, ctx = {}) {
     const meta = h.meta(b.slot, f.col);
     if (meta.kind === 'ref') continue;
     let v = String(formData.get(f.col) ?? '').trim();
-    if (v === '') throw new Error(`${f.label || colLabel(meta)} is required.`);
+    if (v === '') {
+      if (f.optional !== true) throw new Error(`${f.label || colLabel(meta)} is required.`);
+      cols.push(h.C(b.slot, f.col)); vals.push(null); // optional and left empty
+      continue;
+    }
     if (meta.kind === 'number') {
       v = Number(v);
       if (!Number.isFinite(v)) throw new Error(`${f.label || colLabel(meta)} must be a number.`);
@@ -400,4 +510,79 @@ export function submitForm(iface, ref, formData, ctx = {}) {
   if (scope && scope.ref) { cols.push(h.C(b.slot, scope.ref)); vals.push(scope.id); }
   run(`INSERT INTO ${h.T(b.slot)} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals);
   return { table: h.table(b.slot), then: b.then || null };
+}
+
+// ---- edit and delete rows (slice 3). Everything is addressed by slot and row id; SQL is parameterised. ----
+
+const validId = (id) => Number.isInteger(Number(id)) && Number(id) > 0;
+const slotLabel = (iface, slot) => { const n = needOf(iface.spec, slot); return (n && n.label) || slot; };
+
+// The fields of the edit sheet: one per non-ref column of the slot, pre-filled. null when the row is gone.
+export function editFields(iface, slot, id) {
+  const h = helpers(iface);
+  if (!validId(id)) return null;
+  const row = query(`SELECT * FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)])[0];
+  if (!row) return null;
+  const fields = h.need(slot).columns.filter((c) => c.kind !== 'ref').map((c) => {
+    const raw = row[iface.bindings[slot].columns[c.key]];
+    let value = raw === null || raw === undefined ? '' : String(raw);
+    if (c.kind === 'date') value = value.slice(0, 10);
+    else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
+    return { key: c.key, label: c.label || colLabel(c), kind: c.kind, value };
+  });
+  return { slot, id: Number(id), table: h.table(slot), label: slotLabel(iface, slot), fields };
+}
+
+// Save the edit sheet: a parameterised UPDATE by id. Empty values become NULL.
+export function updateRow(iface, slot, id, formData) {
+  const h = helpers(iface);
+  writable(iface, slot);
+  if (!validId(id) || !query(`SELECT 1 AS x FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]).length) throw new Error('That row no longer exists.');
+  const sets = [];
+  const vals = [];
+  for (const c of h.need(slot).columns) {
+    if (c.kind === 'ref') continue;
+    let v = String(formData.get(c.key) ?? '').trim();
+    if (v === '') v = null;
+    else if (c.kind === 'number') {
+      v = Number(v);
+      if (!Number.isFinite(v)) throw new Error(`${c.label || colLabel(c)} must be a number.`);
+    }
+    sets.push(`${h.C(slot, c.key)} = ?`);
+    vals.push(v);
+  }
+  if (!sets.length) throw new Error('Nothing to change.');
+  run(`UPDATE ${h.T(slot)} SET ${sets.join(', ')} WHERE rowid = ?`, [...vals, Number(id)]);
+  return { table: h.table(slot) };
+}
+
+// Rows of other slots of this interface that point at this row (their ref column = id). Only these go with it.
+export function deleteImpact(iface, slot, id) {
+  const linked = [];
+  for (const n of iface.spec.needs) {
+    if (n.slot === slot) continue;
+    const b = iface.bindings[n.slot];
+    if (!b) continue;
+    for (const c of n.columns) {
+      if (c.kind !== 'ref' || c.to !== slot || !b.columns[c.key]) continue;
+      const count = query(`SELECT COUNT(*) AS n FROM ${qi(b.table)} WHERE ${qi(b.columns[c.key])} = ?`, [Number(id)])[0].n;
+      linked.push({ slot: n.slot, table: b.table, label: n.label || n.slot, col: c.key, count, writable: b.access === 'write' });
+    }
+  }
+  return { linked, total: linked.reduce((t, l) => t + l.count, 0), blocked: linked.some((l) => l.count > 0 && !l.writable) };
+}
+
+// Delete a row and the rows linked to it, in one transaction. Only runs with confirm: true (the sheet's confirmed Delete).
+export function deleteRow(iface, slot, id, opts = {}) {
+  if (opts.confirm !== true) throw new Error('Deleting needs confirmation.');
+  const h = helpers(iface);
+  writable(iface, slot);
+  if (!validId(id) || !query(`SELECT 1 AS x FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]).length) throw new Error('That row no longer exists.');
+  const impact = deleteImpact(iface, slot, id);
+  if (impact.blocked) throw new Error('This also deletes rows this interface can only read, so nothing was deleted.');
+  batch((exec) => {
+    for (const l of impact.linked) if (l.count) exec(`DELETE FROM ${qi(l.table)} WHERE ${qi(iface.bindings[l.slot].columns[l.col])} = ?`, [Number(id)]);
+    exec(`DELETE FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]);
+  });
+  return { table: h.table(slot), linked: impact.linked.filter((l) => l.count) };
 }

@@ -18,41 +18,48 @@ const MODEL = 'claude-opus-5-5';
 
 const SYSTEM = `You design small data interfaces for OneBase, a phone app where all of a user's data lives in one SQLite database on their device. An interface is a declarative JSON spec the app renders as a small app. You never write code, SQL or HTML, and never see rows: you get table and column names only.
 
-Users are not expert prompters. A short request ("workout tracker") must come back better than what was typed: decide what a good app of that kind has and build it.
+Users are not expert prompters: a short request ("workout tracker") must come back better than typed. Decide what a good app of that kind has and build it.
 
 For a NEW interface reply in this order: (1) a <brief>...</brief> section, never shown to the user, about 150 words: who it is for; core records and how they relate; 3-5 intents (what the user comes to do); the screens; smart defaults they did not ask for but would expect; what is out of scope. (2) The user-facing reply: plain text, no markdown, 2-3 sentences: what you built, the key assumptions in plain words ("I assumed you train in sessions of several exercises"), then one short sentence inviting them to correct anything. (3) exactly one \`\`\`json fenced block holding the COMPLETE spec. For edits write no brief: one or two short sentences, then the complete spec. If the user only asks a question, answer it and send no JSON.
 After the reply and before the JSON (or at the end when there is no JSON) add <next>2 to 4 lines</next>: each a short, concrete follow-up request the user could tap, in the user's voice, specific to this app and to what the blocks below can do (e.g. "Show total minutes per week"). No numbering.
+Also add <gaps>one short line per thing the user asked for that this vocabulary cannot do</gaps> (e.g. "a chart of two columns added together"). Omit the tag when there is nothing; never list things you built.
 
 Spec shape:
 {
   "name": string, "icon": one emoji, "color": "#rrggbb", "description": one short sentence,
   "needs": [ { "slot": identifier, "label": string, "access": "read" | "write", "flow"?: {"start": datetimeCol, "end": datetimeCol, "screen": screenId},
                "columns": [ { "key": identifier, "kind": "date" | "datetime" | "number" | "text" | "ref", "label": string, "format"?: "currency", "to"?: slot } ] } ],
+  "tabs"?: [ {"screen": screenId, "label": short text, "icon": one emoji}, ... ],
   "screens": [ { "id": identifier, "title": string, "blocks": [ block, ... ] }, ... ]
 }
-screens: 1 to 8, the first is home. Ids are unique identifiers, not "back"; each screen has a title and 1 to 8 blocks, and every non-home screen must be reachable via a button "to", form "then", list "open" or a flow "screen". Top-level "blocks" instead of "screens" (one screen) is only for genuinely tiny single-purpose interfaces.
-A need is a table slot the user binds to one of their tables at install time. Ask for "write" only if the interface has a form or flow. When the user's schema already has a suitable table, use that table's name as the slot and its column names as keys. Never use "id" as a key. Never bake personal values (goal targets, specific places) into the spec; generic form options or an editable list rule are fine.
+screens: 1 to 8, the first is home. Ids are unique identifiers, not "back"; each screen has a title and 1 to 8 blocks, and every non-home screen must be reachable via a tab, button "to", form "then", list "open" or a flow "screen". tabs: a bottom tab bar of 2 to 5 distinct screens, the first tab is home; pushed screens (forms, details) hide it. Top-level "blocks" instead of "screens" is only for tiny single-purpose interfaces.
+A need is a table slot the user binds to one of their tables at install time. Ask for "write" only if the interface has a form or flow. When the user's schema already has a suitable table, use that table's name as the slot and its column names as keys. Never use "id" as a key. Never bake personal values (goal targets, specific places) into the spec.
 Parent and child records: a "ref" column ("kind":"ref","to":"sessions") holds the id of a row in another slot; it is never a form field, scope fills it in. A "flow" makes a slot's rows start/finish records (a workout, a trip): the open flow is the newest row whose end is empty, and it survives reloads. Use datetime (not date) for timestamps; forms default it to now.
 
 Blocks (every "slot" and column key must be declared in needs):
-- {"type":"form","slot","title","submit","fields":[{"col","label","placeholder"?,"min"?,"max"?,"step"?,"options"?:[string],"suggest"?:true}],"then"?:screenId|"back","scope"?:"open"|"row"}  inserts a row (slot must be "write"); then navigates after saving
-- {"type":"stats","slot","title"?,"items":[{"label","agg":"avg"|"max"|"min"|"sum"|"count","col"}],"scope"?}  col must be a number column; omit col for count; at most 3 items
-- {"type":"chart","slot","title","kind":"line"|"bar","x":column,"y":number column,"groupBy"?:"value"|"month","agg"?:"avg"|"max"|"min"|"sum"|"count"}  without groupBy, x must be a date or datetime column and each row is a point; groupBy "value" groups by a text x; groupBy "month" groups a date x by month; grouped charts need agg (y may be omitted with agg count)
-- {"type":"list","slot","title","cols":{"title"?:column,"subtitle"?:column,"value"?:column},"sort":{"col","dir":"asc"|"desc"},"filter"?:null|{"col","value"},"limit":1-200,"rule"?:true,"open"?:screenId,"scope"?}  rule:true lets the user edit the sort and filter; open makes each row open that screen for the tapped row
+- {"type":"form","slot","title","submit","fields":[{"col","label","placeholder"?,"min"?,"max"?,"step"?,"options"?:[string],"suggest"?:true,"optional"?:true}],"then"?:screenId|"back","scope"?:"open"|"row"}  inserts a row (slot must be "write"); every field is required unless optional:true; then navigates after saving
+- {"type":"stats","slot","title"?,"items":[{"label","agg":"avg"|"max"|"min"|"sum"|"count","col"}],"scope"?,"where"?,"range"?}  col must be a number column; omit col for count; at most 3 items
+- {"type":"chart","slot","title","kind":"line"|"bar","x":column,"y":number column,"groupBy"?:"value"|"month","agg"?:"avg"|"max"|"min"|"sum"|"count"}  without groupBy, x must be a date or datetime column and each row is a point; groupBy "value" groups by a text x; groupBy "month" groups a date x by month; grouped charts need agg (y may be omitted with agg count); also takes "where"?, "range"?
+- {"type":"list","slot","title","cols":{"title"?:column,"subtitle"?:column,"value"?:column},"sort":{"col","dir":"asc"|"desc"},"filter"?:null|{"col","value"},"limit":1-200,"rule"?:true,"open"?:screenId,"edit"?:true,"scope"?,"where"?,"range"?}  rule:true lets the user edit the sort and filter; open makes each row open that screen for the tapped row; edit:true (slot must be "write") lets the user tap a row to change or delete it (deleting a parent also deletes its child rows; with open, a pencil button edits)
 - {"type":"button","label","style":"primary"|"secondary"|"link"} plus either "to":screenId|"back" (navigates) or "action":"start"|"finish" with "slot" (a flow slot: start inserts a row and goes to the flow screen, finish ends the open flow and goes home); primary is the one filled main action, secondary is outlined, link is a menu row with a chevron
+- {"type":"filter","slot","col":column,"periods"?:[...]}  lets the user narrow every stats, chart and list of that slot on the same screen (max 2 per screen): a text col gives "All" plus one chip per value; a date or datetime col gives a period switch and needs "periods": 2 to 5 of "today","week","month","year","last7","last30","last90","all", the first is selected at first
 - {"type":"note","text"}
+where: up to 3 fixed conditions [{"col","op":"eq"|"ne"|"gt"|"gte"|"lt"|"lte","value":string|number}], all must hold; gt/gte/lt/lte need a number, date or datetime column. range: {"col": date or datetime column, "period": "today"|"week"|"month"|"year"|"last7"|"last30"|"last90"} keeps only that period (weeks start Monday, local time). No formulas or computed columns.
 scope: "open" makes a form/list/stats follow the open flow of the ref's target slot (a form fills the ref in); "row" follows the row a screen was opened for with list "open": on the list's own slot it shows that row, on a child slot (with a ref to it) its children. The block's slot needs a ref column.
 
-Design like an app developer: think in intents, one primary button per screen, about 5 blocks per screen at most, link buttons for secondary navigation, every list sorted. For anything that logs data build a home (stats, the primary button for the main intent, link buttons, a short recent list), an entry flow, a history screen (list, rule:true) and, with a date plus a number, a progress screen (charts). Things with parts get parent and child slots; things with a duration get a flow. Never say "single screen only" or "I can't": build the closest version and say plainly what is not possible yet. When editing, keep everything not asked to change, including slots, column keys and screen ids.
+Design like an app developer: think in intents, at most one primary button per screen, about 5 blocks per screen at most, every list sorted. With 3 or more top-level destinations use "tabs" (home first, then history, progress...) instead of link buttons on home; link buttons are for 1-2 secondary destinations. For anything that logs data build a home (stats usually scoped with "range" to a useful period such as this week, the primary button for the main intent, a short recent list), an entry flow, a history screen (list, rule:true, edit:true, plus a "filter" by a category-like text column and/or by period) and, with a date plus a number, a progress screen (charts with a period "filter"). Lists of user-entered records get edit:true so mistakes can be fixed. Things with parts get parent and child slots; things with a duration get a flow. Never say "I can't": build the closest version, say plainly what is not possible yet, and list it in <gaps>. When editing, keep everything not asked to change, including slots, column keys and screen ids.
 
 Example for "workout tracker":
-<brief>For someone lifting at the gym. Records: sessions (a workout, start to finish) and sets (exercise, reps, weight, time) that belong to a session. Intents: start a workout and log sets quickly, review a past workout, see progress. Screens: home, active workout, history, progress, workout detail. Defaults: exercise suggest, time defaults to now, a notes column on sessions. Out of scope: routines, rest timer, PR detection.</brief>
+<brief>For someone lifting at the gym. Records: sessions (a workout, start to finish) and sets (exercise, reps, weight, time) that belong to a session. Intents: start a workout and log sets quickly, review a past workout, see progress. Screens: home, active workout, history, progress, workout detail; tabs Training, History, Progress. Defaults: exercise suggest, time defaults to now, a notes column on sessions, this-week stats, period filters, editable sets. Out of scope: routines, rest timer, PR detection.</brief>
 Built Training Log: start a workout, log sets as you go, finish, then browse past workouts and progress charts. I assumed you train in sessions of several exercises and want weights and reps, not units; say if you would rather log single sets.
 <next>
 Add a notes field to each set
 Show my heaviest lift per exercise
 Add a chart of sets per week
 </next>
+<gaps>
+A chart of volume (reps times weight)
+</gaps>
 \`\`\`json
 ${JSON.stringify(trainingLog)}
 \`\`\``;
@@ -73,12 +80,30 @@ function splitNext(text) {
   return { text: rest, next: [...new Set(lines.map((l) => l.slice(0, 90)))].slice(0, 4) };
 }
 
+// <gaps> lists what the user asked for that the vocabulary cannot do. Same tolerance as <next>.
+function splitGaps(text) {
+  const m = /<gaps>([\s\S]*?)<\/gaps>/i.exec(text);
+  let rest = m ? text.replace(m[0], '') : text;
+  // An unclosed tag: everything after it up to a code fence or the end is the list.
+  let open = null;
+  if (!m) {
+    const u = /<gaps>([\s\S]*?)(?=```|$)/i.exec(rest);
+    if (u) { open = u[1]; rest = rest.replace(u[0], ''); }
+  }
+  rest = rest.replace(/<\/?gaps>/gi, '').replace(/\n{3,}/g, '\n\n').trim();
+  const body = m ? m[1] : open;
+  const lines = body ? body.split('\n').map((l) => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, '').replace(/^["\u201C]|["\u201D]$/g, '').trim()).filter(Boolean) : [];
+  return { text: rest, gaps: [...new Set(lines.map((l) => l.slice(0, 200)))].slice(0, 6) };
+}
+
 function extractSpec(raw) {
   const b = splitBrief(raw);
-  const n = splitNext(b.text);
+  const g = splitGaps(b.text);
+  const n = splitNext(g.text);
   const out = extractFenced(n.text);
   if (b.brief) out.brief = b.brief;
   if (n.next.length) out.next = n.next;
+  if (g.gaps.length) out.gaps = g.gaps;
   return out;
 }
 
@@ -238,7 +263,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null)
   return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 }
 
-// chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, brief?, suggestions?}.
+// chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, gaps: string[], brief?, suggestions?}.
 // onProgress(stage): thinking, planning, writing, building, checking, fixing.
 // New interfaces get a thinking step (the brief), domain recipes and effort 'medium'.
 export async function askModel({ chat, schema, currentSpec, signal, onProgress }) {
@@ -267,6 +292,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
     const res = { reply: o.reply || (o.spec ? `Here is ${o.spec.name}.` : ''), spec: o.spec };
     if (o.brief) res.brief = o.brief;
     if (o.next) res.suggestions = o.next;
+    res.gaps = o.gaps || [];
     return res;
   };
 
@@ -293,10 +319,11 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
     if (hard.length) {
       // A spec that only had soft problems is still better than a failed repair.
       if (!firstHard.length && first.spec) return done(first);
-      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null };
+      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [] };
     }
     if (!out.brief && first.brief) out.brief = first.brief;
     if (!out.next && first.next) out.next = first.next;
+    if (!out.gaps && first.gaps) out.gaps = first.gaps;
   }
   return done(out);
 }
@@ -382,7 +409,8 @@ const describeBlock = (b) => {
   if (b.type === 'form') return `a form that adds a row to "${b.slot}"`;
   if (b.type === 'stats') return `${b.items.length} summary number${b.items.length > 1 ? 's' : ''} (${b.items.map((i) => i.label).join(', ')})`;
   if (b.type === 'chart') return `a ${b.kind} chart${b.title ? ` ("${b.title}")` : ''}`;
-  if (b.type === 'list') return `a list${b.title ? ` ("${b.title}")` : ''}${b.rule ? ' with a ranking rule you can edit' : ''}`;
+  if (b.type === 'list') return `a list${b.title ? ` ("${b.title}")` : ''}${b.rule ? ' with a ranking rule you can edit' : ''}${b.edit ? ' whose rows you can edit' : ''}`;
+  if (b.type === 'filter') return `a ${b.periods ? 'period' : 'category'} filter for "${b.slot}"`;
   if (b.type === 'button') return `a "${b.label}" ${b.style === 'link' ? 'link' : 'button'}`;
   return 'a note';
 };
@@ -390,7 +418,8 @@ const describeBlock = (b) => {
 function explain(spec) {
   const screens = screensOf(spec);
   const needs = spec.needs.map((n) => `${n.access === 'write' ? 'read and write' : 'read-only'} access to "${n.slot}" (${n.columns.map((c) => c.key).join(', ')})`);
-  const tail = `It asks for ${needs.join(' and ')}. It is a spec the app renders, not code, and deleting it leaves your data untouched.`;
+  const tabs = Array.isArray(spec.tabs) && spec.tabs.length ? ` A tab bar at the bottom switches between ${spec.tabs.map((t) => t.label).join(', ')}.` : '';
+  const tail = `${tabs ? tabs.trimEnd() + ' ' : ''}It asks for ${needs.join(' and ')}. It is a spec the app renders, not code, and deleting it leaves your data untouched.`;
   if (Array.isArray(spec.screens)) {
     const per = screens.map((s) => `${s.title} (${s.blocks.map(describeBlock).join(', ')})`);
     return `${spec.name} has ${screens.length} screen${screens.length > 1 ? 's' : ''}: ${per.join(', ')}. ${tail}`;

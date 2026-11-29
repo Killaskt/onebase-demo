@@ -2,6 +2,7 @@ import { GALLERY } from './gallery.js';
 // First-run data and the marketplace catalog. Every interface here is a plain spec.
 import { batch, query } from './db.js';
 import { GAPS_SQL } from './gaps.js';
+import { FEEDBACK_SQL } from './feedback.js';
 
 function daysAgo(n) {
   const d = new Date();
@@ -202,6 +203,7 @@ const META = [
   'CREATE TABLE IF NOT EXISTS _ob_interfaces (id TEXT PRIMARY KEY, spec TEXT, bindings TEXT, chat TEXT, position INTEGER, source TEXT)',
   'CREATE TABLE IF NOT EXISTS _ob_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, iface TEXT, spec TEXT, note TEXT, at TEXT)',
   GAPS_SQL,
+  FEEDBACK_SQL,
 ];
 export const META_SQL = META;
 

@@ -5,6 +5,7 @@ import {
 } from './db.js';
 import { createWriterLock } from './lock.js';
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
+import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
 import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
@@ -72,6 +73,7 @@ const ICON = {
   market: svg('<path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>'),
   data: svg('<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/><path d="M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/>'),
   key: svg('<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/>'),
+  chat: svg('<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'),
   back: svg('<path d="M15 5l-7 7 7 7"/>'),
   more: svg('<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -92,7 +94,7 @@ function topbar() {
   const online = navigator.onLine !== false;
   return `<header class="topbar">
     <span class="pill" title="Your database is stored in this browser on this device"><span class="dot-live ${online ? '' : 'off'}"></span>On this device${online ? '' : ' · offline'}</span>
-    <button class="icon-btn" data-act="key" aria-label="API key">${ICON.key}</button>
+    <span class="topbar-actions"><button class="icon-btn" data-act="feedback" aria-label="Send feedback">${ICON.chat}</button><button class="icon-btn" data-act="key" aria-label="API key">${ICON.key}</button></span>
   </header>${saveBanner()}`;
 }
 
@@ -238,6 +240,7 @@ function dataScreen() {
     <button class="btn wide" data-act="export">Export database</button>
     <label class="btn wide file-btn">Restore from a .sqlite file…<input type="file" data-change="restore-file" hidden></label>
     <p class="hint center">Restore replaces everything on this device. A backup of your current data downloads first.</p>
+    ${feedbackCard()}
     ${tables}
     ${gapsCard()}
   </main>`;
@@ -436,6 +439,7 @@ function drawerSheet(s) {
       <button class="drawer-row" data-act="menu-bind">Data & bindings${ICON.chev}</button>
       <button class="drawer-row" data-act="menu-history">Version history${ICON.chev}</button>
       <button class="drawer-row" data-act="key">Claude API key${ICON.chev}</button>
+      <button class="drawer-row" data-act="feedback">Send feedback${ICON.chev}</button>
       <button class="drawer-row danger" data-act="menu-uninstall">Uninstall</button>
     </div>
     <p class="drawer-note">${bound ? `Bound to ${bound}. ` : ''}Deleting this interface keeps the data.</p>`;
@@ -451,6 +455,173 @@ function agentSheet(s) {
     <button class="link" data-act="undo" ${vs.length < 2 ? 'disabled' : ''}>Undo</button><button class="link" data-act="history">History</button></div>
   <main class="scroll chat">${privacyNote()}${bubbles(iface.chat, vs.length)}${v.busy ? statusLine(v) : ''}</main>
   ${composer(s.id, getKey() ? [] : scriptedSuggestions(iface.spec), 'Ask about it or request a change…', v.busy)}`;
+}
+
+// ---------- feedback ----------
+
+// Last few console errors (messages only) so a bug report says what broke.
+const errorRing = [];
+const pushError = (m) => { errorRing.push(String(m == null ? '' : m).slice(0, 200)); if (errorRing.length > 5) errorRing.shift(); };
+addEventListener('error', (e) => pushError(e.message || (e.error && e.error.message) || 'Error'));
+addEventListener('unhandledrejection', (e) => pushError(`Unhandled rejection: ${(e.reason && e.reason.message) || e.reason}`));
+
+const FB_KINDS = [['bug', 'Bug'], ['idea', 'Idea'], ['other', 'Other']];
+// What the person has typed so far. Kept until it is sent, so closing the sheet by accident loses nothing.
+state.fbDraft = { kind: 'bug', note: '', images: [] };
+
+// Table and column names only, never rows.
+function feedbackContext(prev) {
+  const v = state.view;
+  const ctx = {
+    tab: state.tab, screen: v ? (v.type === 'new' ? 'new' : null) : state.tab, interface: null, stack: null, spec: null, bindings: null,
+    agentOpen: !!(prev && prev.kind === 'agent'), errors: [...errorRing], online: navigator.onLine !== false, saveState: getSaveState().status,
+    device: { userAgent: navigator.userAgent || '', viewport: `${window.innerWidth}x${window.innerHeight}`, standalone: isStandalone(), language: navigator.language || '' },
+  };
+  try {
+    const iface = v && v.type === 'iface' ? getIface(v.id) : null;
+    if (iface) {
+      const stack = screenStack(iface);
+      ctx.interface = { id: iface.id, name: iface.spec.name };
+      ctx.stack = [...stack];
+      ctx.screen = topOf(stack).id;
+      ctx.spec = iface.spec;
+      ctx.bindings = Object.fromEntries(Object.entries(iface.bindings).map(([slot, b]) => [slot, { table: b.table, access: b.access, columns: b.columns }]));
+    }
+  } catch (e) { pushError(e.message); }
+  return ctx;
+}
+
+function feedbackSheet(s) {
+  const d = state.fbDraft;
+  const full = d.images.length >= MAX_IMAGES;
+  const thumbs = d.images.map((src, i) => `<span class="fb-thumb"><img src="${esc(src)}" alt="Attached picture ${i + 1}"><button class="fb-x" type="button" data-act="fb-remove" data-i="${i}" aria-label="Remove picture ${i + 1}">${ICON.close}</button></span>`).join('');
+  return `<div class="sheet-head"><div><h2>Send feedback</h2><p>Tell us what went wrong, or what you wish it did.</p></div></div>
+    <div class="seg" role="group" aria-label="Kind of feedback">${FB_KINDS.map(([k, label]) => `<button class="seg-btn ${d.kind === k ? 'on' : ''}" type="button" data-act="fb-kind" data-kind="${k}" aria-pressed="${d.kind === k}">${esc(label)}</button>`).join('')}</div>
+    <textarea class="fb-note" name="fbnote" rows="4" placeholder="What happened? What did you expect?" aria-label="Your note" autocapitalize="sentences">${esc(d.note)}</textarea>
+    <div class="fb-pics">${thumbs}
+      <label class="btn small fb-add ${full ? 'disabled' : ''}">${full ? `${MAX_IMAGES} pictures max` : 'Add picture'}<input type="file" accept="image/*" multiple data-change="fb-files" hidden ${full ? 'disabled' : ''}></label></div>
+    <p class="hint fb-tip">Tip: take a screenshot first, then add it here.</p>
+    <details class="fb-info" data-fbinfo ${s.info ? 'open' : ''}><summary>What gets sent</summary>
+      <ul><li>Your note</li><li>The pictures you attach</li><li>App version</li><li>Device and browser info</li><li>Which screen you were on</li><li>The current interface's definition (spec) and the names of the tables and columns it uses</li></ul>
+      <p><b>Rows from your tables are not sent.</b> ${feedbackConfigured() ? 'It goes to the OneBase team\'s feedback inbox.' : 'Nothing leaves this device unless the app is set up with a feedback inbox.'}</p></details>
+    ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+    <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="fb-send" ${d.note.trim() && !s.busy ? '' : 'disabled'}>Send</button></div>`;
+}
+
+function openFeedback() {
+  const cur = state.sheet;
+  if (state.block || (cur && (cur.kind === 'feedback' || cur.kind === 'restore'))) return;
+  state.sheet = { kind: 'feedback', fresh: true, focusNote: true, info: false, error: null, busy: false, ctx: feedbackContext(cur), returnTo: cur && cur.kind === 'agent' ? cur : null };
+  render();
+}
+
+// Downscale to at most 1600px on the long side, as a JPEG.
+async function shrinkImage(file, max = 1600) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('decode')); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.8);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function pickFeedbackFiles(input) {
+  const files = [...(input.files || [])];
+  input.value = '';
+  const d = state.fbDraft;
+  let failed = false;
+  for (const f of files) {
+    if (d.images.length >= MAX_IMAGES) break;
+    try { d.images.push(await shrinkImage(f)); } catch { failed = true; }
+  }
+  if (failed) toast('Couldn\'t read that picture');
+  if (state.sheet && state.sheet.kind === 'feedback') render();
+}
+
+// Upload in the background when a feedback inbox is configured. Only the writer tab touches the database.
+function syncInBackground() {
+  if (state.block || !isWritable() || !feedbackConfigured()) return Promise.resolve(null);
+  return syncFeedback().then((r) => { if (!state.block && !state.sheet) render(); return r; });
+}
+
+// ----- shake to send feedback -----
+const SHAKE_KEY = 'onebase.shakeFeedback';
+const shakeSupported = () => typeof window.DeviceMotionEvent !== 'undefined';
+const needsMotionPermission = () => shakeSupported() && typeof DeviceMotionEvent.requestPermission === 'function';
+const shake = { on: false, attached: false, last: null, hits: [], cool: 0 };
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  const cur = [a.x, a.y || 0, a.z || 0];
+  const prev = shake.last;
+  shake.last = cur;
+  if (!prev) return;
+  const delta = Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]) + Math.abs(cur[2] - prev[2]);
+  if (delta < 28) return;
+  const now = Date.now();
+  shake.hits = shake.hits.filter((t) => now - t < 800);
+  shake.hits.push(now);
+  if (shake.hits.length < 3 || now < shake.cool) return;
+  shake.hits = [];
+  shake.cool = now + 2500;
+  if (!state.block && !(state.sheet && state.sheet.kind === 'feedback')) openFeedback();
+}
+function setShake(on) {
+  shake.on = on;
+  if (on && !shake.attached) { addEventListener('devicemotion', onMotion); shake.attached = true; }
+  if (!on && shake.attached) { removeEventListener('devicemotion', onMotion); shake.attached = false; }
+  shake.last = null;
+  shake.hits = [];
+  try { localStorage.setItem(SHAKE_KEY, on ? '1' : '0'); } catch { /* storage unavailable */ }
+}
+async function enableShake() {
+  if (!shakeSupported()) return false;
+  try {
+    if (needsMotionPermission() && (await DeviceMotionEvent.requestPermission()) !== 'granted') return false;
+  } catch { return false; }
+  setShake(true);
+  return true;
+}
+// On later launches: iOS may need the permission again, and can only ask from a tap. Then the toggle shows off.
+async function restoreShake() {
+  let want = false;
+  try { want = localStorage.getItem(SHAKE_KEY) === '1'; } catch { /* storage unavailable */ }
+  if (!want || !shakeSupported()) return;
+  if (!(await enableShake())) setShake(false);
+  if (!state.block) render();
+}
+
+function feedbackCard() {
+  const rows = listFeedback();
+  const configured = feedbackConfigured();
+  const sent = rows.filter((r) => r.status === 'sent').length;
+  const waiting = rows.filter((r) => r.status !== 'sent').length;
+  const label = { sent: 'Sent', pending: 'Waiting', failed: 'Failed' };
+  const list = rows.slice(0, 20).map((r) => {
+    const first = String(r.note || '').split('\n')[0];
+    return `<div class="row item fb-item"><span class="item-main"><span class="item-title">${esc(first || '(no note)')}</span>
+      <span class="item-sub">${esc(r.kind)} · ${esc(fmtDate(String(r.created_at || '').slice(0, 10)))}${r.status === 'failed' && r.error ? ` · ${esc(r.error)}` : ''}</span></span>
+      <span class="badge ${r.status === 'sent' ? 'ok' : r.status === 'failed' ? 'bad' : 'read'}">${esc(label[r.status] || r.status)}</span>
+      <button class="icon-btn sm" data-act="fb-copy" data-id="${esc(r.id)}" aria-label="Copy feedback">${ICON.copy}</button>
+      <button class="icon-btn sm" data-act="fb-delete" data-id="${esc(r.id)}" aria-label="Delete feedback">${ICON.close}</button></div>`;
+  }).join('');
+  const toggle = shakeSupported() ? `<div class="row"><span class="item-main"><span class="item-title">Shake to send feedback</span><span class="item-sub">Shake your phone to open the feedback form.</span></span>
+      <button class="switch ${shake.on ? 'on' : ''}" type="button" role="switch" aria-checked="${shake.on}" aria-label="Shake to send feedback" data-act="shake-toggle"><i></i></button></div>` : '';
+  return `<section class="block" id="feedback-card">
+    <div class="table-head"><h3 class="table-name">Feedback</h3><span class="count">${sent} sent · ${waiting} waiting</span></div>
+    <p class="used-by">${configured ? 'Sent to the OneBase team\'s feedback inbox. Never your table rows.' : 'Saved on this device'}</p>
+    <div class="card">${toggle}${list || '<div class="row"><span class="item-sub">No feedback yet. Use the speech bubble at the top of Home.</span></div>'}</div>
+    <div class="sheet-actions">${configured && pendingCount() ? '<button class="btn" data-act="fb-sync">Send waiting feedback</button>' : ''}${rows.length ? '<button class="btn primary" data-act="fb-copy-all">Copy all</button>' : ''}</div>
+  </section>`;
 }
 
 // ---------- sheets ----------
@@ -619,6 +790,11 @@ function sheetHtml() {
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit ${fresh}" role="dialog" aria-label="Edit row"><div class="grabber"></div>${editSheet(s)}</div>`;
   }
+  if (s.kind === 'feedback') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ${fresh}" role="dialog" aria-label="Send feedback"><div class="grabber"></div>${feedbackSheet(s)}</div>`;
+  }
   if (s.kind === 'drawer') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -714,6 +890,11 @@ function render() {
       const has = typeof refocus.start === 'number';
       ta.setSelectionRange(has ? Math.min(refocus.start, n) : n, has ? Math.min(refocus.end, n) : n);
     }
+  }
+  if (state.sheet && state.sheet.kind === 'feedback' && state.sheet.focusNote) {
+    state.sheet.focusNote = false;
+    const fbn = $app.querySelector('textarea[name="fbnote"]');
+    if (fbn) fbn.focus({ preventScroll: true });
   }
   updateToLatest();
   lastKey = key;
@@ -942,6 +1123,40 @@ const actions = {
   },
   chip(el) { if (state.view.busy) return; state.view.type === 'new' ? sendNew(el.dataset.text) : sendIface(el.dataset.text); },
   key() { state.sheet = { kind: 'key', fresh: true }; render(); },
+  feedback() { openFeedback(); },
+  'fb-kind'(el) { state.fbDraft.kind = el.dataset.kind; render(); },
+  'fb-remove'(el) { state.fbDraft.images.splice(Number(el.dataset.i), 1); render(); },
+  async 'fb-send'() {
+    const s = state.sheet;
+    const d = state.fbDraft;
+    if (!s || s.kind !== 'feedback' || s.busy || !d.note.trim()) return;
+    if (!isWritable()) { s.error = 'OneBase is open in another tab, so nothing can be saved here.'; render(); return; }
+    s.busy = true;
+    try {
+      await saveFeedback({ kind: d.kind, note: d.note, images: d.images, context: s.ctx });
+    } catch (e) {
+      console.error(e);
+      s.busy = false;
+      s.error = 'Couldn\'t save your feedback on this device.';
+      render();
+      return;
+    }
+    state.fbDraft = { kind: 'bug', note: '', images: [] };
+    state.sheet = s.returnTo || null;
+    toast('Feedback saved');
+    render();
+    const r = await syncInBackground();
+    if (r && r.sent) { toast('Feedback sent'); if (!state.sheet) render(); }
+  },
+  'fb-sync'() { syncInBackground().then((r) => { if (r) toast(r.sent ? `Sent ${r.sent}` : r.failed ? 'Couldn\'t send. Try again later' : 'Nothing to send'); render(); }); },
+  'fb-copy'(el) { copyText(feedbackAsText(listFeedback().filter((r) => r.id === el.dataset.id))); },
+  'fb-copy-all'() { copyText(feedbackAsText(listFeedback())); },
+  async 'fb-delete'(el) { await deleteFeedback(el.dataset.id); render(); },
+  async 'shake-toggle'() {
+    if (shake.on) { setShake(false); render(); return; }
+    if (await enableShake()) toast('Shake is on'); else { setShake(false); toast('Motion access was not allowed'); }
+    render();
+  },
   'key-save'() {
     const input = $app.querySelector('input[name="key"]');
     setKey(input.value.trim());
@@ -953,7 +1168,7 @@ const actions = {
   scrim() { actions['close-sheet'](); },
   'close-sheet'() {
     const s = state.sheet;
-    state.sheet = null;
+    state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
     render();
   },
@@ -1271,6 +1486,7 @@ $app.addEventListener('click', (e) => {
 
 $app.addEventListener('toggle', (e) => {
   const d = e.target;
+  if (d.matches && d.matches('details[data-fbinfo]') && state.sheet && state.sheet.kind === 'feedback') { state.sheet.info = d.open; return; }
   if (!d.matches || !d.matches('details[data-plan]')) return;
   if (d.open) state.plans.add(d.dataset.plan); else state.plans.delete(d.dataset.plan);
 }, true);
@@ -1321,6 +1537,7 @@ $app.addEventListener('change', (e) => {
   const el = e.target;
   const c = el.dataset.change;
   if (c === 'restore-file') { pickRestoreFile(el); return; }
+  if (c === 'fb-files') { pickFeedbackFiles(el); return; }
   if (c === 'bind-table') { state.sheet.choice[el.dataset.slot].table = el.value; state.sheet.error = null; render(); }
   if (c === 'rule-sort') { const [col, dir] = el.value.split(':'); changeRule(el.dataset.block, (b) => { b.sort = { col, dir }; }); }
   if (c === 'rule-filter') changeRule(el.dataset.block, (b) => { b.filter = el.value === '' ? null : { col: el.dataset.col, value: el.value }; });
@@ -1332,6 +1549,12 @@ $app.addEventListener('input', (e) => {
   if (el.matches('textarea[name="msg"]')) {
     state.drafts[el.form.dataset.chat] = el.value;
     syncComposer(el.form);
+    return;
+  }
+  if (el.name === 'fbnote' && state.sheet && state.sheet.kind === 'feedback') {
+    state.fbDraft.note = el.value;
+    const send = $app.querySelector('[data-act="fb-send"]');
+    if (send) send.disabled = !el.value.trim() || !!state.sheet.busy;
     return;
   }
   if (state.sheet && state.sheet.kind === 'edit-row' && el.name && el.closest('form[data-form="edit-row"]')) { state.sheet.values[el.name] = el.value; return; }
@@ -1369,6 +1592,14 @@ $app.addEventListener('focusin', (e) => {
   const el = e.target;
   if (!el.matches || !el.matches('.sheet.edit input')) return;
   const later = () => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'center' }); };
+  setTimeout(later, 120);
+  setTimeout(later, 350);
+});
+// In the feedback sheet, keep the note visible above the keyboard.
+$app.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (!el.matches || !el.matches('.sheet.fb textarea')) return;
+  const later = () => { window.scrollTo(0, 0); el.scrollIntoView({ block: 'nearest' }); };
   setTimeout(later, 120);
   setTimeout(later, 350);
 });
@@ -1522,6 +1753,8 @@ async function becomeWriter() {
     await refreshStorage();
     render();
     if (isStandalone()) requestPersistence();
+    syncInBackground();
+    restoreShake();
   } catch (e) {
     console.error(e);
     setWritable(false);
@@ -1536,7 +1769,7 @@ const writerLock = createWriterLock({
   lost: () => { setWritable(false); state.sheet = null; state.block = { kind: 'other-tab', lost: true }; render(); },
 });
 
-addEventListener('online', () => { if (!state.block) render(); });
+addEventListener('online', () => { if (!state.block) render(); syncInBackground(); });
 addEventListener('offline', () => { if (!state.block) render(); });
 
 async function boot() {

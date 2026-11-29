@@ -4,6 +4,7 @@ import {
   NotOwnerError, ExistsError, inspectSqlite, replaceWith,
 } from './db.js';
 import { createWriterLock } from './lock.js';
+import { VERSION } from './version.js';
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
@@ -170,6 +171,7 @@ function homeScreen() {
       <span class="db-ico">${ICON.data}</span>
       <span class="db-text"><b>Your database</b><span>${esc(dbSummary())} · stays when interfaces go</span></span>${ICON.chev}
     </button>
+    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
   </main>`;
 }
 
@@ -243,6 +245,7 @@ function dataScreen() {
     ${feedbackCard()}
     ${tables}
     ${gapsCard()}
+    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
   </main>`;
 }
 
@@ -559,16 +562,19 @@ const shakeSupported = () => typeof window.DeviceMotionEvent !== 'undefined';
 const needsMotionPermission = () => shakeSupported() && typeof DeviceMotionEvent.requestPermission === 'function';
 const shake = { on: false, attached: false, last: null, hits: [], cool: 0 };
 function onMotion(e) {
-  const a = e.accelerationIncludingGravity;
-  if (!a || a.x == null) return;
-  const cur = [a.x, a.y || 0, a.z || 0];
-  const prev = shake.last;
-  shake.last = cur;
-  if (!prev) return;
-  const delta = Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]) + Math.abs(cur[2] - prev[2]);
-  if (delta < 28) return;
+  // Strength of the movement without gravity. iOS gives `acceleration` on real devices; when it is
+  // missing, take gravity (about 9.8) out of the total instead.
+  const l = e.acceleration;
+  const g = e.accelerationIncludingGravity;
+  let mag;
+  if (l && l.x != null) mag = Math.hypot(l.x, l.y || 0, l.z || 0);
+  else if (g && g.x != null) mag = Math.abs(Math.hypot(g.x, g.y || 0, g.z || 0) - 9.81);
+  else return;
+  if (mag < 13) return; // a deliberate shake peaks well above this; walking does not
   const now = Date.now();
-  shake.hits = shake.hits.filter((t) => now - t < 800);
+  if (shake.last && now - shake.last < 90) return; // one hit per swing, not per sensor reading
+  shake.last = now;
+  shake.hits = shake.hits.filter((t) => now - t < 1200);
   shake.hits.push(now);
   if (shake.hits.length < 3 || now < shake.cool) return;
   shake.hits = [];
@@ -591,13 +597,19 @@ async function enableShake() {
   setShake(true);
   return true;
 }
-// On later launches: iOS may need the permission again, and can only ask from a tap. Then the toggle shows off.
+// On later launches iOS needs the permission again and only allows asking from a tap. So if the
+// silent attempt fails, keep the user's choice and ask on their next tap instead of turning it off.
 async function restoreShake() {
   let want = false;
   try { want = localStorage.getItem(SHAKE_KEY) === '1'; } catch { /* storage unavailable */ }
   if (!want || !shakeSupported()) return;
-  if (!(await enableShake())) setShake(false);
-  if (!state.block) render();
+  if (await enableShake()) { if (!state.block) render(); return; }
+  const onTap = async () => {
+    removeEventListener('pointerup', onTap, true);
+    if (shake.on) return;
+    if (await enableShake()) { if (!state.block) render(); } else setShake(false);
+  };
+  addEventListener('pointerup', onTap, true);
 }
 
 function feedbackCard() {

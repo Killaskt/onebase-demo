@@ -134,3 +134,13 @@ describe('syncFeedback', () => {
     assert.match(listFeedback()[0].error, /Failed to fetch/);
   });
 });
+
+// The version lives in js/version.js; the service worker cache name must carry the same number.
+import { readFileSync as rfs } from 'node:fs';
+import { VERSION as APP_VERSION } from '../../js/version.js';
+test('version is 0.x.y and sw.js CACHE matches it', () => {
+  assert.match(APP_VERSION, /^0\.\d+\.\d+$/);
+  const sw = rfs(new URL('../../sw.js', import.meta.url), 'utf8');
+  assert.ok(sw.includes(`const CACHE = 'onebase-${APP_VERSION}'`));
+  assert.ok(sw.includes("'js/version.js'"));
+});

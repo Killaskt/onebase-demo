@@ -20,8 +20,12 @@ export const MAX_IMAGES = 3;
 const MAX_NOTE = 4000;
 
 const config = () => {
-  const o = (typeof globalThis !== 'undefined' && globalThis.__obFeedbackConfig) || {};
-  return { ...FEEDBACK, ...o };
+  const o = (typeof globalThis !== 'undefined' && globalThis.__obFeedbackConfig) || null;
+  if (o) return { ...FEEDBACK, ...o };
+  // Automated runs (tests in Node, browsers driven by a test tool) must never post to the real
+  // inbox: the built-in config only applies in a real browser.
+  const real = typeof document !== 'undefined' && typeof navigator !== 'undefined' && !navigator.webdriver;
+  return real ? { ...FEEDBACK } : { ...FEEDBACK, url: '', anonKey: '' };
 };
 export function isConfigured() {
   const c = config();

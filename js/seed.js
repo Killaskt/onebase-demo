@@ -3,6 +3,7 @@ import { GALLERY } from './gallery.js';
 import { batch, query } from './db.js';
 import { GAPS_SQL } from './gaps.js';
 import { FEEDBACK_SQL } from './feedback.js';
+import { DRAFTS_SQL } from './drafts.js';
 
 function daysAgo(n) {
   const d = new Date();
@@ -204,6 +205,7 @@ const META = [
   'CREATE TABLE IF NOT EXISTS _ob_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, iface TEXT, spec TEXT, note TEXT, at TEXT)',
   GAPS_SQL,
   FEEDBACK_SQL,
+  DRAFTS_SQL,
 ];
 export const META_SQL = META;
 

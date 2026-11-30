@@ -569,3 +569,11 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .switch.on i { transform: translateX(20px); }
 #feedback-card .sheet-actions { margin-top: 10px; }
 #feedback-card .sheet-actions:empty { display: none; }
+
+/* Recent chats */
+.recent { margin: 4px 0 16px; }
+.recent-h { font-size: 13px; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); margin: 0 4px 6px; }
+.recent .row.item.tap { min-height: 52px; }
+.item-title.see-all { color: var(--accent); font-weight: 600; }
+.danger-text { color: var(--danger); }
+.get.danger-text { background: none; }

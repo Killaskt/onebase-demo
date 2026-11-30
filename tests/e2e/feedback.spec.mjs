@@ -157,10 +157,12 @@ test('shake opens the sheet once the toggle is on, but not twice', async ({ page
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => localStorage.getItem('onebase.shakeFeedback'))).toBe('1');
-  const shakeIt = () => page.evaluate(() => {
-    for (let i = 0; i < 6; i++) {
-      const s = i % 2 ? 25 : -25;
-      dispatchEvent(new DeviceMotionEvent('devicemotion', { accelerationIncludingGravity: { x: s, y: s / 2, z: 9.8 } }));
+  // A shake is a few strong swings a short moment apart (one reading per swing counts).
+  const shakeIt = () => page.evaluate(async () => {
+    for (let i = 0; i < 4; i++) {
+      const s = i % 2 ? 20 : -20;
+      dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x: s, y: s / 2, z: 0 }, accelerationIncludingGravity: { x: s, y: s / 2, z: 9.8 } }));
+      await new Promise((r) => setTimeout(r, 120));
     }
   });
   await shakeIt();
@@ -196,7 +198,7 @@ test('with a configured inbox, uploads wait for the opt-in, then go to storage a
   const body = JSON.parse(calls[1].body);
   expect(body.note).toBe('Uploads please');
   expect(body.image_paths).toHaveLength(1);
-  expect(body.app_version).toMatch(/^onebase-v/);
+  expect(body.app_version).toMatch(/^0\.\d+\.\d+$/);
   expect(body.device.viewport).toBe('390x844');
   expect(JSON.stringify(body)).not.toContain('SECRET-ROW-TEXT');
   const [row] = await stored(page);

@@ -11,11 +11,12 @@
 //     `syncFeedback()` in the background (it never throws, and does nothing when not configured
 //     or when inbox consent has not been granted).
 //   - `listFeedback()` / `pendingCount()` / `isConfigured()` / `inboxConsent()` only read.
+import { VERSION } from './version.js';
 import { query, run, batch } from './db.js';
 import { FEEDBACK } from './feedback-config.js';
 
 // Keep in step with CACHE in sw.js.
-export const VERSION = 'onebase-v13';
+export { VERSION };
 
 export const FEEDBACK_SQL = 'CREATE TABLE IF NOT EXISTS _ob_feedback (id TEXT PRIMARY KEY, created_at TEXT, kind TEXT, note TEXT, context TEXT, images TEXT, status TEXT, remote_id TEXT, error TEXT)';
 

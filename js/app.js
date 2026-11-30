@@ -4,6 +4,8 @@ import {
   NotOwnerError, ExistsError, inspectSqlite, replaceWith,
 } from './db.js';
 import { createWriterLock } from './lock.js';
+import { VERSION } from './version.js';
+import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } from './drafts.js';
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, loadLocalFeedbackConfig, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
@@ -166,11 +168,61 @@ function homeScreen() {
     </div>
     ${list.length ? '<p class="hint center">Press and hold an interface for options</p>' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
     <button class="btn primary wide" data-act="new">New interface</button>
+    ${recentChats(list)}
     <button class="card db-card" data-act="tab" data-tab="data">
       <span class="db-ico">${ICON.data}</span>
       <span class="db-text"><b>Your database</b><span>${esc(dbSummary())} · stays when interfaces go</span></span>${ICON.chev}
     </button>
+    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
   </main>`;
+}
+
+// ---------- saved New interface chats ----------
+
+// Where a saved chat stands: installed (and still there), an app waiting to be installed, or only talk so far.
+function draftStatus(d, ifaces) {
+  const inst = d.installed_as && ifaces.find((i) => i.id === d.installed_as);
+  if (inst) return `Installed as ${inst.spec.name}`;
+  return d.spec ? 'App ready to install' : 'No app yet';
+}
+const draftSub = (d, ifaces) => `${draftStatus(d, ifaces)} · ${relTime(d.updated_at)}`;
+
+function recentChats(ifaces) {
+  const all = listDrafts();
+  if (!all.length) return '';
+  const rows = all.slice(0, 5).map((d) => `<button class="row item tap" data-act="draft-open" data-id="${esc(d.id)}"><span class="item-main"><span class="item-title">${esc(d.title)}</span><span class="item-sub">${esc(draftSub(d, ifaces))}</span></span>${ICON.chev}</button>`).join('');
+  return `<section class="recent" aria-label="Recent chats"><h2 class="recent-h">Recent chats</h2>
+    <div class="card">${rows}<button class="row item tap" data-act="drafts-all"><span class="item-main"><span class="item-title see-all">See all${all.length > 5 ? ` (${all.length})` : ''}</span></span>${ICON.chev}</button></div></section>`;
+}
+
+function draftsSheet(s) {
+  const all = listDrafts();
+  const ifaces = loadInterfaces();
+  const rows = all.map((d) => s.confirm === d.id
+    ? `<div class="row item"><span class="item-main"><span class="item-title">Delete this chat?</span><span class="item-sub">${esc(d.title)}. An installed app is not removed.</span></span><button class="get" data-act="draft-del-no">Keep</button><button class="get danger-text" data-act="draft-del-yes" data-id="${esc(d.id)}">Delete</button></div>`
+    : `<div class="row item split"><button class="item-open" data-act="draft-open" data-id="${esc(d.id)}"><span class="item-main"><span class="item-title">${esc(d.title)}</span><span class="item-sub">${esc(draftSub(d, ifaces))}</span></span>${ICON.chev}</button><button class="item-edit danger-text" data-act="draft-del" data-id="${esc(d.id)}" aria-label="Delete chat ${esc(d.title)}">${ICON.close}</button></div>`).join('');
+  return `<div class="sheet-head"><div><h2>All chats</h2><p>Conversations with the agent, kept on this device. Tap one to pick it up where you left off.</p></div></div>
+    ${rows ? `<div class="card">${rows}</div>` : '<p class="hint center">No saved chats.</p>'}
+    <button class="btn wide" data-act="close-sheet">Done</button>`;
+}
+
+// Saves the open New interface chat. Only the writer tab saves, and only once something was typed.
+function persistDraft(v) {
+  if (!v || v.type !== 'new' || v.deleted || !isWritable() || state.block) return;
+  Promise.resolve(saveDraft({ id: v.id, chat: v.chat, spec: v.draft })).catch((e) => console.error(e));
+}
+const newDraftId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+// Chats whose request is still running keep their view here, so leaving and coming back finds it.
+const liveDrafts = new Map();
+function viewFromDraft(d) {
+  const live = liveDrafts.get(d.id);
+  if (live) return live;
+  const chat = d.chat;
+  const last = chat[chat.length - 1];
+  // The app was closed before the reply arrived: offer Try again.
+  if (last && last.role === 'user') chat.push({ role: 'agent', text: 'I was interrupted before I could reply. Try again?', error: true });
+  const inst = d.installed_as && getIface(d.installed_as);
+  return { type: 'new', id: d.id, chat, draft: d.spec, busy: false, installedId: inst ? inst.id : null };
 }
 
 // iOS Safari keeps a Home Screen web app's storage separate from Safari's, and
@@ -243,6 +295,7 @@ function dataScreen() {
     ${feedbackCard()}
     ${tables}
     ${gapsCard()}
+    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
   </main>`;
 }
 
@@ -321,15 +374,19 @@ function nextChips(m, i, chat) {
 
 function bubbles(chat, cur) {
   return chat.map((m, i) => `<div class="msg ${m.role === 'user' ? 'me' : 'them'}"><div class="bubble">${esc(m.text)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>
-    ${msgActions(m, i, chat)}${m.role === 'agent' ? planBlock(m, i) + changesCard(m, i, chat, cur) : ''}${m.draft ? draftCard(state.view.draft) : ''}${nextChips(m, i, chat)}</div>`).join('') +
+    ${msgActions(m, i, chat)}${m.role === 'agent' ? planBlock(m, i) + changesCard(m, i, chat, cur) : ''}${m.draft ? draftCard(state.view) : ''}${nextChips(m, i, chat)}</div>`).join('') +
     (state.view.stopped && !state.view.busy ? '<p class="stopped">Stopped.</p>' : '');
 }
 
-function draftCard(spec) {
+function draftCard(v) {
+  const spec = v.draft;
   if (!spec) return '';
+  const inst = v.installedId ? getIface(v.installedId) : null;
+  const action = inst ? `<button class="btn primary wide" data-act="open" data-id="${esc(inst.id)}">Open ${esc(inst.spec.name)}</button>`
+    : '<button class="btn primary wide" data-act="draft-bind">Choose data & install</button>';
   return `<div class="card draft">
     <div class="row">${appIcon(spec)}<span class="item-main"><span class="item-title">${esc(spec.name)}</span><span class="item-sub">${esc(spec.description || '')}</span><span class="item-needs">${esc(needsLine(spec))}</span></span></div>
-    <button class="btn primary wide" data-act="draft-bind">Choose data & install</button>
+    ${action}
   </div>`;
 }
 
@@ -579,16 +636,19 @@ const shakeSupported = () => typeof window.DeviceMotionEvent !== 'undefined';
 const needsMotionPermission = () => shakeSupported() && typeof DeviceMotionEvent.requestPermission === 'function';
 const shake = { on: false, attached: false, last: null, hits: [], cool: 0 };
 function onMotion(e) {
-  const a = e.accelerationIncludingGravity;
-  if (!a || a.x == null) return;
-  const cur = [a.x, a.y || 0, a.z || 0];
-  const prev = shake.last;
-  shake.last = cur;
-  if (!prev) return;
-  const delta = Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]) + Math.abs(cur[2] - prev[2]);
-  if (delta < 28) return;
+  // Strength of the movement without gravity. iOS gives `acceleration` on real devices; when it is
+  // missing, take gravity (about 9.8) out of the total instead.
+  const l = e.acceleration;
+  const g = e.accelerationIncludingGravity;
+  let mag;
+  if (l && l.x != null) mag = Math.hypot(l.x, l.y || 0, l.z || 0);
+  else if (g && g.x != null) mag = Math.abs(Math.hypot(g.x, g.y || 0, g.z || 0) - 9.81);
+  else return;
+  if (mag < 13) return; // a deliberate shake peaks well above this; walking does not
   const now = Date.now();
-  shake.hits = shake.hits.filter((t) => now - t < 800);
+  if (shake.last && now - shake.last < 90) return; // one hit per swing, not per sensor reading
+  shake.last = now;
+  shake.hits = shake.hits.filter((t) => now - t < 1200);
   shake.hits.push(now);
   if (shake.hits.length < 3 || now < shake.cool) return;
   shake.hits = [];
@@ -617,13 +677,19 @@ async function enableShake() {
   setShake(true);
   return true;
 }
-// On later launches: iOS may need the permission again, and can only ask from a tap. Then the toggle shows off.
+// On later launches iOS needs the permission again and only allows asking from a tap. So if the
+// silent attempt fails, keep the user's choice and ask on their next tap instead of turning it off.
 async function restoreShake() {
   let want = false;
   try { want = localStorage.getItem(SHAKE_KEY) === '1'; } catch { /* storage unavailable */ }
   if (!want || !shakeSupported()) return;
-  if (!(await enableShake())) setShake(false);
-  if (!state.block) render();
+  if (await enableShake()) { if (!state.block) render(); return; }
+  const onTap = async () => {
+    removeEventListener('pointerup', onTap, true);
+    if (shake.on) return;
+    if (await enableShake()) { if (!state.block) render(); } else setShake(false);
+  };
+  addEventListener('pointerup', onTap, true);
 }
 
 function feedbackCard() {
@@ -838,7 +904,7 @@ function sheetHtml() {
     return `<div class="scrim light ${fresh}" data-act="scrim"></div><div class="sheet tall ${fresh}" role="dialog" aria-label="Edit with agent">${agentSheet(s)}</div>`;
   }
   const body = s.kind === 'bind' ? bindSheet(s) : s.kind === 'menu' ? menuSheet(s) : s.kind === 'uninstall' ? uninstallSheet(s)
-    : s.kind === 'history' ? historySheet(s) : s.kind === 'key' ? keySheet() : s.kind === 'restore' ? restoreSheet(s) : '';
+    : s.kind === 'history' ? historySheet(s) : s.kind === 'key' ? keySheet() : s.kind === 'restore' ? restoreSheet(s) : s.kind === 'drafts' ? draftsSheet(s) : '';
   const fresh = s.fresh ? 'enter' : '';
   s.fresh = false;
   return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet ${fresh}" role="dialog"><div class="grabber"></div>${body}</div>`;
@@ -1009,21 +1075,27 @@ async function sendNew(text) {
   const v = state.view;
   v.chat.push({ role: 'user', text });
   const ctl = startRequest(v);
+  liveDrafts.set(v.id, v);
+  persistDraft(v);
   render();
   const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text), ctl.signal, (st) => setStage(v, st));
   noteGaps(out, (out.spec && out.spec.name) || (v.draft && v.draft.name) || 'New interface');
-  if (ctl.signal.aborted || state.view !== v) return;
+  if (liveDrafts.get(v.id) === v) liveDrafts.delete(v.id);
+  // Stopped: nothing is applied. Left the screen: the reply is still kept in the saved chat below.
+  if (ctl.signal.aborted) return;
   v.busy = false;
   v.chat.forEach((m) => { m.draft = false; });
   const errs = out.spec ? validateSpec(out.spec) : [];
   if (out.spec && !errs.length) {
     v.draft = out.spec;
+    v.installedId = null;
     v.chat.push({ role: 'agent', text: out.reply, draft: true, ...extras(out) });
   } else {
     v.chat.push({ role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, draft: !!v.draft && !out.spec && false, ...(out.error || errs.length ? { error: true } : extras(out)) });
     if (v.draft) v.chat[v.chat.length - 1].draft = true;
   }
-  render();
+  persistDraft(v);
+  if (state.view === v) render();
 }
 
 async function sendIface(text) {
@@ -1142,7 +1214,30 @@ const actions = {
     ta.focus({ preventScroll: true });
   },
   'to-latest'() { const sc = chatScroller(); if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
-  new() { state.view = { type: 'new', chat: [], draft: null, busy: false }; render(); },
+  new() { state.drafts.new = ''; state.view = { type: 'new', id: newDraftId(), chat: [], draft: null, busy: false, installedId: null }; render(); },
+  'draft-open'(el) {
+    const d = getDraft(el.dataset.id);
+    if (!d) { state.sheet = null; toast('That chat no longer exists'); render(); return; }
+    state.drafts.new = '';
+    state.sheet = null;
+    state.view = viewFromDraft(d);
+    forceBottom = true;
+    render();
+  },
+  'drafts-all'() { state.sheet = { kind: 'drafts', fresh: true, confirm: null }; render(); },
+  'draft-del'(el) { state.sheet.confirm = el.dataset.id; render(); },
+  'draft-del-no'() { state.sheet.confirm = null; render(); },
+  async 'draft-del-yes'(el) {
+    if (!isWritable()) { toast('OneBase is open in another tab'); render(); return; }
+    const id = el.dataset.id;
+    const live = liveDrafts.get(id);
+    if (live) { live.deleted = true; if (live.ctl) live.ctl.abort(); liveDrafts.delete(id); }
+    state.sheet.confirm = null;
+    try { await deleteDraft(id); } catch (e) { console.error(e); }
+    if (!listDrafts().length) state.sheet = null;
+    toast('Chat deleted');
+    render();
+  },
   starter(el) {
     const v = state.view;
     const st = STARTERS[Number(el.dataset.i)];
@@ -1265,7 +1360,7 @@ const actions = {
   },
   'draft-bind'() {
     const v = state.view;
-    openBind(clone(v.draft), { mode: 'install', chat: v.chat.map(({ role, text, brief, suggestions }) => ({ role, text, ...(brief ? { brief } : {}), ...(suggestions ? { suggestions } : {}) })) });
+    openBind(clone(v.draft), { mode: 'install', draftId: v.id, chat: v.chat.map(({ role, text, brief, suggestions }) => ({ role, text, ...(brief ? { brief } : {}), ...(suggestions ? { suggestions } : {}) })) });
   },
   'bind-deny'() { actions['close-sheet'](); },
   'bind-allow'() {
@@ -1306,6 +1401,7 @@ const actions = {
     state.sheet = null;
     if (s.mode === 'install') {
       const id = installInterface(s.spec, bindings, s.chat, s.source);
+      if (s.draftId) { Promise.resolve(markInstalled(s.draftId, id)).catch((e) => console.error(e)); const lv = liveDrafts.get(s.draftId); if (lv) lv.installedId = id; }
       state.tab = 'home';
       state.view = { type: 'iface', id };
       toast(`${s.spec.name} installed`);
@@ -1717,16 +1813,17 @@ function loadUi() {
       if (o.stacks && typeof o.stacks === 'object') {
         for (const [k, st] of Object.entries(o.stacks)) if (Array.isArray(st) && st.every((x) => typeof x === 'string')) stacks[k] = st;
       }
-      return { open: typeof o.open === 'string' ? o.open : null, stacks };
+      return { open: typeof o.open === 'string' ? o.open : null, draft: typeof o.draft === 'string' ? o.draft : null, stacks };
     }
   } catch { /* no storage or bad JSON */ }
-  return { open: null, stacks: {} };
+  return { open: null, draft: null, stacks: {} };
 }
 const ui = loadUi();
 let uiSaved = JSON.stringify(ui);
 function syncUi() {
   const v = state.view;
   ui.open = v && v.type === 'iface' ? v.id : null;
+  ui.draft = v && v.type === 'new' && v.chat.some((m) => m.role === 'user') ? v.id : null;
   if (ui.open && Array.isArray(v.stack)) ui.stacks[v.id] = [...v.stack];
   const json = JSON.stringify(ui);
   if (json === uiSaved) return;
@@ -1804,6 +1901,8 @@ async function becomeWriter() {
     state.sheet = null;
     // Resume the interface that was open, on its saved screen (if it still exists).
     if (ui.open && getIface(ui.open)) state.view = { type: 'iface', id: ui.open, stack: ui.stacks[ui.open] ? [...ui.stacks[ui.open]] : undefined };
+    // Or the New interface chat that was open (if it was saved and still exists).
+    if (!state.view && ui.draft) { const d = getDraft(ui.draft); if (d) state.view = viewFromDraft(d); }
     await refreshStorage();
     render();
     if (isStandalone()) requestPersistence();

@@ -7,7 +7,7 @@ import { createWriterLock } from './lock.js';
 import { VERSION } from './version.js';
 import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } from './drafts.js';
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
-import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES } from './feedback.js';
+import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, loadLocalFeedbackConfig, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
 import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
@@ -560,7 +560,7 @@ function feedbackSheet(s) {
     <p class="hint fb-tip">Tip: take a screenshot first, then add it here.</p>
     <details class="fb-info" data-fbinfo ${s.info ? 'open' : ''}><summary>What gets sent</summary>
       <ul><li>Your note</li><li>The pictures you attach</li><li>App version</li><li>Device and browser info</li><li>Which screen you were on</li><li>The current interface's definition (spec) and the names of the tables and columns it uses</li></ul>
-      <p><b>Rows from your tables are not sent.</b> ${feedbackConfigured() ? 'It goes to the OneBase team\'s feedback inbox.' : 'Nothing leaves this device unless the app is set up with a feedback inbox.'}</p></details>
+      <p><b>Rows from your tables are not sent.</b> ${feedbackConfigured() ? (hasInboxConsent() ? 'It goes to the OneBase team\'s feedback inbox.' : 'It is saved here first. Uploading to the inbox needs your permission, because screenshots may show your data and the report leaves this device.') : 'Nothing leaves this device unless the app is set up with a feedback inbox and you allow uploads.'}</p></details>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="fb-send" ${d.note.trim() && !s.busy ? '' : 'disabled'}>Send</button></div>`;
 }
@@ -604,10 +604,30 @@ async function pickFeedbackFiles(input) {
   if (state.sheet && state.sheet.kind === 'feedback') render();
 }
 
-// Upload in the background when a feedback inbox is configured. Only the writer tab touches the database.
+// Upload in the background when a feedback inbox is configured and v2 consent is granted.
+// Only the writer tab touches the database. Never uploads without consent.
 function syncInBackground() {
-  if (state.block || !isWritable() || !feedbackConfigured()) return Promise.resolve(null);
+  if (state.block || !isWritable() || !feedbackConfigured() || !hasInboxConsent()) return Promise.resolve(null);
   return syncFeedback().then((r) => { if (!state.block && !state.sheet) render(); return r; });
+}
+
+// Ask before the first upload (and on first open when an inbox is configured). Existing
+// installs that used to upload silently must see this, because only v2 consent counts.
+function openInboxConsent({ force } = {}) {
+  if (state.block) return false;
+  if (!feedbackConfigured() || (!force && inboxConsent() != null)) return false;
+  const cur = state.sheet;
+  if (cur && cur.kind === 'fb-consent') return true;
+  state.sheet = { kind: 'fb-consent', fresh: true, returnTo: cur && cur.kind !== 'fb-consent' ? cur : null };
+  render();
+  return true;
+}
+
+function consentSheet() {
+  return `<div class="sheet-head"><div><h2>Send feedback to the inbox?</h2>
+    <p>Feedback can include screenshots that may show your data. If you allow this, it leaves this device and is sent to the OneBase team's feedback inbox.</p>
+    <p>Rows from your tables are not sent. You can change this later in My Data.</p></div></div>
+    <div class="sheet-actions"><button class="btn" data-act="fb-consent-deny">Keep on this device</button><button class="btn primary" data-act="fb-consent-allow">Allow uploads</button></div>`;
 }
 
 // ----- shake to send feedback -----
@@ -646,7 +666,13 @@ function setShake(on) {
 async function enableShake() {
   if (!shakeSupported()) return false;
   try {
-    if (needsMotionPermission() && (await DeviceMotionEvent.requestPermission()) !== 'granted') return false;
+    if (needsMotionPermission()) {
+      const result = await DeviceMotionEvent.requestPermission();
+      // iOS returns 'granted' or 'denied'. Some Chromium builds expose this
+      // function but return 'prompt' and never show a dialog — still allow the
+      // toggle; synthesized or permitted motion events can then fire.
+      if (result === 'denied') return false;
+    }
   } catch { return false; }
   setShake(true);
   return true;
@@ -684,9 +710,10 @@ function feedbackCard() {
       <button class="switch ${shake.on ? 'on' : ''}" type="button" role="switch" aria-checked="${shake.on}" aria-label="Shake to send feedback" data-act="shake-toggle"><i></i></button></div>` : '';
   return `<section class="block" id="feedback-card">
     <div class="table-head"><h3 class="table-name">Feedback</h3><span class="count">${sent} sent · ${waiting} waiting</span></div>
-    <p class="used-by">${configured ? 'Sent to the OneBase team\'s feedback inbox. Never your table rows.' : 'Saved on this device'}</p>
-    <div class="card">${toggle}${list || '<div class="row"><span class="item-sub">No feedback yet. Use the speech bubble at the top of Home.</span></div>'}</div>
-    <div class="sheet-actions">${configured && pendingCount() ? '<button class="btn" data-act="fb-sync">Send waiting feedback</button>' : ''}${rows.length ? '<button class="btn primary" data-act="fb-copy-all">Copy all</button>' : ''}</div>
+    <p class="used-by">${configured ? (hasInboxConsent() ? 'Sent to the OneBase team\'s feedback inbox, only after you allow it. Never your table rows.' : inboxConsent() === 'denied' ? 'Inbox uploads are off. Feedback stays on this device. Never your table rows.' : 'An inbox is available. You\'ll be asked before anything is uploaded. Never your table rows.') : 'Saved on this device'}</p>
+    <div class="card">${configured ? `<div class="row"><span class="item-main"><span class="item-title">Upload feedback to the inbox</span><span class="item-sub">Screenshots may show your data, and the report leaves this device.</span></span>
+      <button class="switch ${hasInboxConsent() ? 'on' : ''}" type="button" role="switch" aria-checked="${hasInboxConsent()}" aria-label="Upload feedback to the inbox" data-act="fb-inbox-toggle"><i></i></button></div>` : ''}${toggle}${list || '<div class="row"><span class="item-sub">No feedback yet. Use the speech bubble at the top of Home.</span></div>'}</div>
+    <div class="sheet-actions">${configured && hasInboxConsent() && pendingCount() ? '<button class="btn" data-act="fb-sync">Send waiting feedback</button>' : ''}${rows.length ? '<button class="btn primary" data-act="fb-copy-all">Copy all</button>' : ''}</div>
   </section>`;
 }
 
@@ -860,6 +887,11 @@ function sheetHtml() {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ${fresh}" role="dialog" aria-label="Send feedback"><div class="grabber"></div>${feedbackSheet(s)}</div>`;
+  }
+  if (s.kind === 'fb-consent') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ${fresh}" role="dialog" aria-label="Send feedback to the inbox?"><div class="grabber"></div>${consentSheet()}</div>`;
   }
   if (s.kind === 'drawer') {
     const fresh = s.fresh ? 'enter' : '';
@@ -1240,10 +1272,32 @@ const actions = {
     state.sheet = s.returnTo || null;
     toast('Feedback saved');
     render();
+    if (feedbackConfigured() && inboxConsent() == null) { openInboxConsent(); return; }
     const r = await syncInBackground();
     if (r && r.sent) { toast('Feedback sent'); if (!state.sheet) render(); }
   },
-  'fb-sync'() { syncInBackground().then((r) => { if (r) toast(r.sent ? `Sent ${r.sent}` : r.failed ? 'Couldn\'t send. Try again later' : 'Nothing to send'); render(); }); },
+  'fb-sync'() {
+    if (feedbackConfigured() && inboxConsent() == null) { openInboxConsent(); return; }
+    syncInBackground().then((r) => { if (r) toast(r.sent ? `Sent ${r.sent}` : r.failed ? 'Couldn\'t send. Try again later' : 'Nothing to send'); render(); });
+  },
+  'fb-consent-allow'() {
+    const s = state.sheet;
+    setInboxConsent(true);
+    state.sheet = s && s.returnTo ? s.returnTo : null;
+    render();
+    syncInBackground().then((r) => { if (r && r.sent) toast('Feedback sent'); if (!state.sheet) render(); });
+  },
+  'fb-consent-deny'() {
+    const s = state.sheet;
+    setInboxConsent(false);
+    state.sheet = s && s.returnTo ? s.returnTo : null;
+    toast('Feedback stays on this device');
+    render();
+  },
+  'fb-inbox-toggle'() {
+    if (hasInboxConsent()) { setInboxConsent(false); render(); return; }
+    openInboxConsent({ force: true });
+  },
   'fb-copy'(el) { copyText(feedbackAsText(listFeedback().filter((r) => r.id === el.dataset.id))); },
   'fb-copy-all'() { copyText(feedbackAsText(listFeedback())); },
   async 'fb-delete'(el) { await deleteFeedback(el.dataset.id); render(); },
@@ -1852,7 +1906,8 @@ async function becomeWriter() {
     await refreshStorage();
     render();
     if (isStandalone()) requestPersistence();
-    syncInBackground();
+    if (feedbackConfigured() && inboxConsent() == null) openInboxConsent();
+    else syncInBackground();
     restoreShake();
   } catch (e) {
     console.error(e);
@@ -1880,6 +1935,7 @@ async function boot() {
     $app.innerHTML = `<div class="boot-error"><h2>OneBase couldn't start</h2><p>${esc(e.message || e)}</p></div>`;
     return;
   }
+  await loadLocalFeedbackConfig();
   writerLock.start();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('service worker not registered', e));
 }

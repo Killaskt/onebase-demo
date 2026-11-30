@@ -1,5 +1,5 @@
 // Feedback: send from Home, the interface drawer or a shake; saved on the device, reviewed in My Data,
-// uploaded when a (mocked) Supabase project is configured. Never sends table rows.
+// uploaded when a (mocked) inbox is configured and the person opts in. Never sends table rows.
 import { test, expect } from '@playwright/test';
 
 const SPEC = {
@@ -49,6 +49,27 @@ const stored = (page) => page.evaluate(async () => {
   const fb = await import('/js/feedback.js');
   return fb.listFeedback();
 });
+
+const INBOX = { url: 'https://inbox.test', anonKey: 'anon-test', table: 'feedback', bucket: 'feedback' };
+async function setInbox(page) {
+  await page.evaluate((cfg) => { window.__obFeedbackConfig = cfg; }, INBOX);
+}
+async function interceptInbox(page) {
+  const calls = [];
+  await page.route('https://inbox.test/**', async (route) => {
+    const req = route.request();
+    calls.push({ url: req.url(), method: req.method(), headers: req.headers(), body: req.postData() });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  return calls;
+}
+const consentDialog = (page) => page.getByRole('dialog', { name: 'Send feedback to the inbox?' });
+async function sendNote(page, note) {
+  await page.getByRole('button', { name: 'Send feedback' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Send feedback', exact: true });
+  await sheet.locator('textarea[name="fbnote"]').fill(note);
+  await sheet.getByRole('button', { name: 'Send', exact: true }).click();
+}
 
 test('send feedback from Home: needs a note, attaches a picture, shows in My Data, copy and delete', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -150,39 +171,116 @@ test('shake opens the sheet once the toggle is on, but not twice', async ({ page
   await expect(page.getByRole('dialog', { name: 'Send feedback' })).toHaveCount(1);
 });
 
-test('with a configured inbox the entry uploads to storage and rest, and shows as sent', async ({ page }) => {
-  const calls = [];
-  await page.route('https://proj.supabase.co/**', async (route) => {
-    const req = route.request();
-    calls.push({ url: req.url(), method: req.method(), headers: req.headers(), body: req.postData() });
-    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-  });
+test('with a configured inbox, uploads wait for the opt-in, then go to storage and rest', async ({ page }) => {
+  const calls = await interceptInbox(page);
   await start(page);
-  await page.evaluate(() => { window.__obFeedbackConfig = { url: 'https://proj.supabase.co', anonKey: 'anon-test', table: 'feedback', bucket: 'feedback' }; });
+  await setInbox(page);
   await page.getByRole('button', { name: 'Send feedback' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Send feedback' });
+  const sheet = page.getByRole('dialog', { name: 'Send feedback', exact: true });
   await sheet.locator('textarea[name="fbnote"]').fill('Uploads please');
   await sheet.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: await pngBuffer(page) });
   await expect(sheet.locator('.fb-thumb img')).toHaveCount(1);
   await sheet.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.toast')).toHaveText('Feedback saved');
+  expect(calls).toHaveLength(0);
+  const consent = consentDialog(page);
+  await expect(consent).toBeVisible();
+  await expect(consent).toContainText('screenshots that may show your data');
+  await expect(consent).toContainText('leaves this device');
+  await consent.getByRole('button', { name: 'Allow uploads' }).click();
   await expect(page.locator('.toast')).toHaveText('Feedback sent');
   expect(calls).toHaveLength(2);
-  expect(calls[0].url).toMatch(/^https:\/\/proj\.supabase\.co\/storage\/v1\/object\/feedback\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]+-1\.jpg$/);
+  expect(calls[0].url).toMatch(/^https:\/\/inbox\.test\/storage\/v1\/object\/feedback\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]+-1\.jpg$/);
   expect(calls[0].headers.apikey).toBe('anon-test');
   expect(calls[0].headers.authorization).toBe('Bearer anon-test');
   expect(calls[0].headers['content-type']).toBe('image/jpeg');
-  expect(calls[1].url).toBe('https://proj.supabase.co/rest/v1/feedback');
+  expect(calls[1].url).toBe('https://inbox.test/rest/v1/feedback');
   const body = JSON.parse(calls[1].body);
   expect(body.note).toBe('Uploads please');
   expect(body.image_paths).toHaveLength(1);
   expect(body.app_version).toMatch(/^0\.\d+\.\d+$/);
   expect(body.device.viewport).toBe('390x844');
+  expect(JSON.stringify(body)).not.toContain('SECRET-ROW-TEXT');
   const [row] = await stored(page);
   expect(row.status).toBe('sent');
   expect(row.images).toEqual([]);
   await page.getByRole('button', { name: 'My Data' }).click();
   await expect(page.locator('#feedback-card')).toContainText('1 sent · 0 waiting');
   await expect(page.locator('#feedback-card')).toContainText("OneBase team's feedback inbox");
+  const uploadToggle = page.getByRole('switch', { name: 'Upload feedback to the inbox' });
+  await expect(uploadToggle).toHaveAttribute('aria-checked', 'true');
+});
+
+test('inbox opt-in defaults off; declining means no upload and the choice is remembered', async ({ page }) => {
+  const calls = await interceptInbox(page);
+  await start(page);
+  await setInbox(page);
+  await sendNote(page, 'Please do not upload this');
+  await expect(page.locator('.toast')).toHaveText('Feedback saved');
+  const consent = consentDialog(page);
+  await expect(consent).toBeVisible();
+  await expect(consent).toContainText('screenshots that may show your data');
+  await expect(consent).toContainText('leaves this device');
+  await consent.getByRole('button', { name: 'Keep on this device' }).click();
+  await expect(page.locator('.toast')).toHaveText('Feedback stays on this device');
+  expect(calls).toHaveLength(0);
+  const [row] = await stored(page);
+  expect(row.status).toBe('pending');
+  expect(await page.evaluate(() => localStorage.getItem('onebase.feedbackInboxConsent'))).toBe('v2:0');
+
+  await sendNote(page, 'Still on the device');
+  await expect(page.locator('.toast')).toHaveText('Feedback saved');
+  await expect(consentDialog(page)).toHaveCount(0);
+  expect(calls).toHaveLength(0);
+  const rows = await stored(page);
+  expect(rows.every((r) => r.status === 'pending')).toBe(true);
+
+  await page.getByRole('button', { name: 'My Data' }).click();
+  await expect(page.getByRole('switch', { name: 'Upload feedback to the inbox' })).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('#feedback-card')).toContainText('Inbox uploads are off');
+  await expect(page.getByRole('button', { name: 'Send waiting feedback' })).toHaveCount(0);
+});
+
+test('accepting inbox opt-in is remembered and later sends upload without asking again', async ({ page }) => {
+  const calls = await interceptInbox(page);
+  await start(page);
+  await setInbox(page);
+  await sendNote(page, 'First report');
+  await consentDialog(page).getByRole('button', { name: 'Allow uploads' }).click();
+  await expect(consentDialog(page)).toHaveCount(0);
+  await expect.poll(async () => (await stored(page)).filter((r) => r.status === 'sent').length).toBe(1);
+  expect(calls).toHaveLength(1);
+  expect(await page.evaluate(() => localStorage.getItem('onebase.feedbackInboxConsent'))).toBe('v2:1');
+
+  await sendNote(page, 'Second report');
+  await expect(consentDialog(page)).toHaveCount(0);
+  await expect.poll(async () => (await stored(page)).filter((r) => r.status === 'sent').length).toBe(2);
+  expect(calls).toHaveLength(2);
+});
+
+test('an old enabled flag is not consent; the popup still appears and nothing uploads until v2 is accepted', async ({ page }) => {
+  const calls = await interceptInbox(page);
+  await start(page);
+  await page.evaluate(() => { localStorage.setItem('onebase.feedbackInboxConsent', '1'); });
+  await setInbox(page);
+  await sendNote(page, 'From an old install');
+  await expect(consentDialog(page)).toBeVisible();
+  expect(calls).toHaveLength(0);
+  expect((await stored(page))[0].status).toBe('pending');
+});
+
+test('no upload when inbox config is empty, even if a leftover v2 grant is present', async ({ page }) => {
+  const calls = await interceptInbox(page);
+  await start(page);
+  await page.evaluate(() => { localStorage.setItem('onebase.feedbackInboxConsent', 'v2:1'); });
+  await sendNote(page, 'Stays local');
+  await expect(page.locator('.toast')).toHaveText('Feedback saved');
+  await expect(consentDialog(page)).toHaveCount(0);
+  expect(calls).toHaveLength(0);
+  expect((await stored(page))[0].status).toBe('pending');
+  await page.getByRole('button', { name: 'My Data' }).click();
+  await expect(page.locator('#feedback-card')).toContainText('Saved on this device');
+  await expect(page.getByRole('button', { name: 'Send waiting feedback' })).toHaveCount(0);
 });
 
 test('dark mode', async ({ page }) => {

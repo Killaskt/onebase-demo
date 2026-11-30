@@ -1,12 +1,16 @@
 // Feedback inbox: notes and pictures people send from inside the app (no DOM code here).
 // Saved first in the hidden _ob_feedback table on this device (works offline), then uploaded to a
-// Supabase project when js/feedback-config.js is filled in (see docs/feedback-setup.md).
-// Only the note, pictures and the context passed in are ever sent. Never rows from user tables.
+// Supabase project only when both are true: a runtime inbox is configured (js/feedback-config.js
+// plus an optional, gitignored js/feedback-config.local.js — see docs/feedback-setup.md), and the
+// person has accepted the v2 inbox opt-in. Only the note, pictures and the context passed in are
+// ever sent. Never rows from user tables.
 //
 // How js/app.js uses this:
+//   - `await loadLocalFeedbackConfig()` once at boot (no-op when the override file is absent).
 //   - `await saveFeedback({ kind, note, images, context })` while this tab is the writer, then
-//     `syncFeedback()` in the background (it never throws and does nothing when not configured).
-//   - `listFeedback()` / `pendingCount()` / `isConfigured()` only read.
+//     `syncFeedback()` in the background (it never throws, and does nothing when not configured
+//     or when inbox consent has not been granted).
+//   - `listFeedback()` / `pendingCount()` / `isConfigured()` / `inboxConsent()` only read.
 import { VERSION } from './version.js';
 import { query, run, batch } from './db.js';
 import { FEEDBACK } from './feedback-config.js';
@@ -19,6 +23,47 @@ export const FEEDBACK_SQL = 'CREATE TABLE IF NOT EXISTS _ob_feedback (id TEXT PR
 export const KINDS = ['bug', 'idea', 'other'];
 export const MAX_IMAGES = 3;
 const MAX_NOTE = 4000;
+
+// Versioned so a previous "inbox was enabled" flag is not treated as consent.
+export const INBOX_CONSENT_KEY = 'onebase.feedbackInboxConsent';
+export const INBOX_CONSENT_VERSION = 'v2';
+
+const readStore = (k) => {
+  try { return globalThis.localStorage.getItem(k); } catch { return null; }
+};
+const writeStore = (k, v) => {
+  try { globalThis.localStorage.setItem(k, v); } catch { /* storage unavailable */ }
+};
+
+// 'granted' | 'denied' | null (null = not asked, or an old/unknown value that must not count).
+export function inboxConsent() {
+  const raw = readStore(INBOX_CONSENT_KEY);
+  if (raw === `${INBOX_CONSENT_VERSION}:1`) return 'granted';
+  if (raw === `${INBOX_CONSENT_VERSION}:0`) return 'denied';
+  return null;
+}
+export function hasInboxConsent() {
+  return inboxConsent() === 'granted';
+}
+export function setInboxConsent(allowed) {
+  writeStore(INBOX_CONSENT_KEY, allowed ? `${INBOX_CONSENT_VERSION}:1` : `${INBOX_CONSENT_VERSION}:0`);
+}
+
+// Load a maintainer override if present. Skipped in Node and in automated browsers so tests
+// (and CI) can never pick up a local file. The service worker must not precache this file:
+// it may be missing, and it may contain a key.
+export async function loadLocalFeedbackConfig() {
+  const automated = typeof navigator !== 'undefined' && navigator.webdriver;
+  const inNode = typeof document === 'undefined';
+  if (automated || inNode) return;
+  try {
+    const mod = await import('./feedback-config.local.js');
+    const local = mod && (mod.FEEDBACK || mod.default);
+    if (local && typeof local === 'object') globalThis.__obFeedbackConfig = { ...local };
+  } catch {
+    /* no override, or it failed to load — keep the committed empty default */
+  }
+}
 
 const config = () => {
   const o = (typeof globalThis !== 'undefined' && globalThis.__obFeedbackConfig) || null;
@@ -104,12 +149,13 @@ export function feedbackAsText(rows) {
 let inFlight = null;
 
 // Uploads every pending or failed entry. Resolves { sent, failed, skipped }; never rejects.
+// Refuses to upload when the inbox is not configured or v2 consent has not been granted.
 export function syncFeedback({ fetchImpl } = {}) {
   if (inFlight) return inFlight;
   inFlight = (async () => {
     const res = { sent: 0, failed: 0, skipped: false };
     try {
-      if (!isConfigured()) { res.skipped = true; return res; }
+      if (!isConfigured() || !hasInboxConsent()) { res.skipped = true; return res; }
       const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
       if (!f) { res.skipped = true; return res; }
       const c = config();

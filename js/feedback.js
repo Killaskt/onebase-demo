@@ -1,12 +1,11 @@
 // Feedback inbox: notes and pictures people send from inside the app (no DOM code here).
-// Saved first in the hidden _ob_feedback table on this device (works offline), then uploaded to a
-// Supabase project only when both are true: a runtime inbox is configured (js/feedback-config.js
-// plus an optional, gitignored js/feedback-config.local.js — see docs/feedback-setup.md), and the
-// person has accepted the v2 inbox opt-in. Only the note, pictures and the context passed in are
-// ever sent. Never rows from user tables.
+// Saved first in the hidden _ob_feedback table on this device (works offline), then uploaded with
+// one POST to the OneBase feedback function (js/feedback-config.js has its public URL; there is no
+// key anywhere in the app) only when both are true: an endpoint is configured and the person has
+// accepted the v2 inbox opt-in. Only the note, pictures and the context passed in are ever sent.
+// Never rows from user tables.
 //
 // How js/app.js uses this:
-//   - `await loadLocalFeedbackConfig()` once at boot (no-op when the override file is absent).
 //   - `await saveFeedback({ kind, note, images, context })` while this tab is the writer, then
 //     `syncFeedback()` in the background (it never throws, and does nothing when not configured
 //     or when inbox consent has not been granted).
@@ -49,33 +48,16 @@ export function setInboxConsent(allowed) {
   writeStore(INBOX_CONSENT_KEY, allowed ? `${INBOX_CONSENT_VERSION}:1` : `${INBOX_CONSENT_VERSION}:0`);
 }
 
-// Load a maintainer override if present. Skipped in Node and in automated browsers so tests
-// (and CI) can never pick up a local file. The service worker must not precache this file:
-// it may be missing, and it may contain a key.
-export async function loadLocalFeedbackConfig() {
-  const automated = typeof navigator !== 'undefined' && navigator.webdriver;
-  const inNode = typeof document === 'undefined';
-  if (automated || inNode) return;
-  try {
-    const mod = await import('./feedback-config.local.js');
-    const local = mod && (mod.FEEDBACK || mod.default);
-    if (local && typeof local === 'object') globalThis.__obFeedbackConfig = { ...local };
-  } catch {
-    /* no override, or it failed to load — keep the committed empty default */
-  }
-}
-
 const config = () => {
   const o = (typeof globalThis !== 'undefined' && globalThis.__obFeedbackConfig) || null;
   if (o) return { ...FEEDBACK, ...o };
   // Automated runs (tests in Node, browsers driven by a test tool) must never post to the real
   // inbox: the built-in config only applies in a real browser.
   const real = typeof document !== 'undefined' && typeof navigator !== 'undefined' && !navigator.webdriver;
-  return real ? { ...FEEDBACK } : { ...FEEDBACK, url: '', anonKey: '' };
+  return real ? { ...FEEDBACK } : { ...FEEDBACK, endpoint: '' };
 };
 export function isConfigured() {
-  const c = config();
-  return !!(c.url && c.anonKey);
+  return !!config().endpoint;
 }
 
 const uuid = () => {
@@ -126,12 +108,24 @@ export function pendingCount() {
   }
 }
 
-function toBytes(dataUrl) {
-  const b64 = String(dataUrl).slice(String(dataUrl).indexOf(',') + 1);
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+// The base64 part of a stored data URL (the stored pictures are JPEGs).
+const toBase64 = (dataUrl) => String(dataUrl).slice(String(dataUrl).indexOf(',') + 1);
+
+// What the person sees when the function says no, in plain words.
+const SERVER_MESSAGES = {
+  rate_limited: 'Too many reports today; it will retry tomorrow',
+  paused: 'The feedback inbox is paused right now; it will retry later',
+  forbidden_origin: 'The inbox does not accept reports from this site',
+  too_large: 'That report or a picture was too large to send',
+  bad_request: 'The inbox could not read this report',
+  upstream: 'The inbox had a problem; it will retry later',
+  server: 'The inbox had a problem; it will retry later',
+};
+// Errors after which the rest of the queue should not be tried in this run.
+const STOP_CODES = ['rate_limited', 'paused', 'forbidden_origin'];
+
+class SendError extends Error {
+  constructor(message, code) { super(message); this.code = code; }
 }
 
 const clip = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').slice(0, 300);
@@ -159,37 +153,30 @@ export function syncFeedback({ fetchImpl } = {}) {
       const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
       if (!f) { res.skipped = true; return res; }
       const c = config();
-      const base = String(c.url).replace(/\/+$/, '');
-      const auth = { apikey: c.anonKey, Authorization: `Bearer ${c.anonKey}` };
       const rows = listFeedback().filter((r) => r.status === 'pending' || r.status === 'failed').reverse();
       for (const r of rows) {
         try {
-          const day = String(r.created_at || new Date().toISOString()).slice(0, 10);
-          const paths = [];
-          for (let n = 0; n < r.images.length; n++) {
-            const path = `${day}/${r.id}-${n + 1}.jpg`;
-            const up = await f(`${base}/storage/v1/object/${c.bucket}/${path}`, {
-              method: 'POST', headers: { ...auth, 'Content-Type': 'image/jpeg' }, body: toBytes(r.images[n]),
-            });
-            // 409 or a "Duplicate" 400: an earlier attempt already stored this picture.
-            if (!up.ok && up.status !== 409) throw new Error(`Picture upload failed (${up.status})`);
-            paths.push(path);
-          }
           const ctx = r.context || {};
-          const row = {
-            id: r.id, created_at: r.created_at, kind: r.kind, note: r.note, app_version: VERSION,
+          const body = {
+            id: r.id, kind: r.kind, note: r.note, app_version: VERSION,
             interface_name: (ctx.interface && ctx.interface.name) || null, screen: ctx.screen || null,
-            context: ctx, image_paths: paths, device: ctx.device || {},
+            context: ctx, device: ctx.device || {}, images: r.images.map(toBase64),
           };
-          const ins = await f(`${base}/rest/v1/${c.table}`, {
-            method: 'POST', headers: { ...auth, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(row),
+          const resp = await f(c.endpoint, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
           });
-          if (!ins.ok && ins.status !== 409) throw new Error(`Saving feedback failed (${ins.status})`);
+          if (!resp.ok) {
+            let code = '';
+            try { const j = await resp.json(); code = (j && j.error && j.error.code) || ''; } catch { /* no body */ }
+            throw new SendError(SERVER_MESSAGES[code] || `The inbox said no (${resp.status})`, code);
+          }
           await run("UPDATE _ob_feedback SET status = 'sent', remote_id = ?, images = '[]', error = NULL WHERE id = ?", [r.id, r.id]);
           res.sent++;
         } catch (e) {
           res.failed++;
-          try { await run("UPDATE _ob_feedback SET status = 'failed', error = ? WHERE id = ?", [clip(e && e.message || e), r.id]); } catch { /* ignore */ }
+          const msg = e instanceof SendError ? e.message : (e && e.message) || e;
+          try { await run("UPDATE _ob_feedback SET status = 'failed', error = ? WHERE id = ?", [clip(msg), r.id]); } catch { /* ignore */ }
+          if (e instanceof SendError && STOP_CODES.includes(e.code)) break;
         }
       }
     } catch (e) {

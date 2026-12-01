@@ -1,7 +1,7 @@
 // Offline support. Everything the app needs is precached on install.
 // Requests go network-first so a new deploy shows up immediately when online,
 // and fall back to the cache when offline.
-const CACHE = 'onebase-0.2.0'; // keep in step with VERSION in js/version.js
+const CACHE = 'onebase-0.2.1'; // keep in step with VERSION in js/version.js
 const FILES = [
   './',
   'index.html',
@@ -22,6 +22,7 @@ const FILES = [
   'js/drafts.js',
   'js/feedback.js',
   'js/feedback-config.js',
+  'js/ai-config.js',
   'js/gallery.js',
   'vendor/sql-wasm.js',
   'vendor/sql-wasm.wasm',

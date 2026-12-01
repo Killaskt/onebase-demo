@@ -1,0 +1,181 @@
+// Free AI for people without their own Anthropic key. Plain JavaScript with Web APIs only, so
+// it runs in Supabase's Deno runtime (index.ts) and in Node tests (tests/unit/server-ai.test.mjs).
+//
+//   handleAi(req, { db, env, fetch, now, log })
+//     db:  { getConfig() -> ops_config row,
+//            monthCost(day) -> number,
+//            getUsage(day, scope, subject) -> { cost_usd, ... } | null,
+//            bump({ day, scope, subject, new, edit, input, output, cost }) -> usage_daily row }
+//     env: { ANTHROPIC_API_KEY, ONEBASE_HASH_SALT, TURNSTILE_SECRET?, ONEBASE_ALLOW_NO_ORIGIN? }
+//     fetch, now: injected for tests. log: optional (defaults to console.log); never given prompts.
+import { ALLOWED_ORIGINS, corsHeaders, fail, clientIp, saltedHash, sha256Hex, utcDay } from '../_shared/http.js';
+
+export const MAX_BODY = 200 * 1024;
+export const MAX_MESSAGES = 40;
+const EFFORTS = ['low', 'medium', 'high'];
+const ANTHROPIC_VERSION = '2026-10-21'; // keep in step with js/agent.js
+
+export async function handleAi(req, deps) {
+  const { db, env, fetch: doFetch, now = () => new Date(), log = (o) => console.log(JSON.stringify(o)) } = deps;
+  const t0 = Date.now();
+  const origin = req.headers.get('origin') || '';
+  const reject = (status, code, message) => {
+    log({ fn: 'ai', status, code, ms: Date.now() - t0 });
+    return fail(status, code, message, origin);
+  };
+
+  if (origin ? !ALLOWED_ORIGINS.includes(origin) : env.ONEBASE_ALLOW_NO_ORIGIN !== '1') {
+    return reject(403, 'forbidden_origin', 'Origin not allowed.');
+  }
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  if (req.method !== 'POST') return reject(405, 'bad_request', 'POST only.');
+
+  const declared = Number(req.headers.get('content-length') || 0);
+  if (declared > MAX_BODY) return reject(413, 'too_large', 'Request too large.');
+  const raw = await req.text();
+  if (new TextEncoder().encode(raw).length > MAX_BODY) return reject(413, 'too_large', 'Request too large.');
+  let body;
+  try { body = JSON.parse(raw); } catch { return reject(400, 'bad_request', 'Invalid JSON.'); }
+  if (!body || typeof body !== 'object') return reject(400, 'bad_request', 'Invalid request.');
+
+  const { kind, system, messages, effort, device } = body;
+  if (kind !== 'new' && kind !== 'edit') return reject(400, 'bad_request', 'Invalid kind.');
+  if (!EFFORTS.includes(effort)) return reject(400, 'bad_request', 'Invalid effort.');
+  if (typeof system !== 'string' || !system) return reject(400, 'bad_request', 'Missing system prompt.');
+  if (typeof device !== 'string' || !device || device.length > 128) return reject(400, 'bad_request', 'Missing device id.');
+  if (!Array.isArray(messages) || !messages.length || messages.length > MAX_MESSAGES
+    || !messages.every((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')) {
+    return reject(400, 'bad_request', 'Invalid messages.');
+  }
+
+  let cfg;
+  try { cfg = await db.getConfig(); } catch { cfg = null; }
+  if (!cfg) return reject(500, 'server', 'Settings unavailable.');
+  if (!cfg.ai_enabled) return reject(503, 'paused', 'AI building is paused.');
+  const monthlyCap = Number(cfg.monthly_cap_usd) || 0;
+  if (!(monthlyCap > 0)) return reject(503, 'paused', 'Free AI is not set up.');
+
+  const hash = await sha256Hex(system);
+  if (!(cfg.allowed_prompt_hashes || []).includes(hash)) return reject(403, 'prompt_not_allowed', 'This version of OneBase needs an update.');
+
+  if (cfg.turnstile_required) {
+    if (!env.TURNSTILE_SECRET) return reject(503, 'paused', 'Verification is not set up.');
+    const token = req.headers.get('x-onebase-turnstile') || '';
+    let ok = false;
+    if (token) {
+      try {
+        const r = await doFetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token, remoteip: clientIp(req) }).toString(),
+        });
+        ok = !!(r.ok && (await r.json()).success);
+      } catch { ok = false; }
+    }
+    if (!ok) return reject(403, 'turnstile_failed', 'Verification failed.');
+  }
+
+  const today = utcDay(now());
+  const dailyCap = cfg.daily_cap_usd != null ? Number(cfg.daily_cap_usd) : monthlyCap / 30;
+  let month; let dayRow;
+  try {
+    month = Number(await db.monthCost(today)) || 0;
+    dayRow = await db.getUsage(today, 'global', 'global');
+  } catch { return reject(500, 'server', 'Usage unavailable.'); }
+  if (month >= monthlyCap || (Number(dayRow && dayRow.cost_usd) || 0) >= dailyCap) {
+    return reject(429, 'over_budget', 'Free building is paused for today.');
+  }
+
+  // Count the request BEFORE calling Anthropic so parallel requests cannot slip past the limits.
+  const salt = env.ONEBASE_HASH_SALT || '';
+  const subjects = [
+    { scope: 'device', subject: await saltedHash(device, salt) },
+    { scope: 'ip', subject: await saltedHash(clientIp(req), salt) },
+    { scope: 'global', subject: 'global' },
+  ];
+  const isNew = kind === 'new';
+  const counts = { new: isNew ? 1 : 0, edit: isNew ? 0 : 1 };
+  const bump = (s, o) => db.bump({ day: today, scope: s.scope, subject: s.subject, new: 0, edit: 0, input: 0, output: 0, cost: 0, ...o });
+  const refund = async (upto) => {
+    for (const s of subjects.slice(0, upto)) { try { await bump(s, { new: -counts.new, edit: -counts.edit }); } catch { /* best effort */ } }
+  };
+  const limit = (isNew ? Number(cfg.device_new_per_day) : Number(cfg.device_edit_per_day)) || 0;
+  const limits = [limit, limit * (Number(cfg.ip_multiplier) || 1)];
+  try {
+    for (let i = 0; i < 2; i++) {
+      const row = await bump(subjects[i], counts);
+      const n = Number(isNew ? row.new_count : row.edit_count) || 0;
+      if (n > limits[i]) { await refund(i + 1); return reject(429, 'rate_limited', 'Daily limit reached.'); }
+    }
+    await bump(subjects[2], counts);
+  } catch { return reject(500, 'server', 'Usage unavailable.'); }
+
+  const maxTokens = Number(cfg.ai_max_tokens) || 16000;
+  let upstream;
+  try {
+    upstream = await doFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': ANTHROPIC_VERSION, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.ai_model,
+        max_tokens: Math.min(Number(body.max_tokens) || maxTokens, maxTokens),
+        stream: true,
+        system,
+        messages,
+        output_config: { effort },
+      }),
+    });
+  } catch { upstream = null; }
+  if (!upstream || upstream.status !== 200 || !upstream.body) {
+    await refund(3);
+    log({ fn: 'ai', status: 502, upstream: upstream ? upstream.status : 'fetch_failed', ms: Date.now() - t0 });
+    return fail(502, 'upstream', 'The AI service is unavailable. Try again in a moment.', origin);
+  }
+
+  // Pass the SSE bytes straight through while reading token usage from the events.
+  const reader = upstream.body.getReader();
+  const dec = new TextDecoder();
+  let buf = ''; let tokIn = 0; let tokOut = 0; let recorded = false;
+  const scan = (text) => {
+    for (const block of text.split(/\r?\n\r?\n/)) {
+      const line = block.split(/\r?\n/).find((l) => l.startsWith('data:'));
+      if (!line) continue;
+      let d; try { d = JSON.parse(line.slice(5)); } catch { continue; }
+      if (d.type === 'message_start' && d.message && d.message.usage) {
+        const u = d.message.usage;
+        tokIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+      } else if (d.type === 'message_delta' && d.usage && d.usage.output_tokens != null) tokOut = d.usage.output_tokens;
+    }
+  };
+  const record = async () => {
+    if (recorded) return; recorded = true;
+    const cost = (tokIn * (Number(cfg.price_in_per_mtok) || 0) + tokOut * (Number(cfg.price_out_per_mtok) || 0)) / 1e6;
+    for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
+    log({ fn: 'ai', status: 200, kind, in: tokIn, out: tokOut, cost, ms: Date.now() - t0 });
+  };
+  const stream = new ReadableStream({
+    async pull(ctrl) {
+      let r;
+      try { r = await reader.read(); } catch { await record(); ctrl.error(new Error('upstream stream failed')); return; }
+      if (r.done) {
+        buf += dec.decode(); scan(buf);
+        await record();
+        ctrl.close();
+        return;
+      }
+      ctrl.enqueue(r.value);
+      buf += dec.decode(r.value, { stream: true });
+      const cut = buf.lastIndexOf('\n\n');
+      if (cut >= 0) { scan(buf.slice(0, cut + 2)); buf = buf.slice(cut + 2); }
+    },
+    async cancel() {
+      scan(buf);
+      try { await reader.cancel(); } catch { /* already closed */ }
+      await record();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...corsHeaders(origin) },
+  });
+}

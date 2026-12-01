@@ -1,0 +1,123 @@
+# Free AI server (OneBase)
+
+People without their own Anthropic key can still build with the in-app agent. Their requests go to a
+Supabase Edge Function (`supabase/functions/ai`) that holds the Anthropic key, enforces strict limits
+and a spend cap, and streams the answer back. People who add their own key in the key settings keep
+calling Anthropic directly from the browser; that path is unchanged and never touches this server.
+
+## How it works (in words)
+
+1. The app (`js/agent.js`) has no key set and `js/ai-config.js` has an endpoint. It POSTs
+   `{ kind: 'new'|'edit', system, messages, effort, device }` to the function. `device` is a random id
+   kept in `localStorage` (`onebase.deviceId`).
+2. The function checks, in order: origin (CORS allow list; no Origin only if `ONEBASE_ALLOW_NO_ORIGIN=1`),
+   body size (200 KB), message shape (at most 40 entries), `ai_enabled`, `monthly_cap_usd > 0`,
+   the SHA-256 of `system` against `allowed_prompt_hashes`, Turnstile (if required), the monthly and
+   daily budget, then the per-device and per-IP daily counters. Any failure returns an error and Anthropic is never called.
+3. The request is counted first (so parallel requests cannot slip past), then the function calls
+   Anthropic with the server's model and a max_tokens capped by `ai_max_tokens`. The client cannot choose either.
+4. The SSE stream is passed straight through to the browser while the function reads the token usage.
+   When it ends it adds tokens and cost to the device, IP and global rows of `usage_daily`. If the browser
+   disconnects early, what was produced so far is still recorded.
+5. If Anthropic fails, the client gets `502 upstream` with a short message (the upstream body is never
+   forwarded) and the count for that request is refunded.
+
+Device ids and IP addresses are stored only as salted SHA-256 hashes. Prompts and replies are never logged;
+logs carry only status, tokens, cost and timing.
+
+Error codes the app understands: `rate_limited`, `over_budget`, `paused`, `prompt_not_allowed`
+(plus `bad_request`, `too_large`, `forbidden_origin`, `turnstile_failed`, `upstream`, `server`).
+
+## Settings: `ops_config` (one row, id = 1)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `ai_enabled` | true | Kill switch for free AI. false returns `paused`. |
+| `ai_model` | claude-opus-5-5 | Model used for the free tier. |
+| `ai_max_tokens` | 16000 | Hard ceiling on output tokens per request. |
+| `monthly_cap_usd` | 0 | Month-to-date spend ceiling. **0 keeps free AI off.** |
+| `daily_cap_usd` | null | Daily ceiling; null means `monthly_cap_usd / 30`. |
+| `price_in_per_mtok` | 0 | USD per million input tokens for `ai_model`. Must be set or spend reads as 0. |
+| `price_out_per_mtok` | 0 | USD per million output tokens. |
+| `device_new_per_day` | 10 | New-interface builds per device per UTC day. |
+| `device_edit_per_day` | 40 | Edits per device per UTC day. |
+| `ip_multiplier` | 3 | A single IP may use this many times the device limits (shared networks). |
+| `allowed_prompt_hashes` | {} | SHA-256 (hex) of system prompts the server accepts. Empty rejects everything. |
+| `turnstile_required` | false | Require a Cloudflare Turnstile token (needs `TURNSTILE_SECRET`; the app does not send one yet). |
+
+Safe starting point: leave the defaults, set the prices from Anthropic's price list for `ai_model`,
+set a small monthly cap (for example 20), and add the current prompt hash.
+
+```sql
+update ops_config set
+  price_in_per_mtok = 5, price_out_per_mtok = 25,   -- replace with the real prices for ai_model
+  monthly_cap_usd = 20, daily_cap_usd = null,
+  updated_at = now()
+where id = 1;
+```
+
+Kill switch: `update ops_config set ai_enabled = false where id = 1;` (takes effect on the next request).
+Setting `monthly_cap_usd = 0` has the same effect.
+
+## Secrets (Edge Function secrets)
+
+- `ANTHROPIC_API_KEY`: the key that pays for free builds. Never commit it.
+- `ONEBASE_HASH_SALT` (optional): salts device and IP hashes. If it is not set, the functions use the random salt the server generated in the service-only `ops_secret` table. Changing the salt resets everyone's counters.
+- `TURNSTILE_SECRET`: optional, only with `turnstile_required = true`.
+- `ONEBASE_ALLOW_NO_ORIGIN=1`: optional, lets non-browser callers (curl, smoke tests) through. Leave unset in production.
+
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. Deploy `ai` with `verify_jwt = false`.
+
+## Each release: update `allowed_prompt_hashes`
+
+The server only serves the exact system prompts it knows. Whenever `SYSTEM` in `js/agent.js` changes:
+
+```
+node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs
+```
+
+Then append the printed hash (keep the previous one while old app versions are still cached):
+
+```sql
+update ops_config
+set allowed_prompt_hashes = array_append(allowed_prompt_hashes, '<hash>'), updated_at = now()
+where id = 1 and not ('<hash>' = any(allowed_prompt_hashes));
+```
+
+Drop old hashes later with `array_remove(allowed_prompt_hashes, '<old hash>')`. An app with an unknown
+prompt shows "This version of OneBase needs an update. Reload the app."
+
+## Reading usage
+
+```sql
+-- Today's spend (UTC)
+select cost_usd, new_count, edit_count, input_tokens, output_tokens
+from usage_daily where scope = 'global' and day = (now() at time zone 'utc')::date;
+
+-- Month to date
+select month_cost((now() at time zone 'utc')::date);
+
+-- Spend per day this month
+select day, cost_usd from usage_daily
+where scope = 'global' and day >= date_trunc('month', now())::date order by day;
+
+-- Top devices today
+select subject, new_count, edit_count, cost_usd from usage_daily
+where scope = 'device' and day = (now() at time zone 'utc')::date order by cost_usd desc limit 20;
+
+-- Top IPs today
+select subject, new_count, edit_count, cost_usd from usage_daily
+where scope = 'ip' and day = (now() at time zone 'utc')::date order by cost_usd desc limit 20;
+```
+
+## Backstop
+
+The caps above only count what this function sees. Also set a spend limit in the Anthropic console for the
+workspace that owns `ANTHROPIC_API_KEY`, a little above `monthly_cap_usd`, and use a dedicated key so it can be revoked on its own.
+Enforcement is checked before each request, so one request can overshoot the cap by its own cost.
+
+## Status (2026-12-01)
+
+- Deployed: function `ai` (version 1, `verify_jwt` off) in project `onebase-feedback` (`xrtzwckkpvloidagaswn`). Live checks: an unset cap answers 503 `paused`, a foreign origin 403, a bad body 400.
+- Free AI is OFF: `ops_config.monthly_cap_usd` is 0 and `js/ai-config.js` has `enabled: false`, so the app does not call the server yet and people without a key get the scripted examples.
+- To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, the two prices for `ai_model`, and `allowed_prompt_hashes` (run `node tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.

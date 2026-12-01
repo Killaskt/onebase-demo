@@ -50,7 +50,7 @@ const stored = (page) => page.evaluate(async () => {
   return fb.listFeedback();
 });
 
-const INBOX = { url: 'https://inbox.test', anonKey: 'anon-test', table: 'feedback', bucket: 'feedback' };
+const INBOX = { endpoint: 'https://inbox.test/functions/v1/feedback' };
 async function setInbox(page) {
   await page.evaluate((cfg) => { window.__obFeedbackConfig = cfg; }, INBOX);
 }
@@ -59,7 +59,7 @@ async function interceptInbox(page) {
   await page.route('https://inbox.test/**', async (route) => {
     const req = route.request();
     calls.push({ url: req.url(), method: req.method(), headers: req.headers(), body: req.postData() });
-    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   });
   return calls;
 }
@@ -171,7 +171,7 @@ test('shake opens the sheet once the toggle is on, but not twice', async ({ page
   await expect(page.getByRole('dialog', { name: 'Send feedback' })).toHaveCount(1);
 });
 
-test('with a configured inbox, uploads wait for the opt-in, then go to storage and rest', async ({ page }) => {
+test('with a configured inbox, uploads wait for the opt-in, then go out as one POST', async ({ page }) => {
   const calls = await interceptInbox(page);
   await start(page);
   await setInbox(page);
@@ -189,15 +189,16 @@ test('with a configured inbox, uploads wait for the opt-in, then go to storage a
   await expect(consent).toContainText('leaves this device');
   await consent.getByRole('button', { name: 'Allow uploads' }).click();
   await expect(page.locator('.toast')).toHaveText('Feedback sent');
-  expect(calls).toHaveLength(2);
-  expect(calls[0].url).toMatch(/^https:\/\/inbox\.test\/storage\/v1\/object\/feedback\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]+-1\.jpg$/);
-  expect(calls[0].headers.apikey).toBe('anon-test');
-  expect(calls[0].headers.authorization).toBe('Bearer anon-test');
-  expect(calls[0].headers['content-type']).toBe('image/jpeg');
-  expect(calls[1].url).toBe('https://inbox.test/rest/v1/feedback');
-  const body = JSON.parse(calls[1].body);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].url).toBe('https://inbox.test/functions/v1/feedback');
+  expect(calls[0].method).toBe('POST');
+  expect(calls[0].headers.apikey).toBeUndefined();
+  expect(calls[0].headers.authorization).toBeUndefined();
+  expect(calls[0].headers['content-type']).toBe('application/json');
+  const body = JSON.parse(calls[0].body);
   expect(body.note).toBe('Uploads please');
-  expect(body.image_paths).toHaveLength(1);
+  expect(body.images).toHaveLength(1);
+  expect(Buffer.from(body.images[0], 'base64').subarray(0, 3).toString('hex')).toBe('ffd8ff');
   expect(body.app_version).toMatch(/^0\.\d+\.\d+$/);
   expect(body.device.viewport).toBe('390x844');
   expect(JSON.stringify(body)).not.toContain('SECRET-ROW-TEXT');

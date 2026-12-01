@@ -553,3 +553,99 @@ describe('next steps and the brief', () => {
     assert.deepEqual(out.suggestions, ['One', 'Two']);
   });
 });
+
+describe('free AI through the OneBase server', () => {
+  const ENDPOINT = 'https://fake.test/functions/v1/ai';
+  const sseOf = (text) => new Response(
+    `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}\n\n` +
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+    { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const serverErr = (status, code) => json({ error: { code, message: 'x' } }, status);
+  beforeEach(() => { localStorage.clear(); globalThis.__obAiConfig = { endpoint: ENDPOINT }; });
+  afterEach(() => { delete globalThis.__obAiConfig; });
+
+  test('no key and an endpoint: posts to the server with the contract body, no key header', async () => {
+    mockFetch(() => sseOf(fenced(SPEC)));
+    const out = await ask();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, ENDPOINT);
+    assert.equal(calls[0].init.headers['x-api-key'], undefined);
+    const b = calls[0].body;
+    assert.deepEqual(Object.keys(b).sort(), ['device', 'effort', 'kind', 'messages', 'system']);
+    assert.equal(b.kind, 'new'); assert.equal(b.effort, 'medium');
+    assert.ok(b.system.includes('OneBase'));
+    assert.ok(out.spec);
+  });
+
+  test('edits use kind edit and effort low; repair calls keep the kind', async () => {
+    const bad = { name: 'Bad' };
+    mockFetch(() => sseOf(fenced(bad)), () => sseOf(fenced(SPEC)));
+    await ask('Add a notes field', { currentSpec: clone(SPEC) });
+    assert.equal(calls.length, 2);
+    for (const c of calls) { assert.equal(c.url, ENDPOINT); assert.equal(c.body.kind, 'edit'); assert.equal(c.body.effort, 'low'); }
+  });
+
+  test('with their own key the direct Anthropic path is unchanged', async () => {
+    setKey(FAKE);
+    mockFetch(textReply(fenced(SPEC)));
+    await ask();
+    assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(calls[0].init.headers['x-api-key'], FAKE);
+  });
+
+  test('no key and no endpoint keeps the old failure', async () => {
+    delete globalThis.__obAiConfig;
+    mockFetch(textReply('unused'));
+    await assert.rejects(ask());
+    assert.equal(calls.length, 0);
+  });
+
+  test('server error codes map to user-facing messages', async () => {
+    const want = {
+      rate_limited: /Free builds are used up for today on this device/,
+      over_budget: /Free building is paused for today/,
+      paused: /AI building is paused right now\. Your apps and data work as normal/,
+      prompt_not_allowed: /needs an update\. Reload the app/,
+    };
+    for (const [c, re] of Object.entries(want)) {
+      mockFetch(() => serverErr(c === 'paused' ? 503 : c === 'prompt_not_allowed' ? 403 : 429, c));
+      calls = [];
+      await assert.rejects(ask(), re);
+    }
+  });
+
+  test('a server 502 gets a generic message', async () => {
+    mockFetch(() => serverErr(502, 'upstream'));
+    await assert.rejects(ask(), /free AI service had a problem/);
+  });
+
+  test('the device id is created once and reused', async () => {
+    mockFetch(() => sseOf('Just text, no spec.'), () => sseOf('Again.'));
+    await ask(); await ask();
+    const id = localStorage.getItem('onebase.deviceId');
+    assert.ok(id && id.length >= 8);
+    assert.equal(calls[0].body.device, id);
+    assert.equal(calls[1].body.device, id);
+  });
+
+  test('abort works through the server path', async () => {
+    const ctl = new AbortController();
+    mockFetch((url, init) => new Promise((_, rej) => {
+      init.signal.addEventListener('abort', () => rej(Object.assign(new Error('x'), { name: 'AbortError' })));
+      setTimeout(() => ctl.abort(), 5);
+    }));
+    await assert.rejects(ask('hi', { signal: ctl.signal }), (e) => e.name === 'AbortError');
+  });
+
+  test('progress stages still work through the server path', async () => {
+    mockFetch(() => sseOf(`<brief>plan</brief>ok\n${fenced(SPEC)}`));
+    const stages = [];
+    await ask('x', { onProgress: (s) => stages.push(s) });
+    assert.ok(stages.includes('building') || stages.includes('planning'));
+  });
+
+  test('promptHash is a sha256 hex string', async () => {
+    const { promptHash } = await import('../../js/agent.js');
+    assert.match(await promptHash(), /^[0-9a-f]{64}$/);
+  });
+});

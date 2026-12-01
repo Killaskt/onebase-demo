@@ -4,4 +4,3 @@ node_modules/
 test-results/
 playwright-report/
 tests/eval/out/
-js/feedback-config.local.js

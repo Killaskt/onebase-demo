@@ -65,3 +65,13 @@ language sql stable security definer set search_path = public as $$
   where scope = 'global' and day >= date_trunc('month', p_day)::date and day <= p_day;
 $$;
 revoke all on function public.month_cost from public, anon, authenticated;
+
+-- Salt for hashing IPs and device ids, generated on the server so no one has to type a secret.
+-- Functions use the ONEBASE_HASH_SALT secret if it is set, otherwise this value.
+create table if not exists public.ops_secret (
+  id int primary key default 1 check (id = 1),
+  hash_salt text not null default encode(extensions.gen_random_bytes(32), 'hex')
+);
+insert into public.ops_secret (id) values (1) on conflict (id) do nothing;
+alter table public.ops_secret enable row level security;
+revoke all on public.ops_secret from anon, authenticated;

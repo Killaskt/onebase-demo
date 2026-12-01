@@ -5,6 +5,7 @@ import { validateSpec, screensOf, allBlocks } from './spec.js';
 import { trainingLog } from './seed.js';
 import { lintSpec } from './lint.js';
 import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
+import { aiEndpoint } from './ai-config.js';
 
 const KEY_STORE = 'onebase.apiKey';
 // Pasted keys can carry invisible characters (zero-width spaces, line breaks,
@@ -16,7 +17,30 @@ export const setKey = (k) => { try { const c = cleanKey(k); c ? localStorage.set
 
 const MODEL = 'claude-opus-5-5';
 
-const SYSTEM = `You design small data interfaces for OneBase, a phone app where all of a user's data lives in one SQLite database on their device. An interface is a declarative JSON spec the app renders as a small app. You never write code, SQL or HTML, and never see rows: you get table and column names only.
+// ---------- free AI through the OneBase server ----------
+const DEVICE_STORE = 'onebase.deviceId';
+// A random id for this device, created once. It only counts free builds per day; it is hashed server side.
+export function deviceId() {
+  try {
+    let id = localStorage.getItem(DEVICE_STORE);
+    if (!id) {
+      id = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : `d${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+      localStorage.setItem(DEVICE_STORE, id);
+    }
+    return id;
+  } catch { return ''; }
+}
+// True when someone without their own key can still build through the server.
+export const serverAvailable = () => !!aiEndpoint();
+
+const SERVER_ERRORS = {
+  rate_limited: 'Free builds are used up for today on this device. Add your own key in the key settings to keep going, or come back tomorrow.',
+  over_budget: 'Free building is paused for today. Add your own key to keep going, or try again tomorrow.',
+  paused: 'AI building is paused right now. Your apps and data work as normal.',
+  prompt_not_allowed: 'This version of OneBase needs an update. Reload the app.',
+};
+
+export const SYSTEM = `You design small data interfaces for OneBase, a phone app where all of a user's data lives in one SQLite database on their device. An interface is a declarative JSON spec the app renders as a small app. You never write code, SQL or HTML, and never see rows: you get table and column names only.
 
 Users are not expert prompters: a short request ("workout tracker") must come back better than typed. Decide what a good app of that kind has and build it.
 
@@ -196,8 +220,9 @@ async function readStream(res, { signal, touch, onText }) {
 
 // onText(textSoFar) is called as the reply streams in. Falls back to reading a plain JSON
 // reply when the response is not an event stream (old browsers, proxies).
-async function post(key, messages, effort = 'low', signal = null, onText = null) {
-  if (!/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key contains characters that can\'t be sent. Remove it in the key settings and paste it again.');
+async function post(key, messages, effort = 'low', signal = null, onText = null, kind = 'new') {
+  const server = !key && serverAvailable();
+  if (!server && !/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key contains characters that can\'t be sent. Remove it in the key settings and paste it again.');
   if (signal && signal.aborted) throw stopped();
   const ctl = new AbortController();
   let timedOut = false;
@@ -212,7 +237,12 @@ async function post(key, messages, effort = 'low', signal = null, onText = null)
   let body;
   let streamed = null;
   try {
-    res = await fetch('https://api.anthropic.com/v1/messages', {
+    res = await fetch(server ? aiEndpoint() : 'https://api.anthropic.com/v1/messages', server ? {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId() }),
+    } : {
       method: 'POST',
       signal: ctl.signal,
       headers: {
@@ -254,6 +284,12 @@ async function post(key, messages, effort = 'low', signal = null, onText = null)
   try { data = JSON.parse(body); } catch { /* not JSON */ }
   if (!res.ok) {
     const detail = (data && data.error && data.error.message) || '';
+    if (server) {
+      const code = data && data.error && data.error.code;
+      if (SERVER_ERRORS[code]) throw new Error(SERVER_ERRORS[code]);
+      if (res.status === 429) throw new Error(SERVER_ERRORS.rate_limited);
+      throw new Error(`The free AI service had a problem (${res.status}). Try again in a moment, or add your own key in the key settings.`);
+    }
     if (res.status === 401) throw new Error(`Claude rejected the API key (401${detail ? `: ${detail}` : ''}). Check it in the key settings.`);
     if (res.status === 429) throw new Error('Rate limited. Wait a moment and try again.');
     throw new Error(`Claude returned an error (${res.status}). ${detail}`.trim());
@@ -299,7 +335,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
   let stage = '';
   const progress = (st) => { if (st !== stage) { stage = st; if (onProgress) { try { onProgress(st); } catch { /* UI only */ } } } };
   progress('thinking');
-  const raw = await post(key, messages, effort, signal, (t) => progress(stageOf(t)));
+  const raw = await post(key, messages, effort, signal, (t) => progress(stageOf(t)), isNew ? 'new' : 'edit');
   progress('checking');
   let out = extractSpec(raw);
   let { hard, soft } = check(out);
@@ -313,7 +349,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
     const first = out;
     const firstHard = hard;
     progress('fixing');
-    out = extractSpec(await post(key, retry, effort, signal));
+    out = extractSpec(await post(key, retry, effort, signal, null, isNew ? 'new' : 'edit'));
     progress('checking');
     ({ hard, soft } = check(out));
     if (hard.length) {
@@ -521,4 +557,11 @@ export function scriptedEdit(text, spec) {
     return { reply: 'No API key is set, so I can only handle the example requests below. Add a key (the key icon on Home) for free-form changes.' };
   }
   return hit.run(clone(spec));
+}
+
+// SHA-256 (hex) of the system prompt. The server only accepts prompts whose hash is in
+// ops_config.allowed_prompt_hashes (see docs/ai-server.md).
+export async function promptHash() {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(SYSTEM));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }

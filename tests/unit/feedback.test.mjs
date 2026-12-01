@@ -14,7 +14,7 @@ async function boot() {
 }
 const IMG = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 const CTX = { interface: { id: 'i1', name: 'Gym' }, screen: 'history', device: { language: 'en' } };
-const CFG = { url: 'https://inbox.test/', anonKey: 'anon-key', table: 'feedback', bucket: 'feedback' };
+const CFG = { endpoint: 'https://inbox.test/functions/v1/feedback' };
 
 beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
@@ -23,9 +23,12 @@ beforeEach(async () => {
   await boot();
 });
 
-const fakeFetch = (status = 200, onCall) => {
+const fakeFetch = (status = 200, code) => {
   const calls = [];
-  const fn = async (url, init) => { calls.push({ url, init }); if (onCall) onCall(calls.length, url); return { ok: status >= 200 && status < 300, status }; };
+  const fn = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: status >= 200 && status < 300, status, json: async () => (code ? { error: { code, message: 'x' } } : { ok: true }) };
+  };
   fn.calls = calls;
   return fn;
 };
@@ -76,7 +79,7 @@ describe('syncFeedback', () => {
     assert.equal(r.skipped, true);
     assert.equal(listFeedback()[0].status, 'pending');
   });
-  test('uploads pictures then inserts the row, marks sent and drops image data', async () => {
+  test('one POST with the report and base64 pictures; marks sent and drops image data', async () => {
     globalThis.__obFeedbackConfig = CFG;
     setInboxConsent(true);
     assert.equal(isConfigured(), true);
@@ -84,29 +87,20 @@ describe('syncFeedback', () => {
     const f = fakeFetch();
     const r = await syncFeedback({ fetchImpl: f });
     assert.equal(r.sent, 1);
-    assert.equal(f.calls.length, 3);
-    const day = listFeedback()[0].created_at.slice(0, 10);
-    assert.equal(f.calls[0].url, `https://inbox.test/storage/v1/object/feedback/${day}/${id}-1.jpg`);
-    assert.equal(f.calls[1].url, `https://inbox.test/storage/v1/object/feedback/${day}/${id}-2.jpg`);
-    for (const c of f.calls.slice(0, 2)) {
-      assert.equal(c.init.method, 'POST');
-      assert.equal(c.init.headers.apikey, 'anon-key');
-      assert.equal(c.init.headers.Authorization, 'Bearer anon-key');
-      assert.equal(c.init.headers['Content-Type'], 'image/jpeg');
-      assert.ok(c.init.body instanceof Uint8Array && c.init.body[0] === 0xff);
-    }
-    const ins = f.calls[2];
-    assert.equal(ins.url, 'https://inbox.test/rest/v1/feedback');
-    assert.equal(ins.init.headers['Content-Type'], 'application/json');
-    assert.equal(ins.init.headers.Prefer, 'return=minimal');
-    const body = JSON.parse(ins.init.body);
+    assert.equal(f.calls.length, 1);
+    const c = f.calls[0];
+    assert.equal(c.url, CFG.endpoint);
+    assert.equal(c.init.method, 'POST');
+    assert.deepEqual(Object.keys(c.init.headers), ['Content-Type']);
+    assert.equal(c.init.headers['Content-Type'], 'application/json');
+    const body = JSON.parse(c.init.body);
     assert.equal(body.id, id);
     assert.equal(body.kind, 'bug');
     assert.equal(body.note, 'Broken');
     assert.equal(body.app_version, VERSION);
     assert.equal(body.interface_name, 'Gym');
     assert.equal(body.screen, 'history');
-    assert.deepEqual(body.image_paths, [`${day}/${id}-1.jpg`, `${day}/${id}-2.jpg`]);
+    assert.deepEqual(body.images, ['/9j/4AAQSkZJRg==', '/9j/4AAQSkZJRg==']);
     assert.deepEqual(body.device, { language: 'en' });
     assert.equal(body.context.interface.id, 'i1');
     const row = listFeedback()[0];
@@ -131,6 +125,23 @@ describe('syncFeedback', () => {
     await syncFeedback({ fetchImpl: fakeFetch() });
     row = listFeedback()[0];
     assert.equal(row.status, 'sent');
+  });
+  test('server error codes become plain words, and rate limiting stops the run', async () => {
+    globalThis.__obFeedbackConfig = CFG;
+    setInboxConsent(true);
+    await saveFeedback({ kind: 'bug', note: 'a' });
+    await saveFeedback({ kind: 'bug', note: 'b' });
+    const f = fakeFetch(429, 'rate_limited');
+    const r = await syncFeedback({ fetchImpl: f });
+    assert.equal(f.calls.length, 1);
+    assert.equal(r.failed, 1);
+    assert.equal(listFeedback().find((x) => x.status === 'failed').error, 'Too many reports today; it will retry tomorrow');
+    const p = fakeFetch(503, 'paused');
+    await syncFeedback({ fetchImpl: p });
+    assert.match(listFeedback().find((x) => x.status === 'failed').error, /paused/);
+  });
+  test('the real endpoint is ignored outside a browser (automated runs)', () => {
+    assert.equal(isConfigured(), false);
   });
   test('never throws, even when fetch rejects', async () => {
     globalThis.__obFeedbackConfig = CFG;

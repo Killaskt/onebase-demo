@@ -28,17 +28,11 @@ Then open http://localhost:8765.
 - **iPhone: install first.** In iOS Safari (not when already installed) Home shows a dismissible card asking you to Add to Home Screen first. On iOS the Home Screen app keeps its own data, separate from Safari, and Safari can clear data for sites you haven't opened in a week.
 - **Backup and restore.** My Data → **Export database** downloads `onebase.sqlite`. **Restore from a .sqlite file…** replaces everything on the device with a SQLite file (checked with sql.js first). A backup of the current database downloads before anything is replaced. Merging is not supported yet.
 
-## Feedback inbox (optional)
+## Feedback inbox
 
-The committed `js/feedback-config.js` ships with an empty URL and key, so GitHub Pages and fresh clones never upload feedback. Notes and pictures stay on the device.
+Feedback is saved on the device first. Nothing leaves the device until the person accepts an on-device opt-in that warns that screenshots may show their data. After that, the app sends each report with one POST to a Supabase Edge Function (the public URL is in `js/feedback-config.js`). The function holds the privileges server-side, so there is no Supabase key in the app or in this repo. It checks the origin, validates the report, applies a per-network daily limit and a kill switch, then stores it in a private table and bucket. Set `endpoint` to an empty string to turn uploads off entirely.
 
-To opt a specific deploy in, create `js/feedback-config.local.js` (this path is gitignored — never commit it) with your Supabase project URL and anon / publishable key. The file should look like:
-
-```js
-export const FEEDBACK = { url: 'https://YOUR-PROJECT.supabase.co', anonKey: 'YOUR-ANON-KEY', table: 'feedback', bucket: 'feedback' };
-```
-
-See `docs/feedback-setup.md` for the Supabase table and storage setup. The hosted GitHub Pages site will only upload if that override is deliberately added to the deployed tree; it is not in the repo. Even then, each person must accept an on-device opt-in that warns that screenshots may show their data and that feedback leaves the device. A previous install that uploaded automatically is asked again.
+See `docs/feedback-setup.md` for deploying the function and reading feedback.
 
 ## Reset the demo data
 

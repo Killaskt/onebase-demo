@@ -7,12 +7,12 @@ import { createWriterLock } from './lock.js';
 import { VERSION } from './version.js';
 import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } from './drafts.js';
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
-import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, loadLocalFeedbackConfig, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
+import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
 import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
 import { diffSpecs } from './specdiff.js';
-import { getKey, setKey, askModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
+import { getKey, setKey, askModel, serverAvailable, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
 const $app = document.getElementById('app');
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -1042,7 +1042,7 @@ const abortableWait = (ms, signal) => new Promise((resolve) => {
 });
 
 async function ask(text, chat, currentSpec, scripted, signal, onProgress) {
-  if (getKey()) {
+  if (getKey() || serverAvailable()) {
     try {
       return await askModel({ chat, schema: schemaSummary(), currentSpec, signal, onProgress });
     } catch (e) {
@@ -1935,7 +1935,6 @@ async function boot() {
     $app.innerHTML = `<div class="boot-error"><h2>OneBase couldn't start</h2><p>${esc(e.message || e)}</p></div>`;
     return;
   }
-  await loadLocalFeedbackConfig();
   writerLock.start();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('service worker not registered', e));
 }

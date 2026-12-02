@@ -263,7 +263,8 @@ function recentChats(ifaces) {
 }
 
 function draftsSheet(s) {
-  const all = listDrafts();
+  // A chat being deleted is hidden at once, so a re-render while the delete saves can't show it again.
+  const all = listDrafts().filter((d) => d.id !== s.deleting);
   const ifaces = loadInterfaces();
   const rows = all.map((d) => s.confirm === d.id
     ? `<div class="row item"><span class="item-main"><span class="item-title">Delete this chat?</span><span class="item-sub">${esc(d.title)}. An installed app is not removed.</span></span><button class="get" data-act="draft-del-no">Keep</button><button class="get danger-text" data-act="draft-del-yes" data-id="${esc(d.id)}">Delete</button></div>`
@@ -1321,8 +1322,11 @@ const actions = {
     const id = el.dataset.id;
     const live = liveDrafts.get(id);
     if (live) { live.deleted = true; if (live.ctl) live.ctl.abort(); liveDrafts.delete(id); }
-    state.sheet.confirm = null;
+    const sheet = state.sheet;
+    sheet.confirm = null;
+    sheet.deleting = id;
     try { await deleteDraft(id); } catch (e) { console.error(e); }
+    sheet.deleting = null;
     if (!listDrafts().length) state.sheet = null;
     toast('Chat deleted');
     render();

@@ -289,6 +289,7 @@ function dataScreen() {
     <h1 class="large-title">My Data</h1>
     <p class="lede">The raw tables in your SQLite database. They belong to you, not to any interface.</p>
     ${storageCard()}
+    ${appearanceCard()}
     <button class="btn wide" data-act="export">Export database</button>
     <label class="btn wide file-btn">Restore from a .sqlite file…<input type="file" data-change="restore-file" hidden></label>
     <p class="hint center">Restore replaces everything on this device. A backup of your current data downloads first.</p>
@@ -321,6 +322,20 @@ function storageCard() {
     <span class="badge ${st.persisted ? 'ok' : 'read'}">${esc(status)}</span></div>
     ${ask ? '<button class="btn small wide-in" data-act="persist-ask">Ask the browser to keep it</button>' : ''}
   </div>`;
+}
+
+// ---------- appearance (Light / Dark / System) ----------
+// js/theme.js (loaded in <head>) owns the choice and applies it before first paint.
+const THEME = () => globalThis.OneBaseTheme || null;
+const THEME_LABELS = [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']];
+function themeControl() {
+  const t = THEME();
+  const cur = t ? t.pref() : 'system';
+  return `<div class="seg theme-seg" role="radiogroup" aria-label="Appearance">${THEME_LABELS.map(([p, label]) => `<button class="seg-btn ${cur === p ? 'on' : ''}" role="radio" aria-checked="${cur === p}" data-act="theme" data-pref="${p}">${label}</button>`).join('')}</div>
+    <p class="hint theme-hint">Follows the system, or set Light or Dark by hand.</p>`;
+}
+function appearanceCard() {
+  return `<section class="block appearance" aria-labelledby="appearance-h"><h3 class="block-title" id="appearance-h">Appearance</h3>${themeControl()}</section>`;
 }
 
 function privacyNote() {
@@ -1163,6 +1178,7 @@ function changeRule(ref, mutate) {
 
 const actions = {
   tab(el) { state.tab = el.dataset.tab; state.view = null; render(); },
+  theme(el) { const t = THEME(); if (t) t.set(el.dataset.pref); render(); },
   open(el) {
     const saved = ui.stacks[el.dataset.id];
     state.view = { type: 'iface', id: el.dataset.id, stack: Array.isArray(saved) ? [...saved] : undefined };

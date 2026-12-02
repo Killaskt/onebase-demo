@@ -9,6 +9,7 @@ const FILES = [
   'manifest.webmanifest',
   'js/app.js',
   'js/version.js',
+  'js/theme.js',
   'js/db.js',
   'js/seed.js',
   'js/spec.js',

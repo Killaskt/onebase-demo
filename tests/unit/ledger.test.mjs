@@ -195,3 +195,23 @@ describe('log sheet', () => {
     assert.match(p.main, /Writes to <b>lifts<\/b>/);
   });
 });
+
+// WCAG AA (4.5:1 for text) for the Ledger token pairs, in both themes, read straight from styles.css.
+describe('contrast', () => {
+  const css = readFileSync(new URL('styles.css', root), 'utf8');
+  const block = (start) => { const i = css.indexOf(start); return Object.fromEntries([...css.slice(i, css.indexOf('}', i)).matchAll(/--([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})/g)].map((m) => [m[1], m[2]])); };
+  const light = block(':root');
+  const themes = { light, dark: { ...light, ...block('html[data-theme="dark"] {') } };
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const text = [['ink', 'paper'], ['ink', 'surface'], ['ink-2', 'paper'], ['ink-2', 'surface'], ['ink-2', 'sunk'], ['ink-3', 'paper'], ['ink-3', 'surface'], ['ink-3', 'sunk'],
+    ['on-ink', 'ink'], ['ok', 'surface'], ['danger', 'surface'], ['danger', 'paper'], ['on-danger', 'danger'], ['resume-fg', 'resume-bg'], ['resume-muted', 'resume-bg'],
+    ['signal-ink', 'signal-soft'], ['signal-ink', 'surface']];
+  for (const [name, t] of Object.entries(themes)) {
+    test(`${name}: every text pair is at least 4.5:1, and ink reads on amber`, () => {
+      for (const [f, b] of text) assert.ok(ratio(t[f], t[b]) >= 4.5, `${f} ${t[f]} on ${b} ${t[b]}: ${ratio(t[f], t[b]).toFixed(2)}`);
+      assert.ok(ratio('#1B1A17', t.signal) >= 4.5);
+      assert.ok(ratio(t.signal, t['resume-bg']) >= 3, 'amber Resume on the dark bar');
+    });
+  }
+});

@@ -30,6 +30,12 @@ const FILES = [
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png',
+  'fonts/instrument-sans-latin-400-normal.woff2',
+  'fonts/instrument-sans-latin-500-normal.woff2',
+  'fonts/instrument-sans-latin-600-normal.woff2',
+  'fonts/instrument-sans-latin-700-normal.woff2',
+  'fonts/geist-mono-latin-400-normal.woff2',
+  'fonts/geist-mono-latin-500-normal.woff2',
 ];
 
 self.addEventListener('install', (e) => {

@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
-import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
@@ -156,7 +156,8 @@ function tabbar() {
   return `<nav class="tabbar">${tab('home', 'Home', ICON.home)}${tab('market', 'Marketplace', ICON.market)}${tab('data', 'My Data', ICON.data)}</nav>`;
 }
 
-const appIcon = (spec, cls = '') => `<span class="app-icon ${cls}" style="background:${esc(/^#[0-9a-fA-F]{6}$/.test(spec.color || '') ? spec.color : '#5b6b7f')}">${esc(spec.icon || '◻️')}</span>`;
+// Ledger: the interface's icon sits on a neutral tile (the spec's colour isn't used; amber is reserved for live).
+const appIcon = (spec, cls = '') => `<span class="app-icon ${cls}" aria-hidden="true">${esc(spec.icon || '◻️')}</span>`;
 
 function dbSummary() {
   const tables = userTables();
@@ -537,6 +538,16 @@ function activeBar(iface, top, aboveTabs = false) {
   return { on: true, html: `<button class="active-bar${aboveTabs ? ' above-tabs' : ''}" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
 }
 
+// "WED 2 DEC · WEEK 49": the date above an interface's title (ISO week, weeks start Monday).
+function dateCap(d = new Date()) {
+  const day = d.toLocaleDateString('en-GB', { weekday: 'short' });
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dow = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - dow);
+  const week = Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+  return `${day} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })} · Week ${week}`;
+}
+
 function ifaceScreen() {
   const v = state.view;
   const iface = getIface(v.id);
@@ -544,12 +555,18 @@ function ifaceScreen() {
   const stack = screenStack(iface);
   const top = topOf(stack);
   const screen = screenById(iface.spec, top.id);
+  // On the screen of an open flow (a workout in progress) the header shows it is live, in amber.
+  const live = liveFlow(iface);
+  const onFlow = live && live.screen === top.id;
+  const liveTag = onFlow ? `<span class="flow-live" title="In progress"><span class="live-dot" aria-hidden="true"></span><span class="mono">${esc(fmtMinutes(live.minutes))}</span></span>` : '';
   const head = stack.length > 1
-    ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span></div>`
-    : `<div class="iface-head">${appIcon(iface.spec)}<h1 class="large-title">${esc(screen.title)}</h1></div>`;
+    ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`
+    : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top, !!tabs);
-  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''}">${head}${renderScreen(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters })}</main>${bar.html}${tabs || ''}${edgeTab()}`;
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters });
+  const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
+  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${tabs || ''}${edgeTab()}`;
 }
 
 // The interface's own bottom tab bar: only on a tab screen at the root of the stack.
@@ -572,16 +589,28 @@ function edgeTab() {
 function drawerSheet(s) {
   const i = getIface(s.id);
   const bound = Object.values(i.bindings).map((b) => `<b>${esc(b.table)}</b> (${esc(accessLabel(b.access).toLowerCase())})`).join(', ');
-  return `<div class="drawer-head">${appIcon(i.spec, 'lg')}<h2>${esc(i.spec.name)}</h2><p>${esc(i.spec.description || '')}</p></div>
+  const vs = versions(i.id);
+  const last = vs[vs.length - 1];
+  const tables = boundTables(i);
+  const access = [...new Set(Object.values(i.bindings).map((b) => (b.access === 'write' ? 'read & write' : 'read')))].join(', ');
+  let rows = 0;
+  for (const t of tables) { try { rows += rowCount(t); } catch { /* table gone: counts as 0 */ } }
+  const row = (act, icon, label, sub = '') => `<button class="drawer-row" data-act="${act}">${icon}<span class="dr-main"><span class="dr-label">${label}</span>${sub ? `<span class="dr-sub">${sub}</span>` : ''}</span>${ICON.chev}</button>`;
+  const live = !!liveFlow(i);
+  return `<div class="drawer-head"><span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span><div class="drawer-title"><h2>${esc(i.spec.name)}</h2><p class="mono">v${vs.length}${last ? ` · edited ${esc(relTime(last.at).toLowerCase())}` : ''}</p></div></div>
+    <button class="drawer-agent" data-act="agent-open"><span class="drawer-agent-h">${ICON.edit}Edit with agent</span><span class="drawer-prompt"><span>Describe a change…</span><span class="drawer-send" aria-hidden="true">${ICON.send}</span></span></button>
     <div class="drawer-rows">
-      <button class="drawer-row" data-act="agent-open">Edit with agent${ICON.chev}</button>
-      <button class="drawer-row" data-act="back">Home${ICON.chev}</button>
-      <button class="drawer-row" data-act="menu-bind">Data & bindings${ICON.chev}</button>
-      <button class="drawer-row" data-act="menu-history">Version history${ICON.chev}</button>
-      <button class="drawer-row" data-act="key">Claude API key${ICON.chev}</button>
-      <button class="drawer-row" data-act="feedback">Send feedback${ICON.chev}</button>
-      <button class="drawer-row danger" data-act="menu-uninstall">Uninstall</button>
+      ${row('back', ICON.homeLine, 'Home')}
+      ${row('menu-bind', ICON.link, 'Data &amp; bindings', `<span class="mono">${esc(tables.join(', ') || 'no tables')}${access ? ` · ${esc(access)}` : ''}</span>`)}
+      ${row('menu-history', ICON.history, 'Version history', `${vs.length} version${vs.length === 1 ? '' : 's'} · restore any`)}
+      ${row('feedback', ICON.chat, 'Send feedback')}
     </div>
+    <section class="drawer-sec" aria-labelledby="dr-provider"><h3 class="cap" id="dr-provider">Provider</h3>
+      <button class="picker" data-act="key"><span>Claude (Anthropic)</span><span class="picker-meta">${getKey() ? 'Own key set' : 'Add your key'}${ICON.chev}</span></button>
+      <p class="hint builds"><span class="mono">?? of ??</span> builds left this month · cap TBD. Other providers can be added later.</p>
+    </section>
+    <section class="drawer-sec" aria-labelledby="dr-appearance"><h3 class="cap" id="dr-appearance">Appearance</h3>${themeControl()}</section>
+    <button class="drawer-uninstall" data-act="menu-uninstall">${ICON.trash}<span class="dr-main"><span class="dr-label">Uninstall interface</span><span class="dr-sub">Your ${esc(fmtCount(rows))} row${rows === 1 ? '' : 's'} stay in your database</span></span></button>
     <p class="drawer-note">${bound ? `Bound to ${bound}. ` : ''}Deleting this interface keeps the data.</p>`;
 }
 
@@ -996,6 +1025,7 @@ function sheetHtml() {
 // ---------- render ----------
 
 let lastKey = '';
+let skipLogKeep = false;
 let lastChatKey = null;
 let forceBottom = false;
 let pendingFocus = null;
@@ -1043,6 +1073,15 @@ function render() {
   if (!refocus && ae && ae.matches && ae.matches('textarea[name="msg"]') && ae.form) {
     refocus = { id: ae.form.dataset.chat, start: ae.selectionStart, end: ae.selectionEnd };
   }
+  // Values the person changed in the log sheet survive a re-render of the same screen (a submit
+  // re-renders with fresh values from the row just saved).
+  let logKeep = null;
+  const logForm = key === lastKey && !skipLogKeep ? $app.querySelector('form.log-form') : null;
+  skipLogKeep = false;
+  if (logForm) {
+    logKeep = { ref: logForm.dataset.form, vals: {} };
+    logForm.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue) logKeep.vals[i.name] = i.value; });
+  }
   const chipScroll = {};
   $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
   let body;
@@ -1053,6 +1092,10 @@ function render() {
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '');
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
+  if (logKeep) {
+    const f = $app.querySelector(`form.log-form[data-form="${CSS.escape(logKeep.ref)}"]`);
+    if (f) for (const [n, val] of Object.entries(logKeep.vals)) { const i = f.querySelector(`input[name="${CSS.escape(n)}"]`); if (i) i.value = val; }
+  }
   if (key === lastKey) $app.querySelectorAll('[data-chips]').forEach((el) => { if (chipScroll[el.dataset.chips]) el.scrollLeft = chipScroll[el.dataset.chips]; });
   const chat = chatScroller();
   const ck = chatId();
@@ -1246,6 +1289,18 @@ function changeRule(ref, mutate) {
 
 const actions = {
   tab(el) { state.tab = el.dataset.tab; state.view = null; render(); },
+  // Log-sheet steppers: nudge the number by the field's step (only the input changes; no re-render).
+  step(el) {
+    const input = el.parentElement && el.parentElement.querySelector('input[type="number"]');
+    if (!input) return;
+    const step = Number(input.step) > 0 ? Number(input.step) : 1;
+    const base = input.value === '' ? (input.min !== '' ? Number(input.min) : 0) : Number(input.value);
+    let v = (Number.isFinite(base) ? base : 0) + Number(el.dataset.dir) * step;
+    if (input.min !== '' && v < Number(input.min)) v = Number(input.min);
+    if (input.max !== '' && v > Number(input.max)) v = Number(input.max);
+    input.value = String(Math.round(v * 1000) / 1000);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  },
   theme(el) { const t = THEME(); if (t) t.set(el.dataset.pref); render(); },
   open(el) {
     const saved = ui.stacks[el.dataset.id];
@@ -1764,6 +1819,7 @@ $app.addEventListener('submit', (e) => {
     const iface = getIface(state.view.id);
     const top = topOf(screenStack(iface));
     const { table, then } = submitForm(iface, kind, new FormData(form), { row: top.row });
+    skipLogKeep = true;
     if (then) actions.go({ dataset: { to: then } });
     toast(`Saving to ${table}…`);
     whenSaved().then((ok) => {

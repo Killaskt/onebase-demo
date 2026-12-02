@@ -40,6 +40,9 @@ function fmt(v, meta, opts = {}) {
   return String(v);
 }
 
+// The real column name a spec column key is bound to.
+function colName(h, slot, key) { return h.col(slot, key); }
+
 function helpers(iface) {
   const need = (slot) => iface.spec.needs.find((n) => n.slot === slot);
   const bind = (slot) => {
@@ -53,6 +56,7 @@ function helpers(iface) {
     C: (slot, key) => qi(bind(slot).columns[key]),
     meta: (slot, key) => need(slot).columns.find((c) => c.key === key),
     table: (slot) => bind(slot).table,
+    col: (slot, key) => bind(slot).columns[key],
   };
 }
 
@@ -220,6 +224,15 @@ function colLabel(meta) {
 
 // ---- blocks ----
 
+// The newest row of a slot, for pre-filling a logging form ("same as last set" is one tap).
+// Reads the interface's own bound table; parameterised like every other query here.
+function lastRowOf(b, h) {
+  try {
+    return query(`SELECT * FROM ${h.T(b.slot)} ORDER BY rowid DESC LIMIT 1`)[0] || null;
+  } catch { return null; }
+}
+const fmtStep = (n) => String(Number(n));
+
 function formBlock(b, ref, h, ctx) {
   const dl = ref.replace(/\./g, '-');
   if (b.scope) {
@@ -230,6 +243,15 @@ function formBlock(b, ref, h, ctx) {
       return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<p class="note-block need-start">${esc(msg)}</p></section>`;
     }
   }
+  // A form that logs into an open flow (a set in a workout) is the bottom "log" sheet: big steppers
+  // for numbers and values pre-filled from the last row, so the usual path is one tap.
+  const logSheet = b.scope === 'open';
+  const last = logSheet ? lastRowOf(b, h) : null;
+  const prev = (f) => {
+    if (!last) return '';
+    const v = last[colName(h, b.slot, f.col)];
+    return v === null || v === undefined ? '' : String(v);
+  };
   const fields = b.fields.filter((f) => h.meta(b.slot, f.col).kind !== 'ref').map((f) => {
     const meta = h.meta(b.slot, f.col);
     const label = esc(f.label || colLabel(meta));
@@ -244,17 +266,36 @@ function formBlock(b, ref, h, ctx) {
       input = `<input type="datetime-local" name="${name}" value="${nowIso()}" ${req}>`;
     } else if (meta.kind === 'number') {
       const attrs = ['min', 'max', 'step'].filter((k) => f[k] != null).map((k) => `${k}="${esc(f[k])}"`).join(' ');
-      input = `<input type="number" inputmode="decimal" name="${name}" ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || (f.optional === true ? 'Optional' : ''))}" ${req}>`;
+      const value = logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? ` value="${esc(prev(f))}"` : '';
+      input = `<input type="number" inputmode="decimal" name="${name}"${value} ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || (f.optional === true ? 'Optional' : ''))}" ${req}>`;
+      if (logSheet) {
+        const id = `f-${dl}-${name}`;
+        const step = f.step != null && Number(f.step) > 0 ? Number(f.step) : 1;
+        input = input.replace('<input ', `<input id="${id}" class="step-input" `);
+        return `<div class="row field step-field"><label class="field-label" for="${id}"><span class="cap">${label}</span><span class="field-sub">± ${esc(fmtStep(step))}</span></label>
+          <div class="stepper"><button type="button" class="step" data-act="step" data-dir="-1" aria-label="${label} down by ${esc(fmtStep(step))}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg></button>${input}<button type="button" class="step" data-act="step" data-dir="1" aria-label="${label} up by ${esc(fmtStep(step))}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div></div>`;
+      }
     } else {
       let list = '';
       if (f.suggest) {
         const vals = query(`SELECT DISTINCT ${h.C(b.slot, f.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, f.col)} IS NOT NULL ORDER BY 1 LIMIT 30`);
         list = `<datalist id="dl-${dl}-${name}">${vals.map((r) => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
       }
-      input = `<input type="text" name="${name}" placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" ${req}>${list}`;
+      const value = logSheet && prev(f) !== '' ? ` value="${esc(prev(f))}"` : '';
+      input = `<input type="text" name="${name}"${value} placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" ${req}>${list}`;
     }
-    return `<label class="row field"><span class="field-label">${label}</span>${input}</label>`;
+    return `<label class="row field"><span class="field-label">${logSheet ? `<span class="cap">${label}</span>` : label}</span>${input}</label>`;
   }).join('');
+  if (logSheet) {
+    return `<section class="block log-sheet" aria-label="${esc(b.title || 'Log')}">
+    ${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
+    <form class="card form log-form" data-form="${esc(ref)}">
+      ${fields}
+      <div class="form-foot"><button class="btn primary wide log-submit" type="submit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>${esc(b.submit || 'Save')}</button>
+      <span class="hint">Saves to <span class="tag">${esc(h.table(b.slot))}</span></span></div>
+    </form>
+  </section>`;
+  }
   return `<section class="block">
     ${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
     <form class="card form" data-form="${esc(ref)}">
@@ -289,7 +330,7 @@ function lineChart(points, yMeta) {
   const area = `${path} L${X(points.length - 1).toFixed(1)},${H - B} L${X(0).toFixed(1)},${H - B} Z`;
   const iMax = ys.indexOf(Math.max(...ys));
   const last = points.length - 1;
-  const dots = points.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(Number(p.y)).toFixed(1)}" r="${i === last || i === iMax ? 3.5 : 2}" class="${i === last || i === iMax ? 'dot strong' : 'dot'}"/>`).join('');
+  const dots = points.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(Number(p.y)).toFixed(1)}" r="${i === last || i === iMax ? 3.5 : 2}" class="${i === last ? 'dot strong last' : i === iMax ? 'dot strong' : 'dot'}"/>`).join('');
   const lab = (i) => {
     const x = Math.min(Math.max(X(i), 18), W - 18);
     return `<text x="${x.toFixed(1)}" y="${(Y(ys[i]) - 8).toFixed(1)}" text-anchor="middle" class="pt-label">${esc(fmt(ys[i], yMeta))}</text>`;
@@ -444,11 +485,14 @@ function buttonBlock(b, group) {
   return `<section class="block"><button class="btn ${style === 'primary' ? 'primary ' : ''}wide" ${attrs}>${esc(b.label)}</button></section>`;
 }
 
-export function renderScreen(iface, screenId, opts = {}) {
+// The screen split in two: `main` scrolls; `dock` is the logging form of an open flow, which the
+// shell pins to the bottom of the screen (thumb reach). Empty when the screen has none.
+export function renderScreenParts(iface, screenId, opts = {}) {
   const h = helpers(iface);
   const screen = screenById(iface.spec, screenId) || screenById(iface.spec, homeScreenId(iface.spec));
   const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null };
   const out = [];
+  let dock = '';
   let links = null;
   const flush = () => { if (links) { out.push(`<section class="block"><div class="card">${links.join('')}</div></section>`); links = null; } };
   (screen.blocks || []).forEach((b, i) => {
@@ -456,8 +500,10 @@ export function renderScreen(iface, screenId, opts = {}) {
     try {
       if (b.type === 'button' && b.style === 'link') { (links ||= []).push(buttonBlock(b)); return; }
       flush();
-      if (b.type === 'form') out.push(formBlock(b, ref, h, ctx));
-      else if (b.type === 'stats') out.push(statsBlock(b, h, ctx));
+      if (b.type === 'form') {
+        const html = formBlock(b, ref, h, ctx);
+        if (!dock && b.scope === 'open' && html.includes('log-sheet')) dock = html; else out.push(html);
+      } else if (b.type === 'stats') out.push(statsBlock(b, h, ctx));
       else if (b.type === 'filter') out.push(filterBlock(b, ref, h, ctx));
       else if (b.type === 'chart') out.push(chartBlock(b, h, ctx));
       else if (b.type === 'list') out.push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
@@ -469,7 +515,12 @@ export function renderScreen(iface, screenId, opts = {}) {
     }
   });
   flush();
-  return out.join('');
+  return { main: out.join(''), dock };
+}
+
+export function renderScreen(iface, screenId, opts = {}) {
+  const { main, dock } = renderScreenParts(iface, screenId, opts);
+  return main + dock;
 }
 
 export function renderBlocks(iface, opts = {}) {

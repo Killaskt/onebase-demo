@@ -87,6 +87,14 @@ const ICON = {
   send: svg('<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>', 'stroke-width="2.4"'),
   stop: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>',
   down: svg('<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>', 'stroke-width="2.2"'),
+  phone: svg('<rect x="7" y="3" width="10" height="18" rx="2.4"/><path d="M11 18h2"/>', 'class="sm"'),
+  shield: svg('<path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5C8 19.3 5 15.4 5 11V6l7-3z"/><path d="M9 12l2 2 4-4"/>', 'class="sm"'),
+  history: svg('<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+  homeLine: svg('<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/>'),
+  trash: svg('<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>'),
+  minus: svg('<path d="M5 12h14"/>'),
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 'class="sm"'),
 };
 
@@ -95,8 +103,8 @@ const ICON = {
 function topbar() {
   const online = navigator.onLine !== false;
   return `<header class="topbar">
-    <span class="pill" title="Your database is stored in this browser on this device"><span class="dot-live ${online ? '' : 'off'}"></span>On this device${online ? '' : ' · offline'}</span>
-    <span class="topbar-actions"><button class="icon-btn" data-act="feedback" aria-label="Send feedback">${ICON.chat}</button><button class="icon-btn" data-act="key" aria-label="API key">${ICON.key}</button></span>
+    <span class="brand-lockup"><span class="brand-mark" aria-hidden="true"></span><span class="brand" role="img" aria-label="OneBase"></span></span>
+    <span class="topbar-actions"><span class="pill" title="Your database is stored in this browser on this device">${ICON.phone}On this device${online ? '' : ' · offline'}</span><button class="icon-btn" data-act="feedback" aria-label="Send feedback">${ICON.chat}</button><button class="icon-btn" data-act="key" aria-label="API key">${ICON.key}</button></span>
   </header>${saveBanner()}`;
 }
 
@@ -156,30 +164,89 @@ function dbSummary() {
   return `${tables.length} table${tables.length === 1 ? '' : 's'} · ${rowsText(rows)}`;
 }
 
-function homeScreen() {
-  const list = loadInterfaces();
-  const tiles = list.map((i) => `<button class="tile" data-act="open" data-id="${i.id}">${appIcon(i.spec, 'lg')}<span class="tile-name">${esc(i.spec.name)}</span></button>`).join('');
-  return `<main class="scroll">
-    ${installPrompt()}
-    <h1 class="large-title">OneBase</h1>
-    <p class="lede">One database. Interfaces you can swap.</p>
-    <div class="grid">${tiles}
-      <button class="tile" data-act="new"><span class="app-icon lg add">${ICON.plus}</span><span class="tile-name">New interface</span></button>
-    </div>
-    ${list.length ? '<p class="hint center">Press and hold an interface for options</p>' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
-    <button class="btn primary wide" data-act="new">New interface</button>
-    ${recentChats(list)}
-    <button class="card db-card" data-act="tab" data-tab="data">
-      <span class="db-ico">${ICON.data}</span>
-      <span class="db-text"><b>Your database</b><span>${esc(dbSummary())} · stays when interfaces go</span></span>${ICON.chev}
-    </button>
-    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
-  </main>`;
+// Database size from SQLite's own page count (no export, so nothing is serialised to measure it).
+function dbBytes() {
+  try {
+    const pc = query('PRAGMA page_count')[0];
+    const ps = query('PRAGMA page_size')[0];
+    return Number(Object.values(pc)[0]) * Number(Object.values(ps)[0]);
+  } catch { return null; }
+}
+function fmtBytes(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+const fmtCount = (n) => Number(n).toLocaleString('en-US');
+
+const greeting = (d = new Date()) => (d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening');
+
+// The tables an interface is bound to, shown as mono tags: one database, swappable interfaces.
+const boundTables = (i) => [...new Set(Object.values(i.bindings || {}).map((b) => b && b.table).filter(Boolean))];
+const tableTags = (i) => boundTables(i).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+
+function liveFlow(i) {
+  try { return activeFlow(i); } catch (e) { console.error(e); return null; }
+}
+const fmtMinutes = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+
+function ifaceCard(i) {
+  const live = !!liveFlow(i);
+  return `<button class="tile iface-card" data-act="open" data-id="${i.id}">
+      <span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span>
+      <span class="tile-name">${esc(i.spec.name)}</span>
+      <span class="tags">${tableTags(i)}</span>${live ? '<span class="sr-only"> (in progress)</span>' : ''}
+    </button>`;
 }
 
-// ---------- saved New interface chats ----------
+function dbCard() {
+  const tables = userTables().map((t) => ({ t, n: rowCount(t) })).sort((a, b) => b.n - a.n);
+  const total = tables.reduce((n, x) => n + x.n, 0);
+  const bytes = fmtBytes(dbBytes());
+  const shades = ['var(--ink)', 'var(--ink-2)', 'var(--ink-3)', 'var(--line-strong)', 'var(--line)'];
+  const segs = total ? tables.map((x, k) => `<i style="flex:${x.n};background:${shades[Math.min(k, shades.length - 1)]}"></i>`).join('') : '<i style="flex:1;background:var(--line)"></i>';
+  const rows = tables.slice(0, 6).map((x) => `<span><span class="mono-name">${esc(x.t)}</span> ${esc(fmtCount(x.n))}</span>`).join('');
+  return `<button class="card db-card" data-act="tab" data-tab="data">
+      <span class="db-top">${ICON.data}<b class="db-name">onebase.sqlite</b><span class="db-size">${esc(bytes)}</span></span>
+      <span class="db-bar" aria-hidden="true">${segs}</span>
+      <span class="db-rows">${rows || '<span>No tables yet</span>'}</span>
+      <span class="db-foot">${ICON.shield}Saved on this device · works offline · stays when interfaces go</span>
+    </button>`;
+}
 
-// Where a saved chat stands: installed (and still there), an app waiting to be installed, or only talk so far.
+// While a workout (or any flow) is open, Home offers to resume it. Amber means live now.
+function homeResume(list) {
+  for (const i of list) {
+    const f = liveFlow(i);
+    if (!f) continue;
+    return `<button class="resume-bar" data-act="home-resume" data-id="${i.id}" data-to="${esc(f.screen)}">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span class="resume-text"><b>${esc(i.spec.name)} in progress</b><span class="mono">${esc(fmtMinutes(f.minutes))}</span></span>
+      <span class="resume-go">Resume</span>
+    </button>`;
+  }
+  return '';
+}
+
+function homeScreen() {
+  const list = loadInterfaces();
+  const tiles = list.map(ifaceCard).join('');
+  return `<main class="scroll home">
+    ${installPrompt()}
+    <h1 class="large-title">${greeting()}</h1>
+    <div class="sec-h"><h2 class="cap">Interfaces · ${list.length}</h2>${list.length ? '<span class="sec-note">Press and hold for options</span>' : ''}</div>
+    <div class="grid iface-grid">${tiles}
+      <button class="tile iface-card new" data-act="new"><span class="iface-ico add" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span><span class="tile-sub">Pick an example or describe one</span></button>
+    </div>
+    ${list.length ? '' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
+    ${recentChats(list)}
+    <div class="sec-h"><h2 class="cap">Your database</h2><button class="sec-link" data-act="export">Export</button></div>
+    ${dbCard()}
+    <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
+  </main>${homeResume(list)}`;
+}
+
 function draftStatus(d, ifaces) {
   const inst = d.installed_as && ifaces.find((i) => i.id === d.installed_as);
   if (inst) return `Installed as ${inst.spec.name}`;
@@ -191,7 +258,7 @@ function recentChats(ifaces) {
   const all = listDrafts();
   if (!all.length) return '';
   const rows = all.slice(0, 5).map((d) => `<button class="row item tap" data-act="draft-open" data-id="${esc(d.id)}"><span class="item-main"><span class="item-title">${esc(d.title)}</span><span class="item-sub">${esc(draftSub(d, ifaces))}</span></span>${ICON.chev}</button>`).join('');
-  return `<section class="recent" aria-label="Recent chats"><h2 class="recent-h">Recent chats</h2>
+  return `<section class="recent" aria-label="Recent chats"><h2 class="recent-h cap">Recent chats</h2>
     <div class="card">${rows}<button class="row item tap" data-act="drafts-all"><span class="item-main"><span class="item-title see-all">See all${all.length > 5 ? ` (${all.length})` : ''}</span></span>${ICON.chev}</button></div></section>`;
 }
 
@@ -296,7 +363,7 @@ function dataScreen() {
     ${feedbackCard()}
     ${tables}
     ${gapsCard()}
-    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
+    <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
   </main>`;
 }
 
@@ -1182,6 +1249,12 @@ const actions = {
   open(el) {
     const saved = ui.stacks[el.dataset.id];
     state.view = { type: 'iface', id: el.dataset.id, stack: Array.isArray(saved) ? [...saved] : undefined };
+    render();
+  },
+  'home-resume'(el) {
+    const saved = ui.stacks[el.dataset.id];
+    state.view = { type: 'iface', id: el.dataset.id, stack: Array.isArray(saved) ? [...saved] : undefined };
+    goFlowScreen(el.dataset.to);
     render();
   },
   back() { state.view = null; state.sheet = null; state.tab = 'home'; render(); },

@@ -8,7 +8,7 @@ const PROMPT = 'Which bowling alley do I score best at?';
 const SHOTS = '/tmp/claude-0/-home-user-onebase-demo/df610a77-95ac-5f64-a9a3-f8975904589e/scratchpad';
 
 async function startChat(page, text = PROMPT) {
-  await page.locator('button.btn.primary[data-act="new"]').click();
+  await page.locator('.tile[data-act="new"]').click();
   await page.locator(MSG).fill(text);
   await page.locator('form[data-form="chat"] .send').click();
   await expect(page.locator('.msg.me .bubble').last()).toHaveText(text);
@@ -22,7 +22,7 @@ test('a chat survives leaving, install, reload and delete', async ({ page }) => 
   await expect(page.locator('.recent')).toHaveCount(0);
 
   // An empty chat leaves nothing behind.
-  await page.locator('button.btn.primary[data-act="new"]').click();
+  await page.locator('.tile[data-act="new"]').click();
   await page.locator('[data-act="back"]').click();
   await expect(page.locator('.recent')).toHaveCount(0);
 

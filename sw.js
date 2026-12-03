@@ -1,7 +1,7 @@
 // Offline support. Everything the app needs is precached on install.
 // Requests go network-first so a new deploy shows up immediately when online,
 // and fall back to the cache when offline.
-const CACHE = 'onebase-0.2.1'; // keep in step with VERSION in js/version.js
+const CACHE = 'onebase-0.3.0'; // keep in step with VERSION in js/version.js
 const FILES = [
   './',
   'index.html',
@@ -9,6 +9,7 @@ const FILES = [
   'manifest.webmanifest',
   'js/app.js',
   'js/version.js',
+  'js/theme.js',
   'js/db.js',
   'js/seed.js',
   'js/spec.js',
@@ -30,6 +31,12 @@ const FILES = [
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png',
+  'fonts/instrument-sans-latin-400-normal.woff2',
+  'fonts/instrument-sans-latin-500-normal.woff2',
+  'fonts/instrument-sans-latin-600-normal.woff2',
+  'fonts/instrument-sans-latin-700-normal.woff2',
+  'fonts/geist-mono-latin-400-normal.woff2',
+  'fonts/geist-mono-latin-500-normal.woff2',
 ];
 
 self.addEventListener('install', (e) => {

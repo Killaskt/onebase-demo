@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
-import { renderScreen, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
@@ -87,6 +87,14 @@ const ICON = {
   send: svg('<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>', 'stroke-width="2.4"'),
   stop: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>',
   down: svg('<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>', 'stroke-width="2.2"'),
+  phone: svg('<rect x="7" y="3" width="10" height="18" rx="2.4"/><path d="M11 18h2"/>', 'class="sm"'),
+  shield: svg('<path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5C8 19.3 5 15.4 5 11V6l7-3z"/><path d="M9 12l2 2 4-4"/>', 'class="sm"'),
+  history: svg('<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+  homeLine: svg('<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/>'),
+  trash: svg('<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>'),
+  minus: svg('<path d="M5 12h14"/>'),
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 'class="sm"'),
 };
 
@@ -95,8 +103,8 @@ const ICON = {
 function topbar() {
   const online = navigator.onLine !== false;
   return `<header class="topbar">
-    <span class="pill" title="Your database is stored in this browser on this device"><span class="dot-live ${online ? '' : 'off'}"></span>On this device${online ? '' : ' · offline'}</span>
-    <span class="topbar-actions"><button class="icon-btn" data-act="feedback" aria-label="Send feedback">${ICON.chat}</button><button class="icon-btn" data-act="key" aria-label="API key">${ICON.key}</button></span>
+    <span class="brand-lockup"><span class="brand-mark" aria-hidden="true"></span><span class="brand" role="img" aria-label="OneBase"></span></span>
+    <span class="topbar-actions"><span class="pill" title="Your database is stored in this browser on this device">${ICON.phone}On this device${online ? '' : ' · offline'}</span><button class="icon-btn" data-act="feedback" aria-label="Send feedback">${ICON.chat}</button><button class="icon-btn" data-act="key" aria-label="API key">${ICON.key}</button></span>
   </header>${saveBanner()}`;
 }
 
@@ -148,7 +156,8 @@ function tabbar() {
   return `<nav class="tabbar">${tab('home', 'Home', ICON.home)}${tab('market', 'Marketplace', ICON.market)}${tab('data', 'My Data', ICON.data)}</nav>`;
 }
 
-const appIcon = (spec, cls = '') => `<span class="app-icon ${cls}" style="background:${esc(/^#[0-9a-fA-F]{6}$/.test(spec.color || '') ? spec.color : '#5b6b7f')}">${esc(spec.icon || '◻️')}</span>`;
+// Ledger: the interface's icon sits on a neutral tile (the spec's colour isn't used; amber is reserved for live).
+const appIcon = (spec, cls = '') => `<span class="app-icon ${cls}" aria-hidden="true">${esc(spec.icon || '◻️')}</span>`;
 
 function dbSummary() {
   const tables = userTables();
@@ -156,30 +165,89 @@ function dbSummary() {
   return `${tables.length} table${tables.length === 1 ? '' : 's'} · ${rowsText(rows)}`;
 }
 
-function homeScreen() {
-  const list = loadInterfaces();
-  const tiles = list.map((i) => `<button class="tile" data-act="open" data-id="${i.id}">${appIcon(i.spec, 'lg')}<span class="tile-name">${esc(i.spec.name)}</span></button>`).join('');
-  return `<main class="scroll">
-    ${installPrompt()}
-    <h1 class="large-title">OneBase</h1>
-    <p class="lede">One database. Interfaces you can swap.</p>
-    <div class="grid">${tiles}
-      <button class="tile" data-act="new"><span class="app-icon lg add">${ICON.plus}</span><span class="tile-name">New interface</span></button>
-    </div>
-    ${list.length ? '<p class="hint center">Press and hold an interface for options</p>' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
-    <button class="btn primary wide" data-act="new">New interface</button>
-    ${recentChats(list)}
-    <button class="card db-card" data-act="tab" data-tab="data">
-      <span class="db-ico">${ICON.data}</span>
-      <span class="db-text"><b>Your database</b><span>${esc(dbSummary())} · stays when interfaces go</span></span>${ICON.chev}
-    </button>
-    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
-  </main>`;
+// Database size from SQLite's own page count (no export, so nothing is serialised to measure it).
+function dbBytes() {
+  try {
+    const pc = query('PRAGMA page_count')[0];
+    const ps = query('PRAGMA page_size')[0];
+    return Number(Object.values(pc)[0]) * Number(Object.values(ps)[0]);
+  } catch { return null; }
+}
+function fmtBytes(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+const fmtCount = (n) => Number(n).toLocaleString('en-US');
+
+const greeting = (d = new Date()) => (d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening');
+
+// The tables an interface is bound to, shown as mono tags: one database, swappable interfaces.
+const boundTables = (i) => [...new Set(Object.values(i.bindings || {}).map((b) => b && b.table).filter(Boolean))];
+const tableTags = (i) => boundTables(i).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+
+function liveFlow(i) {
+  try { return activeFlow(i); } catch (e) { console.error(e); return null; }
+}
+const fmtMinutes = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+
+function ifaceCard(i) {
+  const live = !!liveFlow(i);
+  return `<button class="tile iface-card" data-act="open" data-id="${i.id}">
+      <span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span>
+      <span class="tile-name">${esc(i.spec.name)}</span>
+      <span class="tags">${tableTags(i)}</span>${live ? '<span class="sr-only"> (in progress)</span>' : ''}
+    </button>`;
 }
 
-// ---------- saved New interface chats ----------
+function dbCard() {
+  const tables = userTables().map((t) => ({ t, n: rowCount(t) })).sort((a, b) => b.n - a.n);
+  const total = tables.reduce((n, x) => n + x.n, 0);
+  const bytes = fmtBytes(dbBytes());
+  const shades = ['var(--ink)', 'var(--ink-2)', 'var(--ink-3)', 'var(--line-strong)', 'var(--line)'];
+  const segs = total ? tables.map((x, k) => `<i style="flex:${x.n};background:${shades[Math.min(k, shades.length - 1)]}"></i>`).join('') : '<i style="flex:1;background:var(--line)"></i>';
+  const rows = tables.slice(0, 6).map((x) => `<span><span class="mono-name">${esc(x.t)}</span> ${esc(fmtCount(x.n))}</span>`).join('');
+  return `<button class="card db-card" data-act="tab" data-tab="data">
+      <span class="db-top">${ICON.data}<b class="db-name">onebase.sqlite</b><span class="db-size">${esc(bytes)}</span></span>
+      <span class="db-bar" aria-hidden="true">${segs}</span>
+      <span class="db-rows">${rows || '<span>No tables yet</span>'}</span>
+      <span class="db-foot">${ICON.shield}Saved on this device · works offline · stays when interfaces go</span>
+    </button>`;
+}
 
-// Where a saved chat stands: installed (and still there), an app waiting to be installed, or only talk so far.
+// While a workout (or any flow) is open, Home offers to resume it. Amber means live now.
+function homeResume(list) {
+  for (const i of list) {
+    const f = liveFlow(i);
+    if (!f) continue;
+    return `<button class="resume-bar" data-act="home-resume" data-id="${i.id}" data-to="${esc(f.screen)}">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span class="resume-text"><b>${esc(i.spec.name)} in progress</b><span class="mono">${esc(fmtMinutes(f.minutes))}</span></span>
+      <span class="resume-go">Resume</span>
+    </button>`;
+  }
+  return '';
+}
+
+function homeScreen() {
+  const list = loadInterfaces();
+  const tiles = list.map(ifaceCard).join('');
+  return `<main class="scroll home">
+    ${installPrompt()}
+    <h1 class="large-title">${greeting()}</h1>
+    <div class="sec-h"><h2 class="cap">Interfaces · ${list.length}</h2>${list.length ? '<span class="sec-note">Press and hold for options</span>' : ''}</div>
+    <div class="grid iface-grid">${tiles}
+      <button class="tile iface-card new" data-act="new"><span class="iface-ico add" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span><span class="tile-sub">Pick an example or describe one</span></button>
+    </div>
+    ${list.length ? '' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
+    ${recentChats(list)}
+    <div class="sec-h"><h2 class="cap">Your database</h2><button class="sec-link" data-act="export">Export</button></div>
+    ${dbCard()}
+    <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
+  </main>${homeResume(list)}`;
+}
+
 function draftStatus(d, ifaces) {
   const inst = d.installed_as && ifaces.find((i) => i.id === d.installed_as);
   if (inst) return `Installed as ${inst.spec.name}`;
@@ -191,12 +259,13 @@ function recentChats(ifaces) {
   const all = listDrafts();
   if (!all.length) return '';
   const rows = all.slice(0, 5).map((d) => `<button class="row item tap" data-act="draft-open" data-id="${esc(d.id)}"><span class="item-main"><span class="item-title">${esc(d.title)}</span><span class="item-sub">${esc(draftSub(d, ifaces))}</span></span>${ICON.chev}</button>`).join('');
-  return `<section class="recent" aria-label="Recent chats"><h2 class="recent-h">Recent chats</h2>
+  return `<section class="recent" aria-label="Recent chats"><h2 class="recent-h cap">Recent chats</h2>
     <div class="card">${rows}<button class="row item tap" data-act="drafts-all"><span class="item-main"><span class="item-title see-all">See all${all.length > 5 ? ` (${all.length})` : ''}</span></span>${ICON.chev}</button></div></section>`;
 }
 
 function draftsSheet(s) {
-  const all = listDrafts();
+  // A chat being deleted is hidden at once, so a re-render while the delete saves can't show it again.
+  const all = listDrafts().filter((d) => d.id !== s.deleting);
   const ifaces = loadInterfaces();
   const rows = all.map((d) => s.confirm === d.id
     ? `<div class="row item"><span class="item-main"><span class="item-title">Delete this chat?</span><span class="item-sub">${esc(d.title)}. An installed app is not removed.</span></span><button class="get" data-act="draft-del-no">Keep</button><button class="get danger-text" data-act="draft-del-yes" data-id="${esc(d.id)}">Delete</button></div>`
@@ -289,13 +358,14 @@ function dataScreen() {
     <h1 class="large-title">My Data</h1>
     <p class="lede">The raw tables in your SQLite database. They belong to you, not to any interface.</p>
     ${storageCard()}
+    ${appearanceCard()}
     <button class="btn wide" data-act="export">Export database</button>
     <label class="btn wide file-btn">Restore from a .sqlite file…<input type="file" data-change="restore-file" hidden></label>
     <p class="hint center">Restore replaces everything on this device. A backup of your current data downloads first.</p>
     ${feedbackCard()}
     ${tables}
     ${gapsCard()}
-    <p class="hint center app-version">OneBase ${esc(VERSION)}</p>
+    <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
   </main>`;
 }
 
@@ -321,6 +391,20 @@ function storageCard() {
     <span class="badge ${st.persisted ? 'ok' : 'read'}">${esc(status)}</span></div>
     ${ask ? '<button class="btn small wide-in" data-act="persist-ask">Ask the browser to keep it</button>' : ''}
   </div>`;
+}
+
+// ---------- appearance (Light / Dark / System) ----------
+// js/theme.js (loaded in <head>) owns the choice and applies it before first paint.
+const THEME = () => globalThis.OneBaseTheme || null;
+const THEME_LABELS = [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']];
+function themeControl() {
+  const t = THEME();
+  const cur = t ? t.pref() : 'system';
+  return `<div class="seg theme-seg" role="radiogroup" aria-label="Appearance">${THEME_LABELS.map(([p, label]) => `<button class="seg-btn ${cur === p ? 'on' : ''}" role="radio" aria-checked="${cur === p}" data-act="theme" data-pref="${p}">${label}</button>`).join('')}</div>
+    <p class="hint theme-hint">Follows the system, or set Light or Dark by hand.</p>`;
+}
+function appearanceCard() {
+  return `<section class="block appearance" aria-labelledby="appearance-h"><h3 class="block-title" id="appearance-h">Appearance</h3>${themeControl()}</section>`;
 }
 
 function privacyNote() {
@@ -454,6 +538,16 @@ function activeBar(iface, top, aboveTabs = false) {
   return { on: true, html: `<button class="active-bar${aboveTabs ? ' above-tabs' : ''}" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
 }
 
+// "WED 2 DEC · WEEK 49": the date above an interface's title (ISO week, weeks start Monday).
+function dateCap(d = new Date()) {
+  const day = d.toLocaleDateString('en-GB', { weekday: 'short' });
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dow = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - dow);
+  const week = Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+  return `${day} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })} · Week ${week}`;
+}
+
 function ifaceScreen() {
   const v = state.view;
   const iface = getIface(v.id);
@@ -461,12 +555,18 @@ function ifaceScreen() {
   const stack = screenStack(iface);
   const top = topOf(stack);
   const screen = screenById(iface.spec, top.id);
+  // On the screen of an open flow (a workout in progress) the header shows it is live, in amber.
+  const live = liveFlow(iface);
+  const onFlow = live && live.screen === top.id;
+  const liveTag = onFlow ? `<span class="flow-live" title="In progress"><span class="live-dot" aria-hidden="true"></span><span class="mono">${esc(fmtMinutes(live.minutes))}</span></span>` : '';
   const head = stack.length > 1
-    ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span></div>`
-    : `<div class="iface-head">${appIcon(iface.spec)}<h1 class="large-title">${esc(screen.title)}</h1></div>`;
+    ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`
+    : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top, !!tabs);
-  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''}">${head}${renderScreen(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters })}</main>${bar.html}${tabs || ''}${edgeTab()}`;
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters });
+  const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
+  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${tabs || ''}${edgeTab()}`;
 }
 
 // The interface's own bottom tab bar: only on a tab screen at the root of the stack.
@@ -489,16 +589,28 @@ function edgeTab() {
 function drawerSheet(s) {
   const i = getIface(s.id);
   const bound = Object.values(i.bindings).map((b) => `<b>${esc(b.table)}</b> (${esc(accessLabel(b.access).toLowerCase())})`).join(', ');
-  return `<div class="drawer-head">${appIcon(i.spec, 'lg')}<h2>${esc(i.spec.name)}</h2><p>${esc(i.spec.description || '')}</p></div>
+  const vs = versions(i.id);
+  const last = vs[vs.length - 1];
+  const tables = boundTables(i);
+  const access = [...new Set(Object.values(i.bindings).map((b) => (b.access === 'write' ? 'read & write' : 'read')))].join(', ');
+  let rows = 0;
+  for (const t of tables) { try { rows += rowCount(t); } catch { /* table gone: counts as 0 */ } }
+  const row = (act, icon, label, sub = '') => `<button class="drawer-row" data-act="${act}">${icon}<span class="dr-main"><span class="dr-label">${label}</span>${sub ? `<span class="dr-sub">${sub}</span>` : ''}</span>${ICON.chev}</button>`;
+  const live = !!liveFlow(i);
+  return `<div class="drawer-head"><span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span><div class="drawer-title"><h2>${esc(i.spec.name)}</h2><p class="mono">v${vs.length}${last ? ` · edited ${esc(relTime(last.at).toLowerCase())}` : ''}</p></div></div>
+    <button class="drawer-agent" data-act="agent-open"><span class="drawer-agent-h">${ICON.edit}Edit with agent</span><span class="drawer-prompt"><span>Describe a change…</span><span class="drawer-send" aria-hidden="true">${ICON.send}</span></span></button>
     <div class="drawer-rows">
-      <button class="drawer-row" data-act="agent-open">Edit with agent${ICON.chev}</button>
-      <button class="drawer-row" data-act="back">Home${ICON.chev}</button>
-      <button class="drawer-row" data-act="menu-bind">Data & bindings${ICON.chev}</button>
-      <button class="drawer-row" data-act="menu-history">Version history${ICON.chev}</button>
-      <button class="drawer-row" data-act="key">Claude API key${ICON.chev}</button>
-      <button class="drawer-row" data-act="feedback">Send feedback${ICON.chev}</button>
-      <button class="drawer-row danger" data-act="menu-uninstall">Uninstall</button>
+      ${row('back', ICON.homeLine, 'Home')}
+      ${row('menu-bind', ICON.link, 'Data &amp; bindings', `<span class="mono">${esc(tables.join(', ') || 'no tables')}${access ? ` · ${esc(access)}` : ''}</span>`)}
+      ${row('menu-history', ICON.history, 'Version history', `${vs.length} version${vs.length === 1 ? '' : 's'} · restore any`)}
+      ${row('feedback', ICON.chat, 'Send feedback')}
     </div>
+    <section class="drawer-sec" aria-labelledby="dr-provider"><h3 class="cap" id="dr-provider">Provider</h3>
+      <button class="picker" data-act="key"><span>Claude (Anthropic)</span><span class="picker-meta">${getKey() ? 'Own key set' : 'Add your key'}${ICON.chev}</span></button>
+      <p class="hint builds"><span class="mono">?? of ??</span> builds left this month · cap TBD. Other providers can be added later.</p>
+    </section>
+    <section class="drawer-sec" aria-labelledby="dr-appearance"><h3 class="cap" id="dr-appearance">Appearance</h3>${themeControl()}</section>
+    <button class="drawer-uninstall" data-act="menu-uninstall">${ICON.trash}<span class="dr-main"><span class="dr-label">Uninstall interface</span><span class="dr-sub">Your ${esc(fmtCount(rows))} row${rows === 1 ? '' : 's'} stay in your database</span></span></button>
     <p class="drawer-note">${bound ? `Bound to ${bound}. ` : ''}Deleting this interface keeps the data.</p>`;
 }
 
@@ -913,6 +1025,7 @@ function sheetHtml() {
 // ---------- render ----------
 
 let lastKey = '';
+let skipLogKeep = false;
 let lastChatKey = null;
 let forceBottom = false;
 let pendingFocus = null;
@@ -960,6 +1073,15 @@ function render() {
   if (!refocus && ae && ae.matches && ae.matches('textarea[name="msg"]') && ae.form) {
     refocus = { id: ae.form.dataset.chat, start: ae.selectionStart, end: ae.selectionEnd };
   }
+  // Values the person changed in the log sheet survive a re-render of the same screen (a submit
+  // re-renders with fresh values from the row just saved).
+  let logKeep = null;
+  const logForm = key === lastKey && !skipLogKeep ? $app.querySelector('form.log-form') : null;
+  skipLogKeep = false;
+  if (logForm) {
+    logKeep = { ref: logForm.dataset.form, vals: {} };
+    logForm.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue) logKeep.vals[i.name] = i.value; });
+  }
   const chipScroll = {};
   $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
   let body;
@@ -970,6 +1092,10 @@ function render() {
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '');
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
+  if (logKeep) {
+    const f = $app.querySelector(`form.log-form[data-form="${CSS.escape(logKeep.ref)}"]`);
+    if (f) for (const [n, val] of Object.entries(logKeep.vals)) { const i = f.querySelector(`input[name="${CSS.escape(n)}"]`); if (i) i.value = val; }
+  }
   if (key === lastKey) $app.querySelectorAll('[data-chips]').forEach((el) => { if (chipScroll[el.dataset.chips]) el.scrollLeft = chipScroll[el.dataset.chips]; });
   const chat = chatScroller();
   const ck = chatId();
@@ -1163,9 +1289,28 @@ function changeRule(ref, mutate) {
 
 const actions = {
   tab(el) { state.tab = el.dataset.tab; state.view = null; render(); },
+  // Log-sheet steppers: nudge the number by the field's step (only the input changes; no re-render).
+  step(el) {
+    const input = el.parentElement && el.parentElement.querySelector('input[type="number"]');
+    if (!input) return;
+    const step = Number(input.step) > 0 ? Number(input.step) : 1;
+    const base = input.value === '' ? (input.min !== '' ? Number(input.min) : 0) : Number(input.value);
+    let v = (Number.isFinite(base) ? base : 0) + Number(el.dataset.dir) * step;
+    if (input.min !== '' && v < Number(input.min)) v = Number(input.min);
+    if (input.max !== '' && v > Number(input.max)) v = Number(input.max);
+    input.value = String(Math.round(v * 1000) / 1000);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  },
+  theme(el) { const t = THEME(); if (t) t.set(el.dataset.pref); render(); },
   open(el) {
     const saved = ui.stacks[el.dataset.id];
     state.view = { type: 'iface', id: el.dataset.id, stack: Array.isArray(saved) ? [...saved] : undefined };
+    render();
+  },
+  'home-resume'(el) {
+    const saved = ui.stacks[el.dataset.id];
+    state.view = { type: 'iface', id: el.dataset.id, stack: Array.isArray(saved) ? [...saved] : undefined };
+    goFlowScreen(el.dataset.to);
     render();
   },
   back() { state.view = null; state.sheet = null; state.tab = 'home'; render(); },
@@ -1232,8 +1377,11 @@ const actions = {
     const id = el.dataset.id;
     const live = liveDrafts.get(id);
     if (live) { live.deleted = true; if (live.ctl) live.ctl.abort(); liveDrafts.delete(id); }
-    state.sheet.confirm = null;
+    const sheet = state.sheet;
+    sheet.confirm = null;
+    sheet.deleting = id;
     try { await deleteDraft(id); } catch (e) { console.error(e); }
+    sheet.deleting = null;
     if (!listDrafts().length) state.sheet = null;
     toast('Chat deleted');
     render();
@@ -1671,6 +1819,7 @@ $app.addEventListener('submit', (e) => {
     const iface = getIface(state.view.id);
     const top = topOf(screenStack(iface));
     const { table, then } = submitForm(iface, kind, new FormData(form), { row: top.row });
+    skipLogKeep = true;
     if (then) actions.go({ dataset: { to: then } });
     toast(`Saving to ${table}…`);
     whenSaved().then((ok) => {

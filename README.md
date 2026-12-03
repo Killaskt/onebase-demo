@@ -17,7 +17,11 @@ Then open http://localhost:8765.
 - **Storage:** real SQLite (sql.js, vendored in `vendor/`), saved to IndexedDB after every write. `js/db.js` is the only module that touches it.
 - **Interfaces:** each one is a declarative JSON spec (`needs` + `blocks`) that `js/render.js` turns into UI and parameterised SQL. `js/spec.js` validates specs and matches their needs against your tables.
 - **Agent sessions:** `js/agent.js`. With a Claude API key (stored in `localStorage` on the device) it calls the API directly from the browser and sends only table and column names plus your messages. Without a key it runs scripted sessions.
-- **Offline:** `sw.js` precaches every file. Bump `CACHE` in `sw.js` and add any new file to `FILES` when you ship.
+- **Offline:** `sw.js` precaches every file. Bump `VERSION` in `js/version.js` and `CACHE` in `sw.js` together (`onebase-<version>`, a unit test checks) and add any new file to `FILES` when you ship.
+- **Look (Ledger):** colours, type and spacing are CSS variables at the top of `styles.css`, with a light set and an `html[data-theme="dark"]` set. Amber (`--signal`) is only for what is live or a new best.
+- **Theme:** `js/theme.js` is a classic script in `<head>` that sets `data-theme` before the stylesheet paints. It follows `prefers-color-scheme` unless you pick Light or Dark (My Data, or the interface drawer); the choice is saved as `onebase.theme` in `localStorage`, and System removes it. It also sets the `theme-color` meta.
+- **Fonts:** Instrument Sans and Geist Mono are self-hosted in `fonts/` (woff2, latin subset, SIL OFL 1.1; licences beside them) and precached. Nothing loads from a CDN.
+- **Brand:** the wordmark and address come from `--brand-name` and `--brand-url` in `styles.css`; change them there to rename.
 
 ## Data safety
 

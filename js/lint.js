@@ -1,6 +1,6 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks } from './spec.js';
+import { screensOf, allBlocks, canWrite } from './spec.js';
 
 const MAX_BLOCKS = 6;
 
@@ -10,7 +10,7 @@ export function lintSpec(spec) {
   const screens = screensOf(spec);
   const blocks = allBlocks(spec).map((x) => x.block);
   const multi = Array.isArray(spec.screens);
-  const writes = spec.needs.some((n) => n.access === 'write');
+  const writes = spec.needs.some((n) => canWrite(n.access));
   const isPrimary = (b) => b && b.type === 'button' && b.style === 'primary';
 
   if (multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
@@ -75,7 +75,7 @@ const filterable = (spec, slot) => {
 
 function lintFilters(spec, screens, out) {
   if (!Array.isArray(spec.screens)) return;
-  const writable = new Set(spec.needs.filter((n) => n.access === 'write').map((n) => n.slot));
+  const writable = new Set(spec.needs.filter((n) => canWrite(n.access)).map((n) => n.slot));
   screens.forEach((s, si) => {
     const bs = s.blocks || [];
     const filters = bs.filter((b) => b.type === 'filter');

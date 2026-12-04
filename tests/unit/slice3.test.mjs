@@ -1,10 +1,10 @@
-// Slice 3: tab bar, where/range/filter blocks, edit and delete (with cascade).
+// Slice 3: tab bar, where/range/filter blocks and editing rows.
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import * as db from '../../js/db.js';
 import { validateSpec, tabsOf, WHERE_OPS, PERIODS, FILTER_PERIODS, BLOCK_TYPES } from '../../js/spec.js';
-import { renderScreen, periodBounds, setNow, editFields, updateRow, deleteImpact, deleteRow } from '../../js/render.js';
+import { renderScreen, periodBounds, setNow, editFields, updateRow } from '../../js/render.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const fd = (o) => ({ get: (k) => (k in o ? o[k] : null) });
@@ -404,67 +404,7 @@ describe('edit rows', () => {
   });
 });
 
-describe('delete rows', () => {
-  const ifc = () => mk([{ type: 'list', slot: 'sessions', cols: { title: 'notes' }, edit: true }]);
-  beforeEach(() => {
-    db.run("INSERT INTO sessions (at, notes) VALUES ('2026-11-25T08:00', 'one')");
-    db.run("INSERT INTO sessions (at, notes) VALUES ('2026-11-26T08:00', 'two')");
-    db.run("INSERT INTO sessions (at, notes) VALUES ('2026-11-27T08:00', 'three')");
-    db.run("INSERT INTO sets (session, area, reps) VALUES (1, 'a', 1), (1, 'b', 2), (1, 'c', 3), (2, 'd', 4)");
-    db.run("INSERT INTO logs (log, n) VALUES (3, 'readonly-link')");
-  });
-
-  test('deleteImpact counts the rows pointing at this one, per slot', () => {
-    const im = deleteImpact(ifc(), 'sessions', 1);
-    assert.deepEqual(im.linked.map((l) => [l.slot, l.table, l.count, l.writable]), [['sets', 'sets', 3, true], ['logs', 'logs', 0, false]]);
-    assert.equal(im.total, 3);
-    assert.equal(im.blocked, false);
-    assert.equal(deleteImpact(ifc(), 'sessions', 3).blocked, true); // a read-only slot has a row linked to it
-    assert.deepEqual(deleteImpact(ifc(), 'sets', 1), { linked: [], total: 0, blocked: false });
-  });
-  test('deleteRow needs the explicit confirm', () => {
-    assert.throws(() => deleteRow(ifc(), 'sessions', 1), /confirmation/);
-    assert.throws(() => deleteRow(ifc(), 'sessions', 1, { confirm: 'yes' }), /confirmation/);
-    assert.equal(db.rowCount('sessions'), 3);
-    assert.equal(db.rowCount('sets'), 4);
-  });
-  test('cascade: deletes the row and exactly its linked rows; everything else stays', () => {
-    const r = deleteRow(ifc(), 'sessions', 1, { confirm: true });
-    assert.equal(r.table, 'sessions');
-    assert.deepEqual(r.linked.map((l) => [l.table, l.count]), [['sets', 3]]);
-    assert.deepEqual(db.query('SELECT id, notes FROM sessions ORDER BY id'), [{ id: 2, notes: 'two' }, { id: 3, notes: 'three' }]);
-    assert.deepEqual(db.query('SELECT session, area FROM sets'), [{ session: 2, area: 'd' }]);
-    assert.deepEqual(db.query('SELECT n FROM logs'), [{ n: 'readonly-link' }]);
-  });
-  test('a row with no children deletes alone', () => {
-    deleteRow(ifc(), 'sessions', 2, { confirm: true });
-    assert.deepEqual(db.query('SELECT id FROM sessions ORDER BY id'), [{ id: 1 }, { id: 3 }]);
-    assert.equal(db.rowCount('sets'), 3); // session 2 had one set; it went with it
-    assert.deepEqual(db.query('SELECT DISTINCT session FROM sets'), [{ session: 1 }]);
-  });
-  test('deleting a child row (no slot points at it) removes only that row', () => {
-    const i = mk([{ type: 'list', slot: 'sets', cols: { title: 'area' }, edit: true }]);
-    deleteRow(i, 'sets', 2, { confirm: true });
-    assert.deepEqual(db.query('SELECT id FROM sets ORDER BY id'), [{ id: 1 }, { id: 3 }, { id: 4 }]);
-    assert.equal(db.rowCount('sessions'), 3);
-  });
-  test('refuses (and deletes nothing) when a linked slot is read-only, when the row is gone, or the slot is read-only', () => {
-    assert.throws(() => deleteRow(ifc(), 'sessions', 3, { confirm: true }), /only read/);
-    assert.throws(() => deleteRow(ifc(), 'sessions', 99, { confirm: true }), /no longer exists/);
-    const ro = mk([], { sessions: { table: 'sessions', access: 'read', columns: { at: 'at', notes: 'notes' } } });
-    assert.throws(() => deleteRow(ro, 'sessions', 1, { confirm: true }), /read access/);
-    assert.equal(db.rowCount('sessions'), 3);
-    assert.equal(db.rowCount('sets'), 4);
-    assert.equal(db.rowCount('logs'), 1);
-  });
-  test('delete is atomic: a failure part-way rolls the whole batch back', () => {
-    // The linked sets are deleted first; a trigger then makes the session delete fail.
-    db.run("CREATE TRIGGER no_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'nope'); END");
-    assert.throws(() => deleteRow(ifc(), 'sessions', 1, { confirm: true }), /nope/);
-    assert.equal(db.rowCount('sessions'), 3);
-    assert.equal(db.rowCount('sets'), 4);
-  });
-});
+// Deleting (impact, cascade, undo) moved to tests/unit/slice4.test.mjs with js/rows.js.
 
 // Optional form fields: left empty they save NULL; required ones still block.
 import { validateSpec as vs2 } from '../../js/spec.js';

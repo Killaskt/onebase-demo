@@ -165,7 +165,53 @@ export const trainingLog = {
   ],
 };
 
+// The marketplace copy of Training Log asks for `delete` access (its edit lists can delete rows).
+// The exported trainingLog stays as it is: the agent prompt embeds it, and 1a changes no prompt.
+const trainingLogInstall = { ...trainingLog, needs: trainingLog.needs.map((n) => ({ ...n, access: 'delete' })) };
+
 // Marketplace listing. `spec` present means it really installs; otherwise it is a placeholder.
+// 0.4.0 preview: exercise cards built only from the new base blocks (collection, card, line,
+// stepper, toggle, action). Marketplace only, so the cards can be tried before the agent learns
+// them in Phase 1b.
+export const workoutCards = {
+  name: 'Workout Cards', icon: '🏋️', color: '#2b8a3e', minVersion: '0.4.0',
+  description: 'Preview of 0.4.0: one card per exercise, sets with steppers and a done check.',
+  needs: [
+    { slot: 'workouts', label: 'Workouts', access: 'delete', flow: { start: 'started_at', end: 'ended_at', screen: 'active' },
+      columns: [{ key: 'started_at', kind: 'datetime', label: 'Started' }, { key: 'ended_at', kind: 'datetime', label: 'Ended' }] },
+    { slot: 'exercises', label: 'Exercises', access: 'delete',
+      columns: [{ key: 'workout', kind: 'ref', to: 'workouts' }, { key: 'name', kind: 'text', label: 'Exercise' }, { key: 'done_at', kind: 'datetime', label: 'Done' }] },
+    { slot: 'sets', label: 'Sets', access: 'delete',
+      columns: [{ key: 'exercise', kind: 'ref', to: 'exercises' }, { key: 'reps', kind: 'number', label: 'Reps' }, { key: 'weight', kind: 'number', label: 'Weight' }, { key: 'done', kind: 'boolean', label: 'Done' }, { key: 'at', kind: 'datetime', label: 'Time' }] },
+  ],
+  screens: [
+    { id: 'home', title: 'Workouts', blocks: [
+      { type: 'button', label: 'Start workout', action: 'start', slot: 'workouts', style: 'primary' },
+      { type: 'list', slot: 'workouts', title: 'Past workouts', edit: true, cols: { title: 'started_at', value: 'ended_at' }, sort: { col: 'started_at', dir: 'desc' }, limit: 20 },
+    ] },
+    { id: 'active', title: 'Workout', blocks: [
+      { type: 'card', title: 'Workout', subtitle: 'In progress', layout: 'row', children: [
+        { type: 'action', label: 'Finish workout', op: 'finish', target: 'workouts', style: 'primary' },
+      ] },
+      { type: 'form', slot: 'exercises', scope: 'open', title: 'Add an exercise', submit: 'Add exercise', fields: [
+        { col: 'name', label: 'Exercise', placeholder: 'Bench press', suggest: true },
+      ] },
+      { type: 'collection', slot: 'exercises', scope: 'open', title: 'Exercises', empty: 'No exercises yet. Add one above.',
+        template: { type: 'card', title: '$row.name', badge: '$row.done_at', layout: 'column', children: [
+          { type: 'collection', slot: 'sets', scope: 'parent', sort: { col: 'at', dir: 'asc' }, empty: 'No sets yet',
+            template: { type: 'line', children: [
+              { type: 'stepper', col: 'weight', label: 'kg', step: 2.5, min: 0, max: 999 },
+              { type: 'stepper', col: 'reps', label: 'reps', step: 1, min: 0, max: 99 },
+              { type: 'toggle', col: 'done' },
+            ] } },
+          { type: 'action', label: '+ Set', op: 'insert', target: 'sets', set: { exercise: '$parent', reps: 8, weight: 20, done: 0, at: '$now' }, style: 'secondary' },
+          { type: 'action', label: 'Done', op: 'stamp', target: 'row', cols: ['done_at'], style: 'secondary' },
+          { type: 'action', label: 'Remove', op: 'delete', target: 'row', style: 'link' },
+        ] } },
+    ] },
+  ],
+};
+
 export const CATALOG = [
   {
     key: 'bowling', spec: bowlingScorer,
@@ -189,10 +235,17 @@ export const CATALOG = [
     ],
   },
   {
-    key: 'training', spec: trainingLog, preinstall: false, // marketplace only: a fresh install keeps just the first three
+    key: 'training', spec: trainingLogInstall, preinstall: false, // marketplace only: a fresh install keeps just the first three
     chat: [
       { role: 'user', text: 'Build me a workout tracker: log sets with exercise, reps and weight, and show my progress.' },
       { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen where you log each set, and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },
+    ],
+  },
+  {
+    key: 'workout-cards', spec: workoutCards, preinstall: false,
+    chat: [
+      { role: 'user', text: 'Show each exercise in my workout as a card: add sets, change reps and weight, tick sets done, and remove an exercise as a unit.' },
+      { role: 'agent', text: 'Built Workout Cards (a 0.4.0 preview, written by hand while the agent learns the new pieces). Start a workout, add exercises, and each one gets a card with its sets.' },
     ],
   },
   ...GALLERY,

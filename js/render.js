@@ -1,6 +1,6 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
-import { query, run, batch, qi } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, DATE_KINDS, FILTER_PERIODS } from './spec.js';
+import { query, run, qi } from './db.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -32,7 +32,10 @@ function fmtNum(v, format, decimals) {
   if (Number.isInteger(n) && !decimals) return n.toLocaleString('en-US');
   return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
+// A boolean shows as a check mark, or nothing.
+const isTrue = (v) => v === true || v === 1 || v === '1' || (typeof v === 'string' && v.toLowerCase() === 'true');
 function fmt(v, meta, opts = {}) {
+  if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
   if (meta && meta.kind === 'date') return fmtDate(v);
   if (meta && meta.kind === 'datetime') return fmtDateTime(v);
@@ -90,7 +93,7 @@ export function activeFlow(iface, now = new Date()) {
 function writable(iface, slot) {
   const b = iface.bindings[slot];
   if (!b) throw new Error(`No table bound to "${slot}"`);
-  if (b.access !== 'write') throw new Error('This interface only has read access to that table.');
+  if (!canWrite(b.access)) throw new Error('This interface only has read access to that table.');
   return b;
 }
 
@@ -232,6 +235,11 @@ function lastRowOf(b, h) {
   } catch { return null; }
 }
 const fmtStep = (n) => String(Number(n));
+// A yes/no field: a hidden input carries the value (0 or 1); the switch button flips it (data-act="bool-toggle").
+export function switchRow(name, label, on) {
+  return `<div class="row field switch-field"><span class="field-label">${esc(label)}</span><input type="hidden" name="${esc(name)}" value="${on ? 1 : 0}">
+    <button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" data-act="bool-toggle"><i></i></button></div>`;
+}
 
 function formBlock(b, ref, h, ctx) {
   const dl = ref.replace(/\./g, '-');
@@ -258,6 +266,9 @@ function formBlock(b, ref, h, ctx) {
     const name = esc(f.col);
     const req = f.optional === true ? '' : 'required';
     let input;
+    if (meta.kind === 'boolean') {
+      return switchRow(f.col, f.label || colLabel(meta), false);
+    }
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
@@ -485,6 +496,320 @@ function buttonBlock(b, group) {
   return `<section class="block"><button class="btn ${style === 'primary' ? 'primary ' : ''}wide" ${attrs}>${esc(b.label)}</button></section>`;
 }
 
+// ---- section 6: collections, templates (card, line), row controls and actions ----
+// Tokens: $row and $row.col (the enclosing template row), $parent (the enclosing row of the slot a ref points
+// to), $open (that slot's open flow row), $now. Every query is parameterised and every identifier comes
+// from bindings through qi(); nothing in a spec is executed.
+
+// Counts the queries collections run (tests read it to check one query per nesting level).
+// A test may set collectionStats.log = [] to capture each statement with its parameters.
+export const collectionStats = { queries: 0, log: null };
+const cq = (sql, params) => { collectionStats.queries++; if (collectionStats.log) collectionStats.log.push({ sql, params }); return query(sql, params); };
+
+const ymdNow = () => { const d = currentNow(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const nowStamp = () => nowIso(currentNow());
+
+// The row behind an env entry { slot, id, values? }: its spec-keyed values, loaded once.
+function rowValues(iface, r) {
+  if (r.values) return r.values;
+  const h = helpers(iface);
+  const need = h.need(r.slot);
+  const sel = need.columns.map((c) => `${h.C(r.slot, c.key)} AS ${qi(c.key)}`).join(', ');
+  r.values = query(`SELECT ${sel} FROM ${h.T(r.slot)} WHERE rowid = ?`, [r.id])[0] || {};
+  return r.values;
+}
+
+// Resolve one token. env = { iface, rows: [{ slot, id, values? }] } (outermost row first); col is the
+// need column the value is for (its kind and ref target matter). undefined = unresolvable.
+export function resolveToken(tok, env, col = null) {
+  const rows = env.rows || [];
+  const last = rows[rows.length - 1];
+  if (tok === '$now') return col && col.kind === 'date' ? ymdNow() : nowStamp();
+  if (tok === '$row') return last && (!col || !col.to || col.to === last.slot) ? last.id : undefined;
+  if (tok === '$parent') {
+    if (!col || !col.to) return undefined;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].slot === col.to) return rows[i].id;
+    return undefined;
+  }
+  if (tok === '$open') {
+    if (!col || !col.to) return undefined;
+    try { const f = openFlow(env.iface, col.to); return f ? f.id : undefined; } catch { return undefined; }
+  }
+  const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(String(tok));
+  if (m && last) { const v = rowValues(env.iface, last)[m[1]]; return v === undefined ? undefined : v; }
+  return undefined;
+}
+
+// Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
+function nodeText(v, h, rc, ctx) {
+  if (v == null || v === '') return '';
+  if (!isTokenLike(v)) return String(v);
+  if (v === '$now') return fmtDateTime(nowStamp());
+  const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
+  const row = rc[rc.length - 1];
+  if (!m || !row) return '';
+  const val = row.values[m[1]];
+  if (val === null || val === undefined || val === '') return '';
+  return fmt(val, h.meta(row.slot, m[1]));
+}
+
+// -- loading rows: one query per collection level --
+function loadCollection(n, h, ctx, parentIds, enclosing) {
+  const slot = n.slot;
+  const need = h.need(slot);
+  const limit = Math.min(Math.max(Number(n.limit) || COLLECTION_DEFAULT_LIMIT, 1), COLLECTION_MAX_LIMIT);
+  const sel = ['rowid AS "__rid"', ...need.columns.map((c) => `${h.C(slot, c.key)} AS ${qi(c.key)}`)].join(', ');
+  const conds = [];
+  const params = [];
+  const sc = n.scope === 'parent' ? scopeOf(ctx.iface.spec, n, ctx.screenId, enclosing) : null;
+  if (n.scope === 'parent' && !sc) return new Map();
+  if (n.scope && n.scope !== 'parent') {
+    const c = scopeCond(n, h, ctx);
+    if (c) { conds.push(c.sql); params.push(...c.params); }
+  }
+  for (const c of extraConds(n, h, ctx)) { conds.push(c.sql); params.push(...c.params); }
+  const order = n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC';
+  const toRow = (r) => { const { __rid, __n, ...values } = r; return { id: Number(__rid), values }; };
+  const out = new Map();
+  if (sc) {
+    const ids = [...new Set((parentIds || []).map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+    if (!ids.length) return out;
+    const refC = h.C(slot, sc.ref);
+    conds.unshift(`${refC} IN (${ids.map(() => '?').join(', ')})`);
+    params.unshift(...ids);
+    const rows = cq(`SELECT * FROM (SELECT ${sel}, ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${order}) AS "__n" FROM ${h.T(slot)} WHERE ${conds.join(' AND ')}) WHERE "__n" <= ? ORDER BY "__n"`, [...params, limit]);
+    for (const r of rows) {
+      const key = String(r[sc.ref]);
+      if (!out.has(key)) out.set(key, []);
+      out.get(key).push(toRow(r));
+    }
+    return out;
+  }
+  const rows = cq(`SELECT ${sel} FROM ${h.T(slot)} ${andWhere(conds)} ORDER BY ${order} LIMIT ?`, [...params, limit]);
+  out.set('*', rows.map(toRow));
+  return out;
+}
+// Fetch every nested collection of a template for all rows of this level at once, then go one level down.
+function prefetch(tpl, rows, slot, h, ctx, cache) {
+  const found = [];
+  (function walk(x) { if (!x || typeof x !== 'object') return; if (x.type === 'collection') { found.push(x); return; } (x.children || []).forEach(walk); })(tpl);
+  for (const c of found) {
+    if (cache.has(c)) continue;
+    const m = loadCollection(c, h, ctx, rows.map((r) => r.id), slot);
+    cache.set(c, m);
+    prefetch(c.template, [...m.values()].flat(), c.slot, h, ctx, cache);
+  }
+}
+
+// -- markup --
+const SVG_MINUS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>';
+const SVG_PLUS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const SVG_CHECK = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const fmtVal = (n) => String(Math.round(Number(n) * 1000) / 1000);
+
+function addrAttrs(addr, rc) {
+  const rows = rc.map((r) => r.id).join(',');
+  return `data-node="${esc(addr)}" data-rows="${esc(rows)}" data-ctl="${esc(`${addr}|${rows}`)}"`;
+}
+
+function toggleHtml(n, addr, h, rc) {
+  const row = rc[rc.length - 1];
+  const meta = h.meta(row.slot, n.col);
+  const on = isTrue(row.values[n.col]);
+  const label = n.label || colLabel(meta);
+  return `<button type="button" class="tcheck ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="row-toggle" ${addrAttrs(addr, rc)}>${SVG_CHECK}</button>`;
+}
+function stepperHtml(n, addr, h, rc) {
+  const row = rc[rc.length - 1];
+  const meta = h.meta(row.slot, n.col);
+  const label = n.label || colLabel(meta);
+  const step = n.step != null ? Number(n.step) : 1;
+  const raw = row.values[n.col];
+  const cur = raw === null || raw === undefined || raw === '' ? null : Number(raw);
+  const lo = n.min != null && cur !== null && cur <= n.min;
+  const hi = n.max != null && cur !== null && cur >= n.max;
+  const btn = (dir, off, svg) => `<button type="button" class="step" data-act="row-step" data-dir="${dir}" ${addrAttrs(addr, rc).replace('data-ctl="', `data-ctl="${dir > 0 ? '+' : '-'}`)} aria-label="${esc(label)} ${dir > 0 ? 'up' : 'down'} by ${esc(fmtVal(step))}" ${off ? 'disabled' : ''}>${svg}</button>`;
+  return `<div class="stepper compact" role="group" aria-label="${esc(label)}">${btn(-1, lo, SVG_MINUS)}<span class="step-val mono">${cur === null ? '—' : esc(fmtVal(cur))}${n.label ? `<small class="step-unit">${esc(n.label)}</small>` : ''}</span>${btn(1, hi, SVG_PLUS)}</div>`;
+}
+function actionHtml(n, addr, rc, screenLevel = false) {
+  const style = n.style || 'secondary';
+  const cls = screenLevel ? `btn ${style === 'primary' ? 'primary ' : ''}${style === 'link' ? 'link-btn ' : ''}wide` : `tact ${style}`;
+  return `<button type="button" class="${cls}" data-op="${esc(n.op)}" data-act="row-action" ${addrAttrs(addr, rc)}>${esc(n.label)}</button>`;
+}
+
+function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
+  let m = cache.get(n);
+  if (!m) {
+    m = loadCollection(n, h, ctx, null, null);
+    cache.set(n, m);
+    prefetch(n.template, [...m.values()].flat(), n.slot, h, ctx, cache);
+  }
+  const parent = rc[rc.length - 1];
+  const rows = n.scope === 'parent' ? (parent ? m.get(String(parent.id)) : null) || [] : m.get('*') || [];
+  const kind = n.template.type;
+  const title = n.title ? `<h3 class="block-title">${esc(n.title)}</h3>` : '';
+  if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(n.empty || 'Nothing here yet.')}</p></div>`;
+  const items = rows.map((r) => templateHtml(n.template, `${addr}/t`, h, ctx, [...rc, { slot: n.slot, id: r.id, values: r.values }], cache)).join('');
+  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}" data-coll="${esc(addr)}">${title}${items}</div>`;
+}
+
+function childHtml(c, addr, h, ctx, rc, cache) {
+  if (c.type === 'toggle') return toggleHtml(c, addr, h, rc);
+  if (c.type === 'stepper') return stepperHtml(c, addr, h, rc);
+  if (c.type === 'action') return actionHtml(c, addr, rc);
+  if (c.type === 'collection') return collectionHtml(c, addr, h, ctx, rc, cache, true);
+  return templateHtml(c, addr, h, ctx, rc, cache);
+}
+
+// A card or a line. rc is the chain of enclosing rows (empty for a standalone card).
+function templateHtml(t, addr, h, ctx, rc, cache) {
+  const txt = (v) => nodeText(v, h, rc, ctx);
+  const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? txt(t.badge) : '';
+  const kids = t.children || [];
+  if (t.type === 'line') {
+    const ctl = kids.map((c, i) => childHtml(c, `${addr}/${i}`, h, ctx, rc, cache)).join('');
+    return `<div class="tline"><span class="item-main">${title ? `<span class="item-title">${esc(title)}</span>` : ''}${sub ? `<span class="item-sub">${esc(sub)}</span>` : ''}</span>${value ? `<span class="item-value">${esc(value)}</span>` : ''}${ctl ? `<span class="tline-ctl">${ctl}</span>` : ''}</div>`;
+  }
+  // Consecutive actions share one row of buttons.
+  const parts = [];
+  kids.forEach((c, i) => {
+    const html = childHtml(c, `${addr}/${i}`, h, ctx, rc, cache);
+    if (c.type === 'action' && parts.length && parts[parts.length - 1].acts) parts[parts.length - 1].html += html;
+    else parts.push(c.type === 'action' ? { acts: true, html } : { html });
+  });
+  const body = parts.map((p) => (p.acts ? `<div class="tacts">${p.html}</div>` : p.html)).join('');
+  const head = title || sub || value || badge
+    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${esc(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${esc(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge">${esc(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${esc(value)}</span>` : ''}</header>`
+    : '';
+  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}">${head}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
+}
+
+function collectionBlock(b, ref, h, ctx) {
+  return `<section class="block">${collectionHtml(b, ref, h, ctx, [], new Map(), false)}</section>`;
+}
+function cardBlock(b, ref, h, ctx) {
+  return `<section class="block">${templateHtml(b, ref, h, ctx, [], new Map())}</section>`;
+}
+function actionBlock(b, ref) {
+  return `<section class="block">${actionHtml(b, ref, [], true)}</section>`;
+}
+
+// -- running controls and actions. addr + row ids come from the rendered markup; the spec is looked up again,
+// the rows are checked to exist, and every write is a parameterised statement over bound identifiers. --
+function resolveRowNode(iface, addr, rowIds) {
+  const r = nodeAt(iface.spec, addr);
+  if (!r) throw new Error('That control is no longer on this screen.');
+  const ids = Array.isArray(rowIds) ? rowIds.map(Number) : String(rowIds || '').split(',').filter(Boolean).map(Number);
+  if (ids.length !== r.slots.length || ids.some((x) => !validId(x))) throw new Error('That row no longer exists.');
+  const h = helpers(iface);
+  const rows = r.slots.map((slot, i) => ({ slot, id: ids[i] }));
+  for (const row of rows) if (!query(`SELECT 1 AS x FROM ${h.T(row.slot)} WHERE rowid = ?`, [row.id]).length) throw new Error('That row no longer exists.');
+  return { node: r.node, rows, h };
+}
+
+// Flip a boolean column of the enclosing row.
+export function toggleRowCol(iface, addr, rowIds) {
+  const { node, rows, h } = resolveRowNode(iface, addr, rowIds);
+  if (node.type !== 'toggle') throw new Error('Not a toggle.');
+  const row = rows[rows.length - 1];
+  const b = writable(iface, row.slot);
+  const cur = query(`SELECT ${h.C(row.slot, node.col)} AS v FROM ${h.T(row.slot)} WHERE rowid = ?`, [row.id])[0].v;
+  const next = isTrue(cur) ? 0 : 1;
+  run(`UPDATE ${h.T(row.slot)} SET ${h.C(row.slot, node.col)} = ? WHERE rowid = ?`, [next, row.id]);
+  return { table: b.table, value: next };
+}
+// Nudge a number column of the enclosing row by dir * step, kept within min and max.
+export function stepRowCol(iface, addr, rowIds, dir) {
+  const { node, rows, h } = resolveRowNode(iface, addr, rowIds);
+  if (node.type !== 'stepper') throw new Error('Not a stepper.');
+  const row = rows[rows.length - 1];
+  const b = writable(iface, row.slot);
+  const cur = query(`SELECT ${h.C(row.slot, node.col)} AS v FROM ${h.T(row.slot)} WHERE rowid = ?`, [row.id])[0].v;
+  const step = node.step != null ? Number(node.step) : 1;
+  const num = cur === null || cur === undefined || cur === '' ? NaN : Number(cur);
+  let v = (Number.isFinite(num) ? num : (node.min != null ? Number(node.min) : 0)) + (Number(dir) < 0 ? -step : step);
+  if (node.min != null && v < node.min) v = Number(node.min);
+  if (node.max != null && v > node.max) v = Number(node.max);
+  v = Math.round(v * 1000) / 1000;
+  if (Number.isFinite(num) && v === num) return { table: b.table, value: v, changed: false };
+  run(`UPDATE ${h.T(row.slot)} SET ${h.C(row.slot, node.col)} = ? WHERE rowid = ?`, [v, row.id]);
+  return { table: b.table, value: v, changed: true };
+}
+
+const lcfirst = (s) => String(s).charAt(0).toLowerCase() + String(s).slice(1);
+function coerceLiteral(meta, v) {
+  if (v === null || v === undefined) return null;
+  if (meta.kind === 'boolean') return isTrue(v) ? 1 : 0;
+  if (meta.kind === 'number') return Number(v);
+  return v;
+}
+
+// Run an action. insert, stamp and finish write here; delete is only resolved (the app confirms it, then
+// uses js/rows.js). Returns { op, table, ... }. Throws Errors with a message fit to show.
+export function runNodeAction(iface, addr, rowIds) {
+  const { node, rows, h } = resolveRowNode(iface, addr, rowIds);
+  if (node.type !== 'action') throw new Error('Not an action.');
+  const env = { iface, rows };
+  const last = rows[rows.length - 1];
+  if (node.op === 'delete') {
+    if (!last) throw new Error('There is no row to delete here.');
+    return { op: 'delete', slot: last.slot, id: last.id, confirm: node.confirm === true, label: node.label };
+  }
+  if (node.op === 'stamp') {
+    if (!last) throw new Error('There is no row to stamp here.');
+    const b = writable(iface, last.slot);
+    const cols = (node.cols || []).filter((k) => b.columns[k]);
+    if (!cols.length) throw new Error('Nothing to stamp.');
+    const now = nowStamp();
+    run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map(() => now), last.id]);
+    return { op: 'stamp', table: b.table };
+  }
+  if (node.op === 'finish') {
+    if (node.target === 'row') {
+      if (!last) throw new Error('There is no row to finish here.');
+      const need = needOf(iface.spec, last.slot);
+      const b = writable(iface, last.slot);
+      if (!need || !need.flow) throw new Error('That has nothing to finish.');
+      const e = h.C(last.slot, need.flow.end);
+      run(`UPDATE ${h.T(last.slot)} SET ${e} = ? WHERE rowid = ? AND ${e} IS NULL`, [nowStamp(), last.id]);
+      return { op: 'finish', table: b.table, slot: last.slot };
+    }
+    const r = finishFlow(iface, node.target);
+    return { op: 'finish', table: r ? r.table : h.table(node.target), slot: node.target, none: !r };
+  }
+  if (node.op === 'insert') {
+    const need = needOf(iface.spec, node.target);
+    const b = writable(iface, node.target);
+    const cols = [];
+    const vals = [];
+    for (const [key, raw] of Object.entries(node.set || {})) {
+      const meta = need && need.columns.find((c) => c.key === key);
+      if (!meta || !b.columns[key]) throw new Error(`Column "${key}" isn't bound.`);
+      let v;
+      if (isTokenLike(raw)) {
+        v = resolveToken(raw, env, meta);
+        if (v === undefined || v === null) {
+          if (meta.optional !== true) {
+            throw new Error(raw === '$open' ? `Nothing is open to add this to. Start ${lcfirst((needOf(iface.spec, meta.to) || {}).label || 'one')} first.` : `Couldn't add: ${meta.label || colLabel(meta)} isn't available here.`);
+          }
+          v = null;
+        }
+      } else v = coerceLiteral(meta, raw);
+      cols.push(h.C(node.target, key));
+      vals.push(v);
+    }
+    try {
+      if (cols.length) run(`INSERT INTO ${h.T(node.target)} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals);
+      else run(`INSERT INTO ${h.T(node.target)} DEFAULT VALUES`);
+    } catch (e) {
+      if (/NOT NULL/i.test(String(e && e.message))) throw new Error(`Couldn't add: a required value is missing (${String(e.message).replace(/^.*: /, '')}).`);
+      throw e;
+    }
+    return { op: 'insert', table: b.table, slot: node.target };
+  }
+  throw new Error('Unknown action.');
+}
+
 // The screen split in two: `main` scrolls; `dock` is the logging form of an open flow, which the
 // shell pins to the bottom of the screen (thumb reach). Empty when the screen has none.
 export function renderScreenParts(iface, screenId, opts = {}) {
@@ -508,6 +833,9 @@ export function renderScreenParts(iface, screenId, opts = {}) {
       else if (b.type === 'chart') out.push(chartBlock(b, h, ctx));
       else if (b.type === 'list') out.push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
       else if (b.type === 'button') out.push(buttonBlock(b));
+      else if (b.type === 'collection') out.push(collectionBlock(b, ref, h, ctx));
+      else if (b.type === 'card') out.push(cardBlock(b, ref, h, ctx));
+      else if (b.type === 'action') out.push(actionBlock(b, ref));
       else if (b.type === 'note') out.push(`<section class="block"><p class="note-block">${esc(b.text)}</p></section>`);
     } catch (e) {
       console.error(e);
@@ -533,7 +861,7 @@ export function submitForm(iface, ref, formData, ctx = {}) {
   const b = blockAt(iface.spec, ref);
   const h = helpers(iface);
   if (!b || b.type !== 'form') throw new Error('Not a form');
-  if (iface.bindings[b.slot].access !== 'write') throw new Error('This interface only has read access to that table.');
+  if (!canWrite(iface.bindings[b.slot].access)) throw new Error('This interface only has read access to that table.');
   const cols = [];
   const vals = [];
   const screenId = String(ref).split('.')[0];
@@ -545,6 +873,7 @@ export function submitForm(iface, ref, formData, ctx = {}) {
   for (const f of b.fields) {
     const meta = h.meta(b.slot, f.col);
     if (meta.kind === 'ref') continue;
+    if (meta.kind === 'boolean') { cols.push(h.C(b.slot, f.col)); vals.push(isTrue(String(formData.get(f.col) ?? '').trim()) ? 1 : 0); continue; }
     let v = String(formData.get(f.col) ?? '').trim();
     if (v === '') {
       if (f.optional !== true) throw new Error(`${f.label || colLabel(meta)} is required.`);
@@ -577,7 +906,8 @@ export function editFields(iface, slot, id) {
   const fields = h.need(slot).columns.filter((c) => c.kind !== 'ref').map((c) => {
     const raw = row[iface.bindings[slot].columns[c.key]];
     let value = raw === null || raw === undefined ? '' : String(raw);
-    if (c.kind === 'date') value = value.slice(0, 10);
+    if (c.kind === 'boolean') value = isTrue(raw) ? '1' : '0';
+    else if (c.kind === 'date') value = value.slice(0, 10);
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
     return { key: c.key, label: c.label || colLabel(c), kind: c.kind, value };
   });
@@ -594,7 +924,8 @@ export function updateRow(iface, slot, id, formData) {
   for (const c of h.need(slot).columns) {
     if (c.kind === 'ref') continue;
     let v = String(formData.get(c.key) ?? '').trim();
-    if (v === '') v = null;
+    if (c.kind === 'boolean') v = isTrue(v) ? 1 : 0;
+    else if (v === '') v = null;
     else if (c.kind === 'number') {
       v = Number(v);
       if (!Number.isFinite(v)) throw new Error(`${c.label || colLabel(c)} must be a number.`);
@@ -607,33 +938,4 @@ export function updateRow(iface, slot, id, formData) {
   return { table: h.table(slot) };
 }
 
-// Rows of other slots of this interface that point at this row (their ref column = id). Only these go with it.
-export function deleteImpact(iface, slot, id) {
-  const linked = [];
-  for (const n of iface.spec.needs) {
-    if (n.slot === slot) continue;
-    const b = iface.bindings[n.slot];
-    if (!b) continue;
-    for (const c of n.columns) {
-      if (c.kind !== 'ref' || c.to !== slot || !b.columns[c.key]) continue;
-      const count = query(`SELECT COUNT(*) AS n FROM ${qi(b.table)} WHERE ${qi(b.columns[c.key])} = ?`, [Number(id)])[0].n;
-      linked.push({ slot: n.slot, table: b.table, label: n.label || n.slot, col: c.key, count, writable: b.access === 'write' });
-    }
-  }
-  return { linked, total: linked.reduce((t, l) => t + l.count, 0), blocked: linked.some((l) => l.count > 0 && !l.writable) };
-}
-
-// Delete a row and the rows linked to it, in one transaction. Only runs with confirm: true (the sheet's confirmed Delete).
-export function deleteRow(iface, slot, id, opts = {}) {
-  if (opts.confirm !== true) throw new Error('Deleting needs confirmation.');
-  const h = helpers(iface);
-  writable(iface, slot);
-  if (!validId(id) || !query(`SELECT 1 AS x FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]).length) throw new Error('That row no longer exists.');
-  const impact = deleteImpact(iface, slot, id);
-  if (impact.blocked) throw new Error('This also deletes rows this interface can only read, so nothing was deleted.');
-  batch((exec) => {
-    for (const l of impact.linked) if (l.count) exec(`DELETE FROM ${qi(l.table)} WHERE ${qi(iface.bindings[l.slot].columns[l.col])} = ?`, [Number(id)]);
-    exec(`DELETE FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]);
-  });
-  return { table: h.table(slot), linked: impact.linked.filter((l) => l.count) };
-}
+// Deleting lives in js/rows.js (deleteImpact, deleteRows, restoreRows).

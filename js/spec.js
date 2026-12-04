@@ -1,8 +1,44 @@
 // The declarative interface spec: what is allowed in it, and how its data
 // needs are matched against the user's tables.
 import { columns, userTables, validIdent } from './db.js';
+import { VERSION } from './version.js';
 
-export const KINDS = ['date', 'datetime', 'number', 'text', 'ref'];
+export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean'];
+// Need access levels. 'write' adds and changes rows; 'delete' adds, changes and deletes (it includes write).
+export const ACCESS_LEVELS = ['read', 'write', 'delete'];
+const ACCESS_RANK = { read: 0, write: 1, delete: 2 };
+export const accessRank = (a) => (a in ACCESS_RANK ? ACCESS_RANK[a] : -1);
+export const canWrite = (access) => accessRank(access) >= 1;
+export const canDelete = (access) => access === 'delete';
+// Does a binding with access `have` cover a need that asks for `want`?
+export const accessCovers = (have, want) => accessRank(have) >= accessRank(want) && accessRank(want) >= 0;
+
+// ---- versions: a spec may say which OneBase it needs ("minVersion": "0.4.0") ----
+const SEMVER = /^(\d{1,4})\.(\d{1,5})\.(\d{1,6})$/;
+export const isVersion = (v) => typeof v === 'string' && SEMVER.test(v);
+// -1, 0 or 1; null when either is not a plain 0.x.y style version.
+export function compareVersions(a, b) {
+  const x = SEMVER.exec(String(a));
+  const y = SEMVER.exec(String(b));
+  if (!x || !y) return null;
+  for (let i = 1; i <= 3; i++) { const d = Number(x[i]) - Number(y[i]); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+// Can this OneBase (js/version.js) run a spec with this minVersion?
+export const versionOk = (minVersion) => minVersion == null || (isVersion(minVersion) && compareVersions(minVersion, VERSION) <= 0);
+
+// Why a stored spec can't be opened by this build. null means it can.
+//   { kind: 'newer' }   its minVersion is above VERSION
+//   { kind: 'invalid' } it fails validation (for example it uses a kind or block this build doesn't know)
+// The caller shows the "needs a newer OneBase" screen for both and never rewrites the spec.
+export function openProblem(spec) {
+  if (spec && typeof spec === 'object' && spec.minVersion != null) {
+    if (!isVersion(spec.minVersion)) return { kind: 'invalid', errors: ['minVersion must look like 0.4.0.'] };
+    if (compareVersions(spec.minVersion, VERSION) > 0) return { kind: 'newer', errors: [`Needs OneBase ${spec.minVersion} or newer.`] };
+  }
+  const errors = validateSpec(spec);
+  return errors.length ? { kind: 'invalid', errors } : null;
+}
 export const FLOW_ACTIONS = ['start', 'finish'];
 export const SCOPES = ['open', 'row'];
 export const SCOPED_BLOCKS = ['form', 'list', 'stats'];
@@ -20,6 +56,43 @@ export const MAX_TABS = 5;
 export const BUTTON_STYLES = ['primary', 'secondary', 'link'];
 export const MAX_SCREENS = 8;
 export const MAX_BLOCKS_PER_SCREEN = 8;
+// Slice 4 (0.4.0) section 6: collections, templates (card, line), row controls and actions.
+// Only screen-level blocks count toward MAX_BLOCKS_PER_SCREEN; these caps cover everything nested.
+export const SCREEN_NODE_TYPES = [...BLOCK_TYPES, 'collection', 'card', 'action'];
+export const ACTION_OPS = ['insert', 'delete', 'stamp', 'finish'];
+export const CARD_LAYOUTS = ['column', 'row'];
+export const COLLECTION_SCOPES = ['open', 'row', 'parent'];
+export const SET_REF_TOKENS = ['$parent', '$open', '$row'];
+export const MAX_NEST_DEPTH = 3; // templates (card or line) inside templates
+export const MAX_CARD_CHILDREN = 6;
+export const MAX_LINE_CHILDREN = 3;
+export const MAX_NODES_PER_SCREEN = 60;
+export const COLLECTION_DEFAULT_LIMIT = 20;
+export const COLLECTION_MAX_LIMIT = 50;
+// A string that starts like a token ("$row.reps", "$now") is one; any other string is plain text.
+export const isTokenLike = (v) => typeof v === 'string' && /^\$[A-Za-z]/.test(v);
+// Every node of a block tree, the block itself included (collections count their template, templates their children).
+export function countNodes(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 16) return 1;
+  let n = 1;
+  if (node.template) n += countNodes(node.template, depth + 1);
+  if (Array.isArray(node.children)) for (const c of node.children) n += countNodes(c, depth + 1);
+  return n;
+}
+// Address of a nested node: "<screen>.<block>" then "/t" into a collection's template or "/<i>" into a child.
+// Returns the node and the slots of the rows enclosing it (one per collection passed through), or null.
+export function nodeAt(spec, addr) {
+  const [head, ...rest] = String(addr).split('/');
+  let node = blockAt(spec, head);
+  if (!node) return null;
+  const slots = [];
+  for (const seg of rest) {
+    if (node.type === 'collection' && seg === 't' && node.template) { slots.push(node.slot); node = node.template; }
+    else if ((node.type === 'card' || node.type === 'line') && /^\d+$/.test(seg) && Array.isArray(node.children) && node.children[Number(seg)]) node = node.children[Number(seg)];
+    else return null;
+  }
+  return { node, slots };
+}
 
 // ---- screens (shared contract: validator, renderer, app shell and agent all use these) ----
 // A spec has either top-level `blocks` (v1: one screen) or `screens` (v2), never both.
@@ -60,11 +133,16 @@ export function rowSlotsOf(spec, screenId) {
 //  { mode: 'open', ref, parent }   ref column of the block's slot -> parent slot (a flow slot): its open flow
 //  { mode: 'row', ref, parent }    ref column -> the slot of the row this screen was opened for
 //  { mode: 'row', same: true, parent }  the block's own slot is the row's slot: that one row
-export function scopeOf(spec, b, screenId) {
+//  { mode: 'parent', ref, parent }  (collections only) ref column -> `enclosing`, the slot of the template row around the block
+export function scopeOf(spec, b, screenId, enclosing = null) {
   if (!b || !b.scope) return null;
   const need = needOf(spec, b.slot);
   if (!need || !Array.isArray(need.columns)) return null;
   const refs = need.columns.filter((c) => c && c.kind === 'ref' && c.to);
+  if (b.scope === 'parent') {
+    const r = enclosing ? refs.find((c) => c.to === enclosing) : null;
+    return r ? { mode: 'parent', ref: r.key, parent: enclosing } : null;
+  }
   if (b.scope === 'open') {
     const r = refs.find((c) => { const t = needOf(spec, c.to); return t && t.flow; });
     return r ? { mode: 'open', ref: r.key, parent: r.to } : null;
@@ -81,7 +159,7 @@ export function scopeOf(spec, b, screenId) {
 export function kindsFit(want, have) {
   if (want === have) return true;
   if (DATE_KINDS.includes(want) && DATE_KINDS.includes(have)) return true;
-  return want === 'ref' && have === 'number';
+  return want === 'ref' && have === 'number'; // a boolean fits only a boolean column
 }
 
 // Returns a list of problems. Empty list means the spec is safe to render.
@@ -90,6 +168,10 @@ export function validateSpec(spec) {
   const isStr = (v) => typeof v === 'string' && v.trim().length > 0;
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return ['Spec must be a JSON object.'];
   if (!isStr(spec.name)) errs.push('name is required.');
+  if (spec.minVersion != null) {
+    if (!isVersion(spec.minVersion)) errs.push('minVersion must look like 0.4.0.');
+    else if (compareVersions(spec.minVersion, VERSION) > 0) errs.push(`This interface needs OneBase ${spec.minVersion} or newer (this is ${VERSION}).`);
+  }
   if (!Array.isArray(spec.needs) || spec.needs.length === 0) errs.push('needs must list at least one table slot.');
   const hasBlocks = spec.blocks !== undefined && spec.blocks !== null;
   const hasScreens = spec.screens !== undefined && spec.screens !== null;
@@ -104,14 +186,15 @@ export function validateSpec(spec) {
   for (const n of spec.needs) {
     if (!n || !validIdent(n.slot)) { errs.push('Each need requires a slot name (letters, digits, underscore).'); continue; }
     if (slots[n.slot]) errs.push(`Duplicate slot "${n.slot}".`);
-    if (!['read', 'write'].includes(n.access)) errs.push(`Slot "${n.slot}": access must be "read" or "write".`);
+    if (!ACCESS_LEVELS.includes(n.access)) errs.push(`Slot "${n.slot}": access must be "read", "write" or "delete".`);
     if (!Array.isArray(n.columns) || n.columns.length === 0) { errs.push(`Slot "${n.slot}": columns are required.`); continue; }
     const cols = {};
     const seenKeys = new Set();
     for (const c of n.columns) {
       if (!c || !validIdent(c.key)) { errs.push(`Slot "${n.slot}": each column needs a key.`); continue; }
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
-      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text or ref.`);
+      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean or ref.`);
+      if (c.optional != null && typeof c.optional !== 'boolean') errs.push(`Slot "${n.slot}", column "${c.key}": optional must be true or false.`);
       // SQLite column names are case-insensitive, so "miles" and "Miles" collide.
       const lower = c.key.toLowerCase();
       if (seenKeys.has(lower)) errs.push(`Slot "${n.slot}": duplicate column "${c.key}".`);
@@ -165,8 +248,217 @@ export function validateSpec(spec) {
     errs.push(`${at}: ${what} goes to unknown screen "${to}".`);
   };
 
+  const colFn = (s, slot, at) => (key, kinds, what) => {
+    const c = s.cols[key];
+    if (!c) { errs.push(`${at}: ${what} "${key}" is not a column of slot "${slot}".`); return null; }
+    if (kinds && !kinds.includes(c.kind)) errs.push(`${at}: ${what} "${key}" must be ${kinds.join(' or ')}.`);
+    return c;
+  };
+  // where and range: shared by lists, stats, charts and collections.
+  const checkWhereRange = (b, at, col) => {
+    if (b.where != null) {
+      if (!Array.isArray(b.where) || b.where.length > MAX_WHERE) errs.push(`${at}: where must list up to ${MAX_WHERE} conditions.`);
+      else {
+        for (const w of b.where) {
+          if (!w || typeof w !== 'object') { errs.push(`${at}: each where condition needs col, op and value.`); continue; }
+          const wc = col(w.col, null, 'where column');
+          if (!WHERE_OPS.includes(w.op)) errs.push(`${at}: where op must be one of ${WHERE_OPS.join(', ')}.`);
+          const numVal = typeof w.value === 'number' && Number.isFinite(w.value);
+          if (!numVal && typeof w.value !== 'string') errs.push(`${at}: where value must be a string or a number.`);
+          if (!wc) continue;
+          if (wc.kind === 'ref') errs.push(`${at}: where column "${w.col}" is a ref column.`);
+          if (wc.kind === 'boolean') {
+            if (!['eq', 'ne'].includes(w.op)) errs.push(`${at}: where op "${w.op}" doesn't apply to boolean column "${w.col}" (use eq or ne with 0 or 1).`);
+            if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: where value for boolean column "${w.col}" must be 0 or 1.`);
+            continue;
+          }
+          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && wc.kind === 'text') errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
+          if (wc.kind === 'number' && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for number column "${w.col}" must be a number.`);
+          if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
+          if (DATE_KINDS.includes(wc.kind) && numVal) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
+        }
+      }
+    }
+    if (b.range != null) {
+      if (typeof b.range !== 'object' || Array.isArray(b.range)) errs.push(`${at}: range needs col and period.`);
+      else {
+        col(b.range.col, ['date', 'datetime'], 'range column');
+        if (!PERIODS.includes(b.range.period)) errs.push(`${at}: range period must be one of ${PERIODS.join(', ')}.`);
+      }
+    }
+  };
+
+  // ---- section 6: collections, templates, row controls and actions ----
+  // env: { screenId, rows: [slots of the enclosing rows, outermost first], tdepth: templates around this node, level }
+  const CHILD_TYPES = { card: ['collection', 'card', 'line', 'toggle', 'stepper', 'action'], line: ['toggle', 'stepper', 'action'] };
+  const checkText = (v, what, at, env) => {
+    if (v == null) return;
+    if (typeof v !== 'string') { errs.push(`${at}: ${what} must be text or a token.`); return; }
+    if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
+    if (!isTokenLike(v)) return;
+    if (v === '$now') return;
+    const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
+    if (!m) { errs.push(`${at}: ${what} "${v}" isn't a known token (use $row.column or $now).`); return; }
+    const rs = env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
+    if (!rs) { errs.push(`${at}: ${what} "${v}" needs a row: put it inside a collection template.`); return; }
+    const c = rs.cols[m[1]];
+    if (!c) errs.push(`${at}: ${what} "${v}": "${m[1]}" is not a column of slot "${rs.need.slot}".`);
+    else if (c.kind === 'ref') errs.push(`${at}: ${what} "${v}" is a ref column; show a text or number column instead.`);
+  };
+  // One value of an action's `set`, for column `c` of the target slot.
+  const checkSetValue = (at, key, c, v, env) => {
+    const tok = isTokenLike(v);
+    if (c.kind === 'ref') {
+      if (!tok || !SET_REF_TOKENS.includes(v)) { errs.push(`${at}: ref column "${key}" accepts only ${SET_REF_TOKENS.join(', ')}, never a literal.`); return; }
+      if (v === '$parent' && !env.rows.includes(c.to)) errs.push(`${at}: "${key}": $parent needs an enclosing row of slot "${c.to}" (put the action inside a collection of "${c.to}").`);
+      if (v === '$row' && env.rows[env.rows.length - 1] !== c.to) errs.push(`${at}: "${key}": $row must be a row of slot "${c.to}".`);
+      if (v === '$open' && !(slots[c.to] && slots[c.to].need.flow)) errs.push(`${at}: "${key}": $open needs slot "${c.to}" to have a flow.`);
+      return;
+    }
+    if (tok) {
+      if (v === '$now') { if (!DATE_KINDS.includes(c.kind)) errs.push(`${at}: "${key}": $now only fits a date or datetime column.`); return; }
+      const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
+      const rs = m && env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
+      if (!m) errs.push(`${at}: "${key}": "${v}" isn't a known token (use $row.column or $now).`);
+      else if (!rs) errs.push(`${at}: "${key}": "${v}" needs an enclosing row.`);
+      else if (!rs.cols[m[1]]) errs.push(`${at}: "${key}": "${m[1]}" is not a column of slot "${rs.need.slot}".`);
+      else if (rs.cols[m[1]].kind === 'ref' || !(rs.cols[m[1]].kind === c.kind || (DATE_KINDS.includes(c.kind) && DATE_KINDS.includes(rs.cols[m[1]].kind)))) errs.push(`${at}: "${key}": "${v}" is not the same kind of value as "${key}".`);
+      return;
+    }
+    if (v === null) return;
+    const bad = (what) => errs.push(`${at}: "${key}" must be ${what}.`);
+    if (c.kind === 'number') { if (!(typeof v === 'number' && Number.isFinite(v))) bad('a number'); }
+    else if (c.kind === 'boolean') { if (!(v === 0 || v === 1 || v === true || v === false)) bad('0 or 1'); }
+    else if (c.kind === 'date') { if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) bad('a date like 2026-11-28 or $now'); }
+    else if (c.kind === 'datetime') { if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(v))) bad('a datetime or $now'); }
+    else if (!(typeof v === 'string' && v.length <= 500)) bad('text');
+  };
+  const rowSlotOf = (env, at, what) => {
+    if (!env.rows.length) { errs.push(`${at}: ${what} needs an enclosing row: put it inside a collection template.`); return null; }
+    return slots[env.rows[env.rows.length - 1]] || null;
+  };
+  const checkNode = (n, at, env) => {
+    if (!n || typeof n !== 'object' || Array.isArray(n)) { errs.push(`${at}: must be an object with a type.`); return; }
+    if (env.level > 16) { errs.push(`${at}: nested too deeply.`); return; }
+    const t = n.type;
+    if (t === 'collection') {
+      const s = slots[n.slot];
+      if (!s) { errs.push(`${at}: collection has unknown slot "${n.slot}".`); return; }
+      const col = colFn(s, n.slot, at);
+      if (n.title != null && typeof n.title !== 'string') errs.push(`${at}: title must be text.`);
+      if (n.scope != null) {
+        if (!COLLECTION_SCOPES.includes(n.scope)) errs.push(`${at}: collection scope must be open, row or parent.`);
+        else if (n.scope === 'parent') {
+          const enc = env.rows[env.rows.length - 1];
+          if (!enc) errs.push(`${at}: scope "parent" needs an enclosing card or line row (nest the collection inside a collection template).`);
+          else if (!scopeOf(spec, n, env.screenId, enc)) errs.push(`${at}: scope "parent" needs a ref column in slot "${n.slot}" that points to the enclosing row's slot "${enc}".`);
+        } else if (env.rows.length) errs.push(`${at}: scope "${n.scope}" isn't available inside a template row (use "parent").`);
+        else if (!scopeOf(spec, n, env.screenId)) {
+          errs.push(n.scope === 'open'
+            ? `${at}: scope "open" needs a ref column in slot "${n.slot}" that points to a slot with a flow.`
+            : `${at}: scope "row" needs a screen opened by a list (open), and slot "${n.slot}" must be that list's slot or have a ref column pointing to it.`);
+        }
+      }
+      checkWhereRange(n, at, col);
+      if (n.sort != null) {
+        if (typeof n.sort !== 'object' || Array.isArray(n.sort)) errs.push(`${at}: sort needs col and dir.`);
+        else {
+          col(n.sort.col, null, 'sort column');
+          if (!['asc', 'desc'].includes(n.sort.dir)) errs.push(`${at}: sort.dir must be asc or desc.`);
+        }
+      }
+      if (n.limit != null && !(Number.isInteger(n.limit) && n.limit > 0 && n.limit <= COLLECTION_MAX_LIMIT)) errs.push(`${at}: limit must be 1-${COLLECTION_MAX_LIMIT}.`);
+      if (n.empty != null && !(typeof n.empty === 'string' && n.empty.length <= 120)) errs.push(`${at}: empty must be short text.`);
+      if (!n.template || typeof n.template !== 'object' || !['card', 'line'].includes(n.template.type)) { errs.push(`${at}: a collection needs a template that is a card or a line.`); return; }
+      checkNode(n.template, `${at} › template`, { ...env, rows: [...env.rows, n.slot], level: env.level + 1 });
+      return;
+    }
+    if (t === 'card' || t === 'line') {
+      if (env.tdepth + 1 > MAX_NEST_DEPTH) { errs.push(`${at}: templates are nested more than ${MAX_NEST_DEPTH} levels deep.`); return; }
+      for (const k of t === 'card' ? ['title', 'subtitle', 'value', 'badge'] : ['title', 'subtitle', 'value']) checkText(n[k], k, at, env);
+      if (t === 'line' && n.badge != null) errs.push(`${at}: a line has no badge (use a card).`);
+      if (t === 'line' && n.layout != null) errs.push(`${at}: layout only applies to a card.`);
+      if (t === 'card' && n.layout != null && !CARD_LAYOUTS.includes(n.layout)) errs.push(`${at}: card layout must be column or row.`);
+      if (n.children != null && !Array.isArray(n.children)) { errs.push(`${at}: children must be a list.`); return; }
+      const kids = n.children || [];
+      const max = t === 'card' ? MAX_CARD_CHILDREN : MAX_LINE_CHILDREN;
+      if (kids.length > max) errs.push(`${at}: a ${t} holds at most ${max} children${t === 'line' ? ' (controls and actions only)' : ''}.`);
+      kids.forEach((c, i) => {
+        const cat = `${at} › child ${i + 1}`;
+        if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type)) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}".`); return; }
+        checkNode(c, cat, { ...env, tdepth: env.tdepth + 1, level: env.level + 1 });
+      });
+      return;
+    }
+    if (t === 'toggle' || t === 'stepper') {
+      const rs = rowSlotOf(env, at, t);
+      if (n.label != null && typeof n.label !== 'string') errs.push(`${at}: label must be text.`);
+      if (!rs) return;
+      const c = rs.cols[n.col];
+      if (!c) errs.push(`${at}: "${n.col}" is not a column of slot "${rs.need.slot}".`);
+      else if (t === 'toggle' && c.kind !== 'boolean') errs.push(`${at}: a toggle needs a boolean column, "${n.col}" is ${c.kind}.`);
+      else if (t === 'stepper' && c.kind !== 'number') errs.push(`${at}: a stepper needs a number column, "${n.col}" is ${c.kind}.`);
+      if (!canWrite(rs.need.access)) errs.push(`${at}: a ${t} needs write access on slot "${rs.need.slot}".`);
+      if (t === 'stepper') {
+        const num = (v) => typeof v === 'number' && Number.isFinite(v);
+        if (n.step != null && !(num(n.step) && n.step > 0)) errs.push(`${at}: step must be a number above 0.`);
+        for (const k of ['min', 'max']) if (n[k] != null && !num(n[k])) errs.push(`${at}: ${k} must be a number.`);
+        if (num(n.min) && num(n.max) && n.min > n.max) errs.push(`${at}: min is above max.`);
+      }
+      return;
+    }
+    if (t === 'action') {
+      if (!isStr(n.label) || n.label.length > 40) errs.push(`${at}: action needs a short label.`);
+      if (!ACTION_OPS.includes(n.op)) { errs.push(`${at}: action op must be one of ${ACTION_OPS.join(', ')}.`); return; }
+      if (n.style != null && !BUTTON_STYLES.includes(n.style)) errs.push(`${at}: action style must be one of ${BUTTON_STYLES.join(', ')}.`);
+      if (n.confirm != null && typeof n.confirm !== 'boolean') errs.push(`${at}: confirm must be true or false.`);
+      if (n.op === 'insert') {
+        const s = typeof n.target === 'string' ? slots[n.target] : null;
+        if (!s) { errs.push(`${at}: insert target "${n.target}" is not a slot of this interface.`); return; }
+        if (!canWrite(s.need.access)) errs.push(`${at}: insert needs write access on slot "${n.target}".`);
+        if (n.set != null && (typeof n.set !== 'object' || Array.isArray(n.set))) { errs.push(`${at}: set must be an object of column values.`); return; }
+        for (const [k, v] of Object.entries(n.set || {})) {
+          if (!s.cols[k]) errs.push(`${at}: set "${k}" is not a column of slot "${n.target}".`);
+          else checkSetValue(at, k, s.cols[k], v, env);
+        }
+        return;
+      }
+      if (n.op === 'finish' && n.target !== 'row') {
+        const fs = typeof n.target === 'string' ? slots[n.target] : null;
+        if (!fs) errs.push(`${at}: finish target must be "row" or a slot with a flow, "${n.target}" is unknown.`);
+        else {
+          if (!fs.need.flow) errs.push(`${at}: slot "${n.target}" has no flow to finish.`);
+          if (!canWrite(fs.need.access)) errs.push(`${at}: finish needs write access on slot "${n.target}".`);
+        }
+        return;
+      }
+      if (n.target !== 'row') { errs.push(`${at}: ${n.op} target must be "row".`); return; }
+      const rs = rowSlotOf(env, at, `${n.op} of "row"`);
+      if (!rs) return;
+      if (n.op === 'delete' && !canDelete(rs.need.access)) errs.push(`${at}: delete needs delete access on slot "${rs.need.slot}".`);
+      if (n.op === 'finish') {
+        if (!rs.need.flow) errs.push(`${at}: slot "${rs.need.slot}" has no flow to finish.`);
+        if (!canWrite(rs.need.access)) errs.push(`${at}: finish needs write access on slot "${rs.need.slot}".`);
+      }
+      if (n.op === 'stamp') {
+        if (!canWrite(rs.need.access)) errs.push(`${at}: stamp needs write access on slot "${rs.need.slot}".`);
+        if (!Array.isArray(n.cols) || n.cols.length < 1 || n.cols.length > 3) errs.push(`${at}: stamp needs cols: one to three datetime columns.`);
+        else for (const k of n.cols) {
+          const c = rs.cols[k];
+          if (!c) errs.push(`${at}: stamp column "${k}" is not a column of slot "${rs.need.slot}".`);
+          else if (c.kind !== 'datetime') errs.push(`${at}: stamp column "${k}" must be a datetime column.`);
+        }
+      }
+      return;
+    }
+    errs.push(`${at}: type must be one of collection, card, line, toggle, stepper, action here.`);
+  };
+
+
   const checkBlock = (b, at, screenId) => {
-    if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${BLOCK_TYPES.join(', ')}.`); return; }
+    if (b && ['line', 'toggle', 'stepper'].includes(b.type)) { errs.push(`${at}: ${b.type} only works inside a card or a collection template.`); return; }
+    if (b && ['collection', 'card', 'action'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
+    if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}.`); return; }
     if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
     if (b.open != null && b.type !== 'list') errs.push(`${at}: open only applies to a list.`);
     if (b.edit != null && b.type !== 'list') errs.push(`${at}: edit only applies to a list.`);
@@ -181,7 +473,7 @@ export function validateSpec(spec) {
         if (!fs) errs.push(`${at}: button action needs a slot with a flow, "${b.slot}" is unknown.`);
         else {
           if (!fs.need.flow) errs.push(`${at}: slot "${b.slot}" has no flow to ${b.action}.`);
-          if (fs.need.access !== 'write') errs.push(`${at}: a button action needs write access on slot "${b.slot}".`);
+          if (!canWrite(fs.need.access)) errs.push(`${at}: a button action needs write access on slot "${b.slot}".`);
         }
       } else target(at, 'button "to"', b.to);
       if (b.style != null && !BUTTON_STYLES.includes(b.style)) errs.push(`${at}: button style must be one of ${BUTTON_STYLES.join(', ')}.`);
@@ -189,12 +481,7 @@ export function validateSpec(spec) {
     }
     const s = slots[b.slot];
     if (!s) { errs.push(`${at}: unknown slot "${b.slot}".`); return; }
-    const col = (key, kinds, what) => {
-      const c = s.cols[key];
-      if (!c) { errs.push(`${at}: ${what} "${key}" is not a column of slot "${b.slot}".`); return null; }
-      if (kinds && !kinds.includes(c.kind)) errs.push(`${at}: ${what} "${key}" must be ${kinds.join(' or ')}.`);
-      return c;
-    };
+    const col = colFn(s, b.slot, at);
     if (b.scope != null && SCOPED_BLOCKS.includes(b.type)) {
       if (!SCOPES.includes(b.scope)) errs.push(`${at}: scope must be open or row.`);
       else if (!scopeOf(spec, b, screenId)) {
@@ -213,33 +500,9 @@ export function validateSpec(spec) {
       }
       return;
     }
-    if (b.where != null) {
-      if (!Array.isArray(b.where) || b.where.length > MAX_WHERE) errs.push(`${at}: where must list up to ${MAX_WHERE} conditions.`);
-      else {
-        for (const w of b.where) {
-          if (!w || typeof w !== 'object') { errs.push(`${at}: each where condition needs col, op and value.`); continue; }
-          const wc = col(w.col, null, 'where column');
-          if (!WHERE_OPS.includes(w.op)) errs.push(`${at}: where op must be one of ${WHERE_OPS.join(', ')}.`);
-          const numVal = typeof w.value === 'number' && Number.isFinite(w.value);
-          if (!numVal && typeof w.value !== 'string') errs.push(`${at}: where value must be a string or a number.`);
-          if (!wc) continue;
-          if (wc.kind === 'ref') errs.push(`${at}: where column "${w.col}" is a ref column.`);
-          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && wc.kind === 'text') errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
-          if (wc.kind === 'number' && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for number column "${w.col}" must be a number.`);
-          if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
-          if (DATE_KINDS.includes(wc.kind) && numVal) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
-        }
-      }
-    }
-    if (b.range != null) {
-      if (typeof b.range !== 'object' || Array.isArray(b.range)) errs.push(`${at}: range needs col and period.`);
-      else {
-        col(b.range.col, ['date', 'datetime'], 'range column');
-        if (!PERIODS.includes(b.range.period)) errs.push(`${at}: range period must be one of ${PERIODS.join(', ')}.`);
-      }
-    }
+    checkWhereRange(b, at, col);
     if (b.type === 'form') {
-      if (s.need.access !== 'write') errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
+      if (!canWrite(s.need.access)) errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
       if (!Array.isArray(b.fields) || !b.fields.length) { errs.push(`${at}: form needs fields.`); return; }
       for (const f of b.fields) {
@@ -281,7 +544,7 @@ export function validateSpec(spec) {
       if (b.filter) col(b.filter.col, null, 'filter column');
       if (b.edit != null) {
         if (b.edit !== true) errs.push(`${at}: edit must be true.`);
-        else if (s.need.access !== 'write') errs.push(`${at}: an editable list needs write access on slot "${b.slot}".`);
+        else if (!canWrite(s.need.access)) errs.push(`${at}: an editable list needs write access on slot "${b.slot}".`);
       }
       if (b.open != null) {
         if (!v2) errs.push(`${at}: list "open" needs screens (a multi-screen interface).`);
@@ -319,6 +582,7 @@ export function validateSpec(spec) {
       if (!Array.isArray(sc.blocks) || sc.blocks.length === 0) { errs.push(`${label}: blocks must list at least one block.`); return; }
       if (sc.blocks.length > MAX_BLOCKS_PER_SCREEN) errs.push(`${label}: at most ${MAX_BLOCKS_PER_SCREEN} blocks per screen.`);
       sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`, sc.id));
+      if (sc.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`${label}: at most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
       if (sc.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
     });
     for (const id of screenIds) {
@@ -326,6 +590,7 @@ export function validateSpec(spec) {
     }
   } else {
     spec.blocks.forEach((b, i) => checkBlock(b, `Block ${i + 1}`, 'home'));
+    if (spec.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`At most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
     if (spec.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
   }
   return errs;
@@ -371,7 +636,7 @@ export function reconcile(spec, bindings) {
   for (const need of spec.needs) {
     const b = bindings[need.slot];
     if (!b || !tables.includes(b.table)) { missing.push(need.slot); continue; }
-    if (need.access === 'write' && b.access !== 'write') { missing.push(need.slot); continue; }
+    if (!accessCovers(b.access, need.access)) { missing.push(need.slot); continue; }
     const m = matchTable(need, b.table);
     // Keep the user's existing column choices where they still apply.
     const cols = {};
@@ -387,5 +652,11 @@ export function reconcile(spec, bindings) {
 }
 
 export function accessLabel(access) {
-  return access === 'write' ? 'Read & write' : 'Read only';
+  return access === 'delete' ? 'Read, write & delete' : access === 'write' ? 'Read & write' : 'Read only';
+}
+// The line under a need in the binding sheet.
+export function accessLine(access) {
+  if (access === 'delete') return 'Can add, change and delete rows';
+  if (access === 'write') return 'It can read this table, add rows, and change them. It cannot delete rows.';
+  return 'It can read this table. It cannot change it.';
 }

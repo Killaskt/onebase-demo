@@ -721,3 +721,77 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .stats { gap: 0; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
 .stats .stat { border-radius: 0; box-shadow: none; background: none; }
 .stats .stat + .stat { border-left: 1px solid var(--line); }
+
+/* ---------- 0.4: delete confirm, undo toast, switch rows, needs-newer screen ---------- */
+.badge.delete { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
+.access-line.danger { color: var(--danger); font-weight: 600; }
+.linked-h { margin: 0 2px 6px; }
+.switch-field { justify-content: space-between; align-items: center; min-height: 48px; }
+.switch-field .switch { margin-left: auto; }
+.toast.undo {
+  top: auto; bottom: calc(env(safe-area-inset-bottom) + 76px); z-index: 40;
+  display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px;
+}
+.toast.undo { pointer-events: none; }
+.toast.undo .undo-btn { pointer-events: auto; }
+.toast.undo .undo-dot { opacity: 0.5; }
+.toast.undo .undo-btn { min-height: 32px; padding: 0 14px; border-radius: 999px; background: var(--on-ink); color: var(--ink); font-size: 13.5px; font-weight: 700; }
+.blocker.newer { margin: 12vh auto auto; }
+.blocker.newer .btn { margin-top: 6px; }
+
+/* ---------- 0.4 section 6: collections, cards, lines, row controls and actions ----------
+   An exercise card is a ruled surface: head (title, badge), compact lines with a stepper and a check,
+   then one row of actions. Hairlines, no shadows. Every control is a 44px target. */
+.coll { display: flex; flex-direction: column; gap: 12px; }
+.coll > .block-title { margin: 0 0 -4px 2px; }
+.coll.coll-line { gap: 0; background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.coll.coll-line > .block-title { padding: 10px 14px 0; margin: 0; }
+.coll .coll-empty { padding: 18px 14px; text-align: center; }
+.tcard { background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.tcard-head { display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px; min-height: 52px; }
+.tcard-main { flex: 1; min-width: 0; }
+.tcard-title { margin: 0; font-size: 17px; line-height: 22px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.tcard-sub { font-size: 13px; line-height: 18px; color: var(--muted); }
+.tcard-value { flex: none; font-size: 15px; font-weight: 500; }
+.tbadge { flex: none; font-family: var(--mono); font-size: 11px; line-height: 18px; padding: 2px 9px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ok) 13%, var(--surface)); color: var(--ok); font-weight: 600; white-space: nowrap; }
+.tcard-body { display: flex; flex-direction: column; }
+.tcard-body > :not(.coll):not(.tacts) { margin: 0 14px 12px; }
+.tcard.layout-row > .tcard-body { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 14px; }
+.tcard.layout-row > .tcard-body > * { margin: 0 !important; }
+.tcard-body > .coll.nested { gap: 0; border-top: 0.5px solid var(--line); background: none; box-shadow: none; border-radius: 0; overflow: visible; }
+.tcard-body > .coll.nested.coll-card { gap: 10px; padding: 12px 14px; }
+.tcard-body > .coll.nested > .block-title { padding: 10px 14px 4px; margin: 0; }
+.tcard-body > .coll.nested .coll-empty { padding: 14px; font-size: 13.5px; }
+.tline { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 14px; position: relative; }
+.tline + .tline::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 0.5px; background: var(--line); }
+.tline .item-main { flex-direction: row; align-items: baseline; gap: 6px; }
+.tline .item-title { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; max-width: 100%; }
+.tline .item-sub { font-size: 13px; color: var(--faint); }
+.tline-ctl { flex: none; display: flex; align-items: center; gap: 8px; margin-right: -6px; }
+.stepper.compact { flex: none; gap: 0; background: var(--sunk); border-radius: var(--r-md); }
+.stepper.compact .step { width: 44px; height: 44px; background: none; border-radius: var(--r-md); }
+.stepper.compact .step svg { width: 20px; height: 20px; }
+.stepper.compact .step:disabled { opacity: 0.32; }
+.step-val { min-width: 34px; text-align: center; font-size: 17px; font-weight: 500; line-height: 44px; }
+.tcheck { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; color: transparent; touch-action: manipulation; }
+.tcheck::before { content: ""; width: 28px; height: 28px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line-strong); transition: background var(--d-ui) var(--ease-out); }
+.tcheck svg { position: absolute; }
+.tcheck.on { color: var(--on-ink); }
+.tcheck.on::before { background: var(--ink); box-shadow: none; }
+.tcheck:active::before { transform: scale(0.94); }
+.tacts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px 14px; border-top: 0.5px solid var(--line); }
+.tcard-head + .tcard-body > .tacts:first-child { border-top: 0; padding-top: 2px; }
+.tact { min-height: 44px; padding: 0 16px; border-radius: var(--r-md); font-size: 15px; font-weight: 600; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); touch-action: manipulation; transition: transform var(--d-press) var(--ease-out); }
+.tact:active { transform: scale(0.97); }
+.tact.primary { background: var(--ink); color: var(--on-ink); box-shadow: none; }
+.tact.link { background: none; box-shadow: none; padding: 0 10px; color: var(--ink-2); }
+.tact[data-op="delete"] { margin-left: auto; color: var(--danger); }
+.tact[data-op="delete"].secondary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent); }
+.tcheck:focus-visible, .step:focus-visible, .tact:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.btn.link-btn { background: none; box-shadow: none; color: var(--accent); }
+
+/* Stepper caption (a stepper with an explicit label shows it small under the number: "kg", "reps"). */
+.stepper.compact .step-val { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.05; }
+.stepper.compact .step-unit { font-family: inherit; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); margin-top: 1px; }
+.tline .item-main:empty { display: none; }
+.tline:has(.item-main:empty) .tline-ctl { margin-left: auto; }

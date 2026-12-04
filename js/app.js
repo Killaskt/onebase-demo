@@ -9,8 +9,9 @@ import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } 
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, candidates, matchTable, reconcile, accessLabel, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, deleteImpact, deleteRow, filterPeriods } from './render.js';
+import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, filterPeriods } from './render.js';
+import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
@@ -548,10 +549,27 @@ function dateCap(d = new Date()) {
   return `${day} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })} · Week ${week}`;
 }
 
+// Shown instead of an installed interface this build can't run: it needs a newer OneBase, or its spec
+// fails validation. Nothing is rendered from the spec and nothing is ever re-saved.
+function newerScreen(iface, problem) {
+  const min = iface.spec && iface.spec.minVersion;
+  const detail = problem.kind === 'newer' && min ? `Needs OneBase ${min} or newer. This is ${VERSION}.` : `This is OneBase ${VERSION}.`;
+  const name = iface.spec && typeof iface.spec.name === 'string' ? iface.spec.name : 'This interface';
+  return `${saveBanner()}<main class="scroll iface-scroll"><div class="blocker newer" role="alert">
+      <div class="blocker-ico" aria-hidden="true">${ICON.history}</div>
+      <h2>${esc(name)}</h2>
+      <p>This interface needs a newer OneBase. Close and reopen the app to update.</p>
+      <p class="dim mono">${esc(detail)}</p>
+      <button class="btn" data-act="back">Back to Home</button>
+    </div></main>`;
+}
+
 function ifaceScreen() {
   const v = state.view;
   const iface = getIface(v.id);
   if (!iface) { state.view = null; return homeScreen() + tabbar(); }
+  const problem = openProblem(iface.spec);
+  if (problem) return newerScreen(iface, problem);
   const stack = screenStack(iface);
   const top = topOf(stack);
   const screen = screenById(iface.spec, top.id);
@@ -592,7 +610,7 @@ function drawerSheet(s) {
   const vs = versions(i.id);
   const last = vs[vs.length - 1];
   const tables = boundTables(i);
-  const access = [...new Set(Object.values(i.bindings).map((b) => (b.access === 'write' ? 'read & write' : 'read')))].join(', ');
+  const access = [...new Set(Object.values(i.bindings).map((b) => accessLabel(b.access).toLowerCase()))].join(', ');
   let rows = 0;
   for (const t of tables) { try { rows += rowCount(t); } catch { /* table gone: counts as 0 */ } }
   const row = (act, icon, label, sub = '') => `<button class="drawer-row" data-act="${act}">${icon}<span class="dr-main"><span class="dr-label">${label}</span>${sub ? `<span class="dr-sub">${sub}</span>` : ''}</span>${ICON.chev}</button>`;
@@ -869,7 +887,7 @@ function bindSheet(s) {
       <p class="need-cols">Needs a table with ${need.columns.map((x) => `<span class="kind">${esc(x.kind)}${x.kind === 'ref' ? ` → ${esc(x.to)}` : ''}</span>`).join(' ')}</p>
       <label class="row field"><span class="field-label">Table</span><select data-change="bind-table" data-slot="${esc(need.slot)}">${opts}<option value="__new__" ${choice.table === '__new__' ? 'selected' : ''}>Create new table…</option></select></label>
       ${detail}
-      <p class="access-line">${need.access === 'write' ? 'It can read this table, add rows, and change or delete them.' : 'It can read this table. It cannot change it.'}</p>
+      <p class="access-line ${need.access === 'delete' ? 'danger' : ''}">${esc(accessLine(need.access))}</p>
     </div>`;
   }).join('');
   const install = s.mode === 'install';
@@ -964,13 +982,13 @@ function editSheet(s) {
   const m = iface ? editFields(iface, s.slot, s.row) : null;
   if (!m) return `<div class="sheet-head"><div><h2>Row not found</h2><p>It was removed already.</p></div></div><div class="sheet-actions"><button class="btn" data-act="close-sheet">Close</button></div>`;
   if (s.confirm) {
-    const im = s.impact || { linked: [], total: 0, blocked: false };
-    const lines = im.linked.filter((l) => l.count > 0).map((l) => `<div class="row"><span class="item-main"><span class="item-title">This also deletes ${l.count} linked row${l.count === 1 ? '' : 's'} in ${esc(l.table)}</span></span></div>`).join('');
-    return `<div class="sheet-head"><span class="app-icon" style="background:#d23f31">🗑️</span><div><h2>Delete this row?</h2><p>It is removed from <b>${esc(m.table)}</b>. This can't be undone.</p></div></div>
-      ${lines ? `<div class="card linked">${lines}</div>` : ''}
-      ${im.blocked ? '<p class="error">This interface can only read the linked rows, so it can\'t delete them. Nothing will be deleted.</p>' : ''}
+    const plan = s.plan;
+    const lines = plan ? deleteSummary(plan).map((t) => `<div class="row"><span class="item-main"><span class="item-title">${esc(t)}</span></span></div>`).join('') : '';
+    return `<div class="sheet-head"><span class="app-icon" style="background:#d23f31">🗑️</span><div><h2>Delete this row?</h2><p>It is removed from <b>${esc(m.table)}</b>. You can undo for a few seconds.</p></div></div>
+      ${lines ? `<p class="hint linked-h">Also deletes</p><div class="card linked">${lines}</div>` : ''}
+      ${plan && plan.blockedBy ? `<p class="error">${esc(plan.blockedBy)} Nothing will be deleted.</p>` : ''}
       ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
-      <div class="sheet-actions"><button class="btn" data-act="cancel-delete">Keep it</button><button class="btn danger" data-act="confirm-delete-row" ${im.blocked ? 'disabled' : ''}>Delete</button></div>`;
+      <div class="sheet-actions"><button class="btn" data-act="cancel-delete">Keep it</button><button class="btn danger" data-act="confirm-delete-row" ${plan && plan.blockedBy ? 'disabled' : ''}>Delete${plan && plan.total ? ` ${plan.total + 1} rows` : ''}</button></div>`;
   }
   const input = (f) => {
     const val = esc(s.values && f.key in s.values ? s.values[f.key] : f.value);
@@ -980,8 +998,12 @@ function editSheet(s) {
     if (f.kind === 'number') return `<input type="number" inputmode="decimal" step="any" name="${name}" value="${val}">`;
     return `<input type="text" name="${name}" value="${val}" autocomplete="off">`;
   };
+  const fieldRow = (f) => {
+    if (f.kind === 'boolean') return switchRow(f.key, f.label, (s.values && f.key in s.values ? s.values[f.key] : f.value) === '1');
+    return `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input(f)}</label>`;
+  };
   return `<div class="sheet-head"><div><h2>Edit ${esc(m.label)}</h2><p>Saved to <b>${esc(m.table)}</b>. Leave a field empty to clear it.</p></div></div>
-    <form class="card form" id="edit-row-form" data-form="edit-row">${m.fields.map((f) => `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input(f)}</label>`).join('')}</form>
+    <form class="card form" id="edit-row-form" data-form="edit-row">${m.fields.map(fieldRow).join('')}</form>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" type="submit" form="edit-row-form">Save</button></div>
     <button class="btn wide danger-link" data-act="delete-row">Delete…</button>`;
@@ -1056,6 +1078,8 @@ function scrollChatBottom() {
 const chatId = () => (state.sheet && state.sheet.kind === 'agent' ? state.sheet.id : state.view && state.view.type === 'new' ? 'new' : null);
 
 function render() {
+  // The undo only lives while the interface it came from is open.
+  if (state.undo && (state.block || !state.view || state.view.type !== 'iface' || state.view.id !== state.undo.ifaceId)) dropUndo();
   if (state.block) {
     $app.innerHTML = blockScreen();
     lastKey = '';
@@ -1080,7 +1104,7 @@ function render() {
   skipLogKeep = false;
   if (logForm) {
     logKeep = { ref: logForm.dataset.form, vals: {} };
-    logForm.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue) logKeep.vals[i.name] = i.value; });
+    logForm.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue || i.dataset.touched) logKeep.vals[i.name] = i.value; });
   }
   const chipScroll = {};
   $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
@@ -1089,12 +1113,17 @@ function render() {
   else if (v && v.type === 'new') body = newScreen();
   else body = (state.tab === 'home' ? homeScreen() : state.tab === 'market' ? marketScreen() : dataScreen()) + tabbar();
   const immersive = !!(state.view && state.view.type === 'iface');
-  $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '');
+  $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
   if (logKeep) {
     const f = $app.querySelector(`form.log-form[data-form="${CSS.escape(logKeep.ref)}"]`);
-    if (f) for (const [n, val] of Object.entries(logKeep.vals)) { const i = f.querySelector(`input[name="${CSS.escape(n)}"]`); if (i) i.value = val; }
+    if (f) for (const [n, val] of Object.entries(logKeep.vals)) {
+      const i = f.querySelector(`input[name="${CSS.escape(n)}"]`);
+      if (!i) continue;
+      i.value = val;
+      if (i.type === 'hidden') { const sw = i.parentElement.querySelector('.switch'); if (sw) { sw.classList.toggle('on', val === '1'); sw.setAttribute('aria-checked', String(val === '1')); } }
+    }
   }
   if (key === lastKey) $app.querySelectorAll('[data-chips]').forEach((el) => { if (chipScroll[el.dataset.chips]) el.scrollLeft = chipScroll[el.dataset.chips]; });
   const chat = chatScroller();
@@ -1147,16 +1176,36 @@ async function copyText(text) {
   }
   toast(ok ? 'Copied' : 'Couldn\'t copy');
   // Show it without a full render, so a text selection in the chat is left alone.
-  let t = $app.querySelector('.toast');
+  let t = $app.querySelector('.toast:not(.undo)');
   if (!t) { t = document.createElement('div'); t.className = 'toast'; $app.appendChild(t); }
   t.textContent = state.toast;
 }
+
+// ---- undo toast: "Deleted · Undo" for a few seconds after a delete. The captured rows live only here
+// (in memory), so leaving the interface or reloading drops the undo. ----
+const UNDO_MS = 8000;
+let undoTimer;
+function dropUndo() {
+  clearTimeout(undoTimer);
+  undoTimer = null;
+  if (!state.undo) return;
+  state.undo = null;
+  const t = $app.querySelector('.toast.undo');
+  if (t) t.remove();
+}
+// Show the undo toast for rows just deleted (the `captured` rows from deleteRows(...).rows).
+function showUndo(captured, label = 'Deleted') {
+  clearTimeout(undoTimer);
+  state.undo = { captured, label, ifaceId: state.view && state.view.type === 'iface' ? state.view.id : null };
+  undoTimer = setTimeout(dropUndo, UNDO_MS);
+}
+const undoHtml = () => (state.undo ? `<div class="toast undo" role="status"><span>${esc(state.undo.label)}</span><span class="undo-dot" aria-hidden="true">·</span><button type="button" class="undo-btn" data-act="undo-delete">Undo</button></div>` : '');
 
 let toastTimer;
 function toast(text) {
   state.toast = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { state.toast = null; const t = $app.querySelector('.toast'); if (t) t.remove(); }, 2600);
+  toastTimer = setTimeout(() => { state.toast = null; const t = $app.querySelector('.toast:not(.undo)'); if (t) t.remove(); }, 2600);
 }
 
 // ---------- agent flows ----------
@@ -1610,18 +1659,21 @@ const actions = {
     if (!v || v.type !== 'iface' || state.sheet) return;
     const iface = getIface(v.id);
     const b = blockAt(iface.spec, el.dataset.block);
-    if (!b || b.type !== 'list' || !b.edit || !iface.bindings[b.slot] || iface.bindings[b.slot].access !== 'write') return;
+    if (!b || b.type !== 'list' || !b.edit || !iface.bindings[b.slot] || !canWrite(iface.bindings[b.slot].access)) return;
     const m = editFields(iface, b.slot, el.dataset.row);
     if (!m) { toast('That row no longer exists'); render(); return; }
-    state.sheet = { kind: 'edit-row', slot: b.slot, row: m.id, values: Object.fromEntries(m.fields.map((f) => [f.key, f.value])), confirm: false, impact: null, error: null, fresh: true };
+    state.sheet = { kind: 'edit-row', slot: b.slot, row: m.id, values: Object.fromEntries(m.fields.map((f) => [f.key, f.value])), confirm: false, plan: null, error: null, fresh: true };
     render();
   },
   'delete-row'() {
     const s = state.sheet;
     if (!s || s.kind !== 'edit-row') return;
-    s.impact = deleteImpact(getIface(state.view.id), s.slot, s.row);
-    s.confirm = true;
-    s.error = null;
+    try {
+      const iface = getIface(state.view.id);
+      s.plan = deleteImpact(s.slot, s.row, { iface, interfaces: loadInterfaces() });
+      s.confirm = true;
+      s.error = null;
+    } catch (err) { s.error = err.message; }
     render();
   },
   'cancel-delete'() { const s = state.sheet; if (s && s.kind === 'edit-row') { s.confirm = false; s.error = null; render(); } },
@@ -1631,15 +1683,36 @@ const actions = {
     if (!s || s.kind !== 'edit-row' || !s.confirm) return;
     try {
       const iface = getIface(v.id);
-      const r = deleteRow(iface, s.slot, s.row, { confirm: true });
+      const plan = deleteImpact(s.slot, s.row, { iface, interfaces: loadInterfaces() });
+      const r = deleteRows(plan, { confirm: true });
       state.sheet = null;
       dropGoneRows(iface);
-      toast(`Deleting from ${r.table}…`);
-      whenSaved().then((ok) => { if (ok) toast('Deleted'); else state.toast = null; render(); });
+      showUndo(r.rows, 'Deleted');
     } catch (err) {
       s.error = err.message;
     }
     render();
+  },
+  'undo-delete'() {
+    const u = state.undo;
+    if (!u) return;
+    dropUndo();
+    try {
+      restoreRows(u.captured);
+      toast('Restored');
+    } catch (err) { toast(`Couldn't undo: ${err.message}`); }
+    render();
+  },
+  // A yes/no switch in a form or the edit sheet: flips its hidden input.
+  'bool-toggle'(el) {
+    const hid = el.parentElement && el.parentElement.querySelector('input[type="hidden"]');
+    if (!hid) return;
+    const on = hid.value !== '1';
+    hid.value = on ? '1' : '0';
+    hid.dataset.touched = '1';
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-checked', String(on));
+    if (state.sheet && state.sheet.kind === 'edit-row' && state.sheet.values) state.sheet.values[hid.name] = hid.value;
   },
   // A tapped list row opens its detail screen, which receives the row id.
   'open-row'(el) {

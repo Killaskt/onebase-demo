@@ -453,7 +453,7 @@ const describeBlock = (b) => {
 
 function explain(spec) {
   const screens = screensOf(spec);
-  const needs = spec.needs.map((n) => `${n.access === 'write' ? 'read and write' : 'read-only'} access to "${n.slot}" (${n.columns.map((c) => c.key).join(', ')})`);
+  const needs = spec.needs.map((n) => `${n.access === 'delete' ? 'read, write and delete' : n.access === 'write' ? 'read and write' : 'read-only'} access to "${n.slot}" (${n.columns.map((c) => c.key).join(', ')})`);
   const tabs = Array.isArray(spec.tabs) && spec.tabs.length ? ` A tab bar at the bottom switches between ${spec.tabs.map((t) => t.label).join(', ')}.` : '';
   const tail = `${tabs ? tabs.trimEnd() + ' ' : ''}It asks for ${needs.join(' and ')}. It is a spec the app renders, not code, and deleting it leaves your data untouched.`;
   if (Array.isArray(spec.screens)) {

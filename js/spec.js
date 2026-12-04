@@ -1,8 +1,44 @@
 // The declarative interface spec: what is allowed in it, and how its data
 // needs are matched against the user's tables.
 import { columns, userTables, validIdent } from './db.js';
+import { VERSION } from './version.js';
 
-export const KINDS = ['date', 'datetime', 'number', 'text', 'ref'];
+export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean'];
+// Need access levels. 'write' adds and changes rows; 'delete' adds, changes and deletes (it includes write).
+export const ACCESS_LEVELS = ['read', 'write', 'delete'];
+const ACCESS_RANK = { read: 0, write: 1, delete: 2 };
+export const accessRank = (a) => (a in ACCESS_RANK ? ACCESS_RANK[a] : -1);
+export const canWrite = (access) => accessRank(access) >= 1;
+export const canDelete = (access) => access === 'delete';
+// Does a binding with access `have` cover a need that asks for `want`?
+export const accessCovers = (have, want) => accessRank(have) >= accessRank(want) && accessRank(want) >= 0;
+
+// ---- versions: a spec may say which OneBase it needs ("minVersion": "0.4.0") ----
+const SEMVER = /^(\d{1,4})\.(\d{1,5})\.(\d{1,6})$/;
+export const isVersion = (v) => typeof v === 'string' && SEMVER.test(v);
+// -1, 0 or 1; null when either is not a plain 0.x.y style version.
+export function compareVersions(a, b) {
+  const x = SEMVER.exec(String(a));
+  const y = SEMVER.exec(String(b));
+  if (!x || !y) return null;
+  for (let i = 1; i <= 3; i++) { const d = Number(x[i]) - Number(y[i]); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+// Can this OneBase (js/version.js) run a spec with this minVersion?
+export const versionOk = (minVersion) => minVersion == null || (isVersion(minVersion) && compareVersions(minVersion, VERSION) <= 0);
+
+// Why a stored spec can't be opened by this build. null means it can.
+//   { kind: 'newer' }   its minVersion is above VERSION
+//   { kind: 'invalid' } it fails validation (for example it uses a kind or block this build doesn't know)
+// The caller shows the "needs a newer OneBase" screen for both and never rewrites the spec.
+export function openProblem(spec) {
+  if (spec && typeof spec === 'object' && spec.minVersion != null) {
+    if (!isVersion(spec.minVersion)) return { kind: 'invalid', errors: ['minVersion must look like 0.4.0.'] };
+    if (compareVersions(spec.minVersion, VERSION) > 0) return { kind: 'newer', errors: [`Needs OneBase ${spec.minVersion} or newer.`] };
+  }
+  const errors = validateSpec(spec);
+  return errors.length ? { kind: 'invalid', errors } : null;
+}
 export const FLOW_ACTIONS = ['start', 'finish'];
 export const SCOPES = ['open', 'row'];
 export const SCOPED_BLOCKS = ['form', 'list', 'stats'];
@@ -81,7 +117,7 @@ export function scopeOf(spec, b, screenId) {
 export function kindsFit(want, have) {
   if (want === have) return true;
   if (DATE_KINDS.includes(want) && DATE_KINDS.includes(have)) return true;
-  return want === 'ref' && have === 'number';
+  return want === 'ref' && have === 'number'; // a boolean fits only a boolean column
 }
 
 // Returns a list of problems. Empty list means the spec is safe to render.
@@ -90,6 +126,10 @@ export function validateSpec(spec) {
   const isStr = (v) => typeof v === 'string' && v.trim().length > 0;
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return ['Spec must be a JSON object.'];
   if (!isStr(spec.name)) errs.push('name is required.');
+  if (spec.minVersion != null) {
+    if (!isVersion(spec.minVersion)) errs.push('minVersion must look like 0.4.0.');
+    else if (compareVersions(spec.minVersion, VERSION) > 0) errs.push(`This interface needs OneBase ${spec.minVersion} or newer (this is ${VERSION}).`);
+  }
   if (!Array.isArray(spec.needs) || spec.needs.length === 0) errs.push('needs must list at least one table slot.');
   const hasBlocks = spec.blocks !== undefined && spec.blocks !== null;
   const hasScreens = spec.screens !== undefined && spec.screens !== null;
@@ -104,14 +144,14 @@ export function validateSpec(spec) {
   for (const n of spec.needs) {
     if (!n || !validIdent(n.slot)) { errs.push('Each need requires a slot name (letters, digits, underscore).'); continue; }
     if (slots[n.slot]) errs.push(`Duplicate slot "${n.slot}".`);
-    if (!['read', 'write'].includes(n.access)) errs.push(`Slot "${n.slot}": access must be "read" or "write".`);
+    if (!ACCESS_LEVELS.includes(n.access)) errs.push(`Slot "${n.slot}": access must be "read", "write" or "delete".`);
     if (!Array.isArray(n.columns) || n.columns.length === 0) { errs.push(`Slot "${n.slot}": columns are required.`); continue; }
     const cols = {};
     const seenKeys = new Set();
     for (const c of n.columns) {
       if (!c || !validIdent(c.key)) { errs.push(`Slot "${n.slot}": each column needs a key.`); continue; }
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
-      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text or ref.`);
+      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean or ref.`);
       // SQLite column names are case-insensitive, so "miles" and "Miles" collide.
       const lower = c.key.toLowerCase();
       if (seenKeys.has(lower)) errs.push(`Slot "${n.slot}": duplicate column "${c.key}".`);
@@ -181,7 +221,7 @@ export function validateSpec(spec) {
         if (!fs) errs.push(`${at}: button action needs a slot with a flow, "${b.slot}" is unknown.`);
         else {
           if (!fs.need.flow) errs.push(`${at}: slot "${b.slot}" has no flow to ${b.action}.`);
-          if (fs.need.access !== 'write') errs.push(`${at}: a button action needs write access on slot "${b.slot}".`);
+          if (!canWrite(fs.need.access)) errs.push(`${at}: a button action needs write access on slot "${b.slot}".`);
         }
       } else target(at, 'button "to"', b.to);
       if (b.style != null && !BUTTON_STYLES.includes(b.style)) errs.push(`${at}: button style must be one of ${BUTTON_STYLES.join(', ')}.`);
@@ -224,6 +264,11 @@ export function validateSpec(spec) {
           if (!numVal && typeof w.value !== 'string') errs.push(`${at}: where value must be a string or a number.`);
           if (!wc) continue;
           if (wc.kind === 'ref') errs.push(`${at}: where column "${w.col}" is a ref column.`);
+          if (wc.kind === 'boolean') {
+            if (!['eq', 'ne'].includes(w.op)) errs.push(`${at}: where op "${w.op}" doesn't apply to boolean column "${w.col}" (use eq or ne with 0 or 1).`);
+            if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: where value for boolean column "${w.col}" must be 0 or 1.`);
+            continue;
+          }
           if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && wc.kind === 'text') errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
           if (wc.kind === 'number' && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for number column "${w.col}" must be a number.`);
           if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
@@ -239,7 +284,7 @@ export function validateSpec(spec) {
       }
     }
     if (b.type === 'form') {
-      if (s.need.access !== 'write') errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
+      if (!canWrite(s.need.access)) errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
       if (!Array.isArray(b.fields) || !b.fields.length) { errs.push(`${at}: form needs fields.`); return; }
       for (const f of b.fields) {
@@ -281,7 +326,7 @@ export function validateSpec(spec) {
       if (b.filter) col(b.filter.col, null, 'filter column');
       if (b.edit != null) {
         if (b.edit !== true) errs.push(`${at}: edit must be true.`);
-        else if (s.need.access !== 'write') errs.push(`${at}: an editable list needs write access on slot "${b.slot}".`);
+        else if (!canWrite(s.need.access)) errs.push(`${at}: an editable list needs write access on slot "${b.slot}".`);
       }
       if (b.open != null) {
         if (!v2) errs.push(`${at}: list "open" needs screens (a multi-screen interface).`);
@@ -371,7 +416,7 @@ export function reconcile(spec, bindings) {
   for (const need of spec.needs) {
     const b = bindings[need.slot];
     if (!b || !tables.includes(b.table)) { missing.push(need.slot); continue; }
-    if (need.access === 'write' && b.access !== 'write') { missing.push(need.slot); continue; }
+    if (!accessCovers(b.access, need.access)) { missing.push(need.slot); continue; }
     const m = matchTable(need, b.table);
     // Keep the user's existing column choices where they still apply.
     const cols = {};
@@ -387,5 +432,11 @@ export function reconcile(spec, bindings) {
 }
 
 export function accessLabel(access) {
-  return access === 'write' ? 'Read & write' : 'Read only';
+  return access === 'delete' ? 'Read, write & delete' : access === 'write' ? 'Read & write' : 'Read only';
+}
+// The line under a need in the binding sheet.
+export function accessLine(access) {
+  if (access === 'delete') return 'Can add, change and delete rows';
+  if (access === 'write') return 'It can read this table, add rows, and change them. It cannot delete rows.';
+  return 'It can read this table. It cannot change it.';
 }

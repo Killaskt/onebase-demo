@@ -5,8 +5,8 @@ import { test, expect } from '@playwright/test';
 const SPEC = {
   name: 'Gym', icon: '🏋️', color: '#2b8a3e', description: 'Slice 3 test',
   needs: [
-    { slot: 'sessions', access: 'write', columns: [{ key: 'at', kind: 'datetime' }, { key: 'notes', kind: 'text' }] },
-    { slot: 'sets', access: 'write', columns: [{ key: 'session', kind: 'ref', to: 'sessions' }, { key: 'area', kind: 'text' }, { key: 'reps', kind: 'number' }, { key: 'at', kind: 'datetime' }] },
+    { slot: 'sessions', access: 'delete', columns: [{ key: 'at', kind: 'datetime' }, { key: 'notes', kind: 'text' }] },
+    { slot: 'sets', access: 'delete', columns: [{ key: 'session', kind: 'ref', to: 'sessions' }, { key: 'area', kind: 'text' }, { key: 'reps', kind: 'number' }, { key: 'at', kind: 'datetime' }] },
   ],
   screens: [
     { id: 'home', title: 'Today', blocks: [
@@ -33,8 +33,8 @@ async function install(page) {
     db.createTable('sessions', spec.needs[0].columns);
     db.createTable('sets', spec.needs[1].columns);
     const bindings = {
-      sessions: { table: 'sessions', access: 'write', columns: { at: 'at', notes: 'notes' } },
-      sets: { table: 'sets', access: 'write', columns: { session: 'session', area: 'area', reps: 'reps', at: 'at' } },
+      sessions: { table: 'sessions', access: 'delete', columns: { at: 'at', notes: 'notes' } },
+      sets: { table: 'sets', access: 'delete', columns: { session: 'session', area: 'area', reps: 'reps', at: 'at' } },
     };
     const p = (n) => String(n).padStart(2, '0');
     const iso = (d) => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -214,7 +214,7 @@ test('edit a row, delete a row, delete a session with its sets, delete from a de
   await setRows(page).filter({ hasText: 'Shoulders' }).click();
   await sheet.locator('[data-act="delete-row"]').click();
   await expect(sheet).toContainText('Delete this row?');
-  await expect(sheet).not.toContainText('linked');
+  await expect(sheet).not.toContainText('Also deletes');
   expect((await dbRows(page)).sets).toHaveLength(4);
   await sheet.locator('[data-act="cancel-delete"]').click();
   await expect(sheet.locator('[name="area"]')).toHaveValue('Shoulders');
@@ -231,7 +231,8 @@ test('edit a row, delete a row, delete a session with its sets, delete from a de
   await sessions.locator('.item', { hasText: 'Push day' }).locator('[aria-label="Edit row"]').click();
   await expect(sheet.locator('[name="notes"]')).toHaveValue('Push day');
   await sheet.locator('[data-act="delete-row"]').click();
-  await expect(sheet).toContainText('This also deletes 2 linked rows in sets');
+  await expect(sheet).toContainText('Also deletes');
+  await expect(sheet).toContainText('2 rows in sets');
   await sheet.locator('[data-act="confirm-delete-row"]').click();
   await expect(page.locator('.sheet')).toHaveCount(0);
   rows = await dbRows(page);
@@ -245,7 +246,7 @@ test('edit a row, delete a row, delete a session with its sets, delete from a de
   await expect(page.locator('.stat-value')).toHaveText('1');
   await page.locator('.item[data-act="edit-row"], button.item[data-act="edit-row"]').click();
   await sheet.locator('[data-act="delete-row"]').click();
-  await expect(sheet).toContainText('This also deletes 1 linked row in sets');
+  await expect(sheet).toContainText('1 row in sets');
   await sheet.locator('[data-act="confirm-delete-row"]').click();
   await expect(page.locator('.sheet')).toHaveCount(0);
   await expect(page.locator('.screen-title')).toHaveCount(0);
@@ -256,11 +257,13 @@ test('edit a row, delete a row, delete a session with its sets, delete from a de
   expect(errors).toEqual([]);
 });
 
-test('the binding sheet says write access can add, change and delete', async ({ page }) => {
+test('the binding sheet says delete access can add, change and delete (in red)', async ({ page }) => {
   await page.goto('/');
   await page.locator('[data-act="tab"][data-tab="market"]').click();
   await page.locator('.market-row', { hasText: 'Training Log' }).locator('[data-act="get"]').click();
-  await expect(page.locator('.access-line').first()).toContainText('add rows, and change or delete them');
+  const line = page.locator('.access-line').first();
+  await expect(line).toHaveText('Can add, change and delete rows');
+  await expect(line).toHaveClass(/danger/);
 });
 
 test.describe('screenshots', () => {
@@ -280,7 +283,7 @@ test.describe('screenshots', () => {
     const sessions = page.locator('.block', { has: page.locator('h3', { hasText: 'Sessions' }) });
     await sessions.locator('.item', { hasText: 'Push day' }).locator('[aria-label="Edit row"]').click();
     await page.locator('.sheet.edit [data-act="delete-row"]').click();
-    await expect(page.locator('.sheet.edit')).toContainText('linked');
+    await expect(page.locator('.sheet.edit')).toContainText('Also deletes');
     if (dir) await page.screenshot({ path: `${dir}/s3-delete.png` });
     await page.locator('.sheet.edit [data-act="cancel-delete"]').click();
     await page.locator('.sheet.edit [data-act="close-sheet"]').click();

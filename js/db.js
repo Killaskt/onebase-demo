@@ -1,4 +1,4 @@
-// One SQLite database (sql.js), persisted to IndexedDB after every write.
+// One SQLite database (sql.js), persisted to IndexedDB after writes (batched: see "batched saves").
 // Everything else in the app goes through query() / run().
 //
 // Data-safety rules this module enforces:
@@ -14,6 +14,9 @@ const IDB_NAME = 'onebase';
 const IDB_STORE = 'files';
 const IDB_KEY = 'onebase.sqlite';
 const OWNER_KEY = 'writer';
+// A save that was only stashed while the page was closing (see stashForExit).
+const STASH_KEY = 'onebase.pending';
+const STASH_MAX_BYTES = 3_000_000;
 const IDB_TIMEOUT_MS = 8000;
 
 export const TAB_ID = (self.crypto && crypto.randomUUID) ? crypto.randomUUID() : `t${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
@@ -36,41 +39,60 @@ export class ExistsError extends Error {
   constructor() { super('Saved data appeared while starting fresh. Nothing was overwritten. Reload to open it.'); this.name = 'ExistsError'; }
 }
 
+// One connection is kept open and reused, so a save started while the page is closing
+// (pagehide) can create its transaction at once instead of waiting for an open.
+let conn = null;
+let connFactory = null;
 function idb() {
+  if (conn && connFactory === globalThis.indexedDB) return Promise.resolve(conn);
+  conn = null;
   return new Promise((resolve, reject) => {
     let done = false;
     const timer = setTimeout(() => { if (!done) { done = true; reject(new Error('IndexedDB did not open in time')); } }, IDB_TIMEOUT_MS);
     let req;
     try { req = indexedDB.open(IDB_NAME, 1); } catch (e) { clearTimeout(timer); reject(e); return; }
     req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
-    req.onsuccess = () => { clearTimeout(timer); if (done) { req.result.close(); return; } done = true; resolve(req.result); };
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      if (done) { req.result.close(); return; }
+      done = true;
+      const c = req.result;
+      const drop = () => { if (conn === c) conn = null; try { c.close(); } catch { /* already closed */ } };
+      c.onversionchange = drop;
+      c.onclose = () => { if (conn === c) conn = null; };
+      conn = c;
+      connFactory = globalThis.indexedDB;
+      resolve(c);
+    };
     req.onerror = () => { clearTimeout(timer); if (!done) { done = true; reject(req.error); } };
     req.onblocked = () => console.warn('IndexedDB open is blocked by another connection');
   });
 }
+// A cached connection can go stale (the browser closes it); a failed transaction start retries once on a fresh one.
+async function withDb(fn) {
+  let d = await idb();
+  try { return await fn(d); } catch (e) {
+    if (e && e.name === 'InvalidStateError') { conn = null; try { d.close(); } catch { /* ignore */ } d = await idb(); return fn(d); }
+    throw e;
+  }
+}
 
 // Resolves to the saved bytes, or null only when the key is definitely absent.
-async function idbGet() {
-  const d = await idb();
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = d.transaction(IDB_STORE);
-      const r = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      r.onsuccess = () => resolve(r.result === undefined ? null : r.result);
-      r.onerror = () => reject(r.error);
-      tx.onabort = () => reject(tx.error || new Error('read aborted'));
-    });
-  } finally {
-    d.close();
-  }
+function idbGet() {
+  return withDb((d) => new Promise((resolve, reject) => {
+    const tx = d.transaction(IDB_STORE);
+    const r = tx.objectStore(IDB_STORE).get(IDB_KEY);
+    r.onsuccess = () => resolve(r.result === undefined ? null : r.result);
+    r.onerror = () => reject(r.error);
+    tx.onabort = () => reject(tx.error || new Error('read aborted'));
+  }));
 }
 
 // Writes the database, but only while this tab owns the writer claim
 // (and, for a brand new database, only if nothing is stored yet).
-async function idbSet(bytes, { createOnly = false } = {}) {
-  const d = await idb();
-  try {
-    await new Promise((resolve, reject) => {
+function idbSet(bytes, { createOnly = false } = {}) {
+  return withDb((d) => {
+    return new Promise((resolve, reject) => {
       const tx = d.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
       let refused = null;
@@ -91,25 +113,39 @@ async function idbSet(bytes, { createOnly = false } = {}) {
       tx.onabort = () => reject(refused || tx.error || new Error('save aborted'));
       tx.onerror = (e) => { if (refused) e.preventDefault(); };
     });
-  } finally {
-    d.close();
-  }
+  });
 }
+
+// ---- exit stash: IndexedDB writes started while a page is closing are aborted when the page goes
+// away (and the normal write checks the claim in a callback), so a reload right after a write could
+// lose it. localStorage is synchronous, so the latest bytes go there too, and are applied (or dropped)
+// by the next claimWriter(). ----
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (t) => { const s = atob(t); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+function readStash() {
+  try { const raw = localStorage.getItem(STASH_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+function clearStash() { try { localStorage.removeItem(STASH_KEY); } catch { /* storage unavailable */ } }
 
 // Take the writer claim for this tab. Runs after any in-flight write of the
 // previous owner (IndexedDB serialises readwrite transactions on a store).
-export async function claimWriter() {
-  const d = await idb();
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = d.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(TAB_ID, OWNER_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error || new Error('claim aborted'));
-    });
-  } finally {
-    d.close();
-  }
+// A stash left by the page that held the claim until now is applied here; one from anyone else is dropped.
+export function claimWriter() {
+  return withDb((d) => new Promise((resolve, reject) => {
+    const tx = d.transaction(IDB_STORE, 'readwrite');
+    const store = tx.objectStore(IDB_STORE);
+    const owner = store.get(OWNER_KEY);
+    owner.onsuccess = () => {
+      const st = readStash();
+      if (st && st.tab === owner.result && typeof st.b64 === 'string') {
+        try { store.put(unb64(st.b64), IDB_KEY); } catch (e) { console.warn('stashed save could not be applied', e); }
+      }
+      clearStash();
+      store.put(TAB_ID, OWNER_KEY);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error || new Error('claim aborted'));
+  }));
 }
 
 // ---------- save state ----------
@@ -123,38 +159,107 @@ function setSaveState(next) {
   for (const fn of saveListeners) { try { fn(next); } catch (e) { console.error(e); } }
 }
 
+// ---------- batched saves ----------
+// Every write marks the database dirty and asks for a save. Saves are coalesced: the whole
+// database is exported at most once per SAVE_DELAY_MS (a burst of writes waits until it goes
+// quiet, but never longer than SAVE_MAX_WAIT_MS). A pending save is flushed right away when the
+// page is hidden or closed, and whenSaved() flushes it too. The writer-claim check runs inside
+// every IndexedDB write (idbSet), so every flush is checked.
+export const SAVE_DELAY_MS = 400;
+export const SAVE_MAX_WAIT_MS = 2000;
+
 let persistChain = Promise.resolve(true);
-let pending = 0;
-// Queue a save of the current database. Resolves to true when it reached
-// IndexedDB, false when it failed (the failure is reported via onSaveState).
-export function persist() {
+let inflight = 0;       // exports handed to IndexedDB and not finished yet
+let dirty = false;      // writes since the last export
+let waiters = [];       // resolve functions of persist() calls waiting for the next export
+let timer = null;
+let firstDirtyAt = 0;
+let exportCount = 0;
+// For tests: how many times the database was exported, and whether a save is waiting.
+export function getSaveStats() { return { exports: exportCount, pending: dirty, inflight }; }
+
+function settleWaiters(list, ok) { for (const fn of list) fn(ok); }
+
+// The page is going away: also leave the latest bytes where they survive (see "exit stash").
+function stashForExit() {
+  if (!writable || needsCreate || (!dirty && inflight === 0)) return;
+  try {
+    const bytes = db.export();
+    if (bytes.length <= STASH_MAX_BYTES) localStorage.setItem(STASH_KEY, JSON.stringify({ tab: TAB_ID, b64: b64(bytes) }));
+  } catch (e) { console.warn('exit save failed', e); }
+}
+
+// Export now (if anything is dirty) and queue the IndexedDB write. Returns the chain.
+function flush(exiting = false) {
+  clearTimeout(timer);
+  timer = null;
+  if (exiting) stashForExit();
+  if (!dirty) return persistChain;
+  dirty = false;
+  const mine = waiters;
+  waiters = [];
   if (!writable) {
-    const err = new ReadOnlyError();
-    setSaveState({ status: 'error', error: err });
-    return Promise.resolve(false);
+    setSaveState({ status: 'error', error: new ReadOnlyError() });
+    settleWaiters(mine, false);
+    return persistChain;
   }
-  const bytes = db.export();
+  let bytes;
+  try { bytes = db.export(); exportCount++; } catch (e) {
+    console.error('export failed', e);
+    setSaveState({ status: 'error', error: e });
+    settleWaiters(mine, false);
+    return persistChain;
+  }
   const createOnly = needsCreate;
   needsCreate = false;
-  pending++;
-  if (saveState.status !== 'error') setSaveState({ status: 'saving', error: null });
+  inflight++;
   persistChain = persistChain
     .then(() => idbSet(bytes, { createOnly }))
     .then(() => {
-      pending--;
-      if (pending === 0) setSaveState({ status: 'saved', error: null, at: Date.now() });
+      inflight--;
+      if (inflight === 0 && !dirty) { clearStash(); setSaveState({ status: 'saved', error: null, at: Date.now() }); }
+      settleWaiters(mine, true);
       return true;
     }, (e) => {
-      pending--;
+      inflight--;
       console.error('save failed', e);
+      if (createOnly) needsCreate = true; // nothing reached the store: the next save is still the first
       if (e instanceof NotOwnerError || e instanceof ExistsError) writable = false;
       setSaveState({ status: 'error', error: e });
+      settleWaiters(mine, false);
       return false;
     });
   return persistChain;
 }
-export const whenSaved = () => persistChain;
-export const retrySave = () => persist();
+
+// Ask for a save of the current database. Resolves to true when it reached IndexedDB, false when
+// it failed (the failure is reported via onSaveState). Many calls in a burst share one export.
+export function persist() {
+  if (!writable) {
+    setSaveState({ status: 'error', error: new ReadOnlyError() });
+    return Promise.resolve(false);
+  }
+  const now = Date.now();
+  if (!dirty) firstDirtyAt = now;
+  dirty = true;
+  if (saveState.status !== 'error') setSaveState({ status: 'saving', error: null });
+  const done = new Promise((resolve) => waiters.push(resolve));
+  clearTimeout(timer);
+  timer = setTimeout(flush, Math.max(0, Math.min(SAVE_DELAY_MS, firstDirtyAt + SAVE_MAX_WAIT_MS - now)));
+  return done;
+}
+// Save immediately instead of waiting out the delay.
+export function persistNow() { const p = persist(); flush(); return p; }
+// Flush a pending save and resolve when everything is written (true) or a save failed (false).
+export function whenSaved() { flush(); return persistChain; }
+export const retrySave = () => persistNow();
+
+// Flush when the page is hidden or going away. Exported so a test can hand it fake targets.
+export function installFlushHooks(win, doc) {
+  if (win && win.addEventListener) win.addEventListener('pagehide', () => { flush(true); });
+  if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'hidden') flush(true); });
+}
+installFlushHooks(typeof window !== 'undefined' ? window : null, typeof document !== 'undefined' ? document : null);
 
 // ---------- open ----------
 
@@ -171,6 +276,8 @@ const toBytes = (v) => (v instanceof Uint8Array ? v : v instanceof ArrayBuffer ?
 // case nothing is written and the stored record is left exactly as it was.
 export async function openFromStore() {
   await loadSql();
+  // Anything still waiting to be saved belongs to the database being replaced.
+  clearTimeout(timer); timer = null; dirty = false; settleWaiters(waiters, false); waiters = [];
   let saved;
   try { saved = await idbGet(); } catch (e) { throw new DbReadError(`Couldn't read your saved data (${e && e.message ? e.message : e}).`, e); }
   if (saved === null) {
@@ -297,7 +404,7 @@ export async function replaceWith(bytes, prepare) {
     throw e;
   }
   db = next;
-  const ok = await persist();
+  const ok = await persistNow();
   if (!ok) {
     db = old;
     next.close();
@@ -321,6 +428,7 @@ export function qi(name) {
 
 export function kindOf(declaredType) {
   const t = String(declaredType || '').toUpperCase();
+  if (t.includes('BOOL')) return 'boolean';
   if (t.includes('DATETIME') || t.includes('TIMESTAMP')) return 'datetime';
   if (t.includes('DATE') || t.includes('TIME')) return 'date';
   if (/INT|REAL|NUM|FLOA|DOUB|DEC/.test(t)) return 'number';
@@ -350,7 +458,7 @@ export function schemaSummary() {
   return userTables().map((t) => ({ table: t, columns: columns(t).map((c) => ({ name: c.name, kind: c.kind })) }));
 }
 
-const sqlType = { date: 'DATE', datetime: 'DATETIME', number: 'REAL', text: 'TEXT', ref: 'INTEGER' };
+const sqlType = { date: 'DATE', datetime: 'DATETIME', number: 'REAL', text: 'TEXT', ref: 'INTEGER', boolean: 'BOOLEAN' };
 
 export function createTable(name, cols) {
   const defs = cols.map((c) => `${qi(c.key)} ${sqlType[c.kind] || 'TEXT'}`).join(', ');

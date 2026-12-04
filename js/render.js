@@ -1,6 +1,6 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
-import { query, run, batch, qi } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, DATE_KINDS, FILTER_PERIODS } from './spec.js';
+import { query, run, qi } from './db.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, DATE_KINDS, FILTER_PERIODS } from './spec.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -32,7 +32,10 @@ function fmtNum(v, format, decimals) {
   if (Number.isInteger(n) && !decimals) return n.toLocaleString('en-US');
   return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
+// A boolean shows as a check mark, or nothing.
+const isTrue = (v) => v === true || v === 1 || v === '1' || (typeof v === 'string' && v.toLowerCase() === 'true');
 function fmt(v, meta, opts = {}) {
+  if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
   if (meta && meta.kind === 'date') return fmtDate(v);
   if (meta && meta.kind === 'datetime') return fmtDateTime(v);
@@ -90,7 +93,7 @@ export function activeFlow(iface, now = new Date()) {
 function writable(iface, slot) {
   const b = iface.bindings[slot];
   if (!b) throw new Error(`No table bound to "${slot}"`);
-  if (b.access !== 'write') throw new Error('This interface only has read access to that table.');
+  if (!canWrite(b.access)) throw new Error('This interface only has read access to that table.');
   return b;
 }
 
@@ -232,6 +235,11 @@ function lastRowOf(b, h) {
   } catch { return null; }
 }
 const fmtStep = (n) => String(Number(n));
+// A yes/no field: a hidden input carries the value (0 or 1); the switch button flips it (data-act="bool-toggle").
+export function switchRow(name, label, on) {
+  return `<div class="row field switch-field"><span class="field-label">${esc(label)}</span><input type="hidden" name="${esc(name)}" value="${on ? 1 : 0}">
+    <button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" data-act="bool-toggle"><i></i></button></div>`;
+}
 
 function formBlock(b, ref, h, ctx) {
   const dl = ref.replace(/\./g, '-');
@@ -258,6 +266,9 @@ function formBlock(b, ref, h, ctx) {
     const name = esc(f.col);
     const req = f.optional === true ? '' : 'required';
     let input;
+    if (meta.kind === 'boolean') {
+      return switchRow(f.col, f.label || colLabel(meta), false);
+    }
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
@@ -533,7 +544,7 @@ export function submitForm(iface, ref, formData, ctx = {}) {
   const b = blockAt(iface.spec, ref);
   const h = helpers(iface);
   if (!b || b.type !== 'form') throw new Error('Not a form');
-  if (iface.bindings[b.slot].access !== 'write') throw new Error('This interface only has read access to that table.');
+  if (!canWrite(iface.bindings[b.slot].access)) throw new Error('This interface only has read access to that table.');
   const cols = [];
   const vals = [];
   const screenId = String(ref).split('.')[0];
@@ -545,6 +556,7 @@ export function submitForm(iface, ref, formData, ctx = {}) {
   for (const f of b.fields) {
     const meta = h.meta(b.slot, f.col);
     if (meta.kind === 'ref') continue;
+    if (meta.kind === 'boolean') { cols.push(h.C(b.slot, f.col)); vals.push(isTrue(String(formData.get(f.col) ?? '').trim()) ? 1 : 0); continue; }
     let v = String(formData.get(f.col) ?? '').trim();
     if (v === '') {
       if (f.optional !== true) throw new Error(`${f.label || colLabel(meta)} is required.`);
@@ -577,7 +589,8 @@ export function editFields(iface, slot, id) {
   const fields = h.need(slot).columns.filter((c) => c.kind !== 'ref').map((c) => {
     const raw = row[iface.bindings[slot].columns[c.key]];
     let value = raw === null || raw === undefined ? '' : String(raw);
-    if (c.kind === 'date') value = value.slice(0, 10);
+    if (c.kind === 'boolean') value = isTrue(raw) ? '1' : '0';
+    else if (c.kind === 'date') value = value.slice(0, 10);
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
     return { key: c.key, label: c.label || colLabel(c), kind: c.kind, value };
   });
@@ -594,7 +607,8 @@ export function updateRow(iface, slot, id, formData) {
   for (const c of h.need(slot).columns) {
     if (c.kind === 'ref') continue;
     let v = String(formData.get(c.key) ?? '').trim();
-    if (v === '') v = null;
+    if (c.kind === 'boolean') v = isTrue(v) ? 1 : 0;
+    else if (v === '') v = null;
     else if (c.kind === 'number') {
       v = Number(v);
       if (!Number.isFinite(v)) throw new Error(`${c.label || colLabel(c)} must be a number.`);
@@ -607,33 +621,4 @@ export function updateRow(iface, slot, id, formData) {
   return { table: h.table(slot) };
 }
 
-// Rows of other slots of this interface that point at this row (their ref column = id). Only these go with it.
-export function deleteImpact(iface, slot, id) {
-  const linked = [];
-  for (const n of iface.spec.needs) {
-    if (n.slot === slot) continue;
-    const b = iface.bindings[n.slot];
-    if (!b) continue;
-    for (const c of n.columns) {
-      if (c.kind !== 'ref' || c.to !== slot || !b.columns[c.key]) continue;
-      const count = query(`SELECT COUNT(*) AS n FROM ${qi(b.table)} WHERE ${qi(b.columns[c.key])} = ?`, [Number(id)])[0].n;
-      linked.push({ slot: n.slot, table: b.table, label: n.label || n.slot, col: c.key, count, writable: b.access === 'write' });
-    }
-  }
-  return { linked, total: linked.reduce((t, l) => t + l.count, 0), blocked: linked.some((l) => l.count > 0 && !l.writable) };
-}
-
-// Delete a row and the rows linked to it, in one transaction. Only runs with confirm: true (the sheet's confirmed Delete).
-export function deleteRow(iface, slot, id, opts = {}) {
-  if (opts.confirm !== true) throw new Error('Deleting needs confirmation.');
-  const h = helpers(iface);
-  writable(iface, slot);
-  if (!validId(id) || !query(`SELECT 1 AS x FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]).length) throw new Error('That row no longer exists.');
-  const impact = deleteImpact(iface, slot, id);
-  if (impact.blocked) throw new Error('This also deletes rows this interface can only read, so nothing was deleted.');
-  batch((exec) => {
-    for (const l of impact.linked) if (l.count) exec(`DELETE FROM ${qi(l.table)} WHERE ${qi(iface.bindings[l.slot].columns[l.col])} = ?`, [Number(id)]);
-    exec(`DELETE FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]);
-  });
-  return { table: h.table(slot), linked: impact.linked.filter((l) => l.count) };
-}
+// Deleting lives in js/rows.js (deleteImpact, deleteRows, restoreRows).

@@ -165,6 +165,10 @@ export const trainingLog = {
   ],
 };
 
+// The marketplace copy of Training Log asks for `delete` access (its edit lists can delete rows).
+// The exported trainingLog stays as it is: the agent prompt embeds it, and 1a changes no prompt.
+const trainingLogInstall = { ...trainingLog, needs: trainingLog.needs.map((n) => ({ ...n, access: 'delete' })) };
+
 // Marketplace listing. `spec` present means it really installs; otherwise it is a placeholder.
 export const CATALOG = [
   {
@@ -189,7 +193,7 @@ export const CATALOG = [
     ],
   },
   {
-    key: 'training', spec: trainingLog, preinstall: false, // marketplace only: a fresh install keeps just the first three
+    key: 'training', spec: trainingLogInstall, preinstall: false, // marketplace only: a fresh install keeps just the first three
     chat: [
       { role: 'user', text: 'Build me a workout tracker: log sets with exercise, reps and weight, and show my progress.' },
       { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen where you log each set, and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },

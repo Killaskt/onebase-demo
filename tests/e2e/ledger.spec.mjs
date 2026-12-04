@@ -187,7 +187,7 @@ test('Training Log: overview, docked log sheet with steppers and pre-filled valu
   await expect(drawer.locator('.drawer-head h2')).toHaveText('Training Log');
   await expect(drawer.locator('.drawer-head p')).toHaveText(/^v1 · edited /);
   await expect(drawer.getByText('Edit with agent')).toBeVisible();
-  await expect(drawer.getByRole('button', { name: /Data & bindings/ })).toContainText('sessions, sets · read & write');
+  await expect(drawer.getByRole('button', { name: /Data & bindings/ })).toContainText('sessions, sets · read, write & delete');
   await expect(drawer.getByRole('button', { name: /Version history/ })).toContainText('1 version');
   await expect(drawer.locator('.picker')).toContainText('Claude (Anthropic)');
   await expect(drawer).toContainText('?? of ?? builds left this month · cap TBD');

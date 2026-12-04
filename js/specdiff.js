@@ -91,7 +91,7 @@ export function diffSpecs(before, after) {
     if (!old) { lines.push(`New table access: ${n.slot}`); continue; }
     for (const c of n.columns || []) if (!(old.columns || []).some((x) => x.key === c.key)) lines.push(`New column: ${c.key} (${c.kind}) in ${n.slot}`);
     for (const c of old.columns || []) if (!(n.columns || []).some((x) => x.key === c.key)) lines.push(`Removed column: ${c.key} from ${n.slot}`);
-    if (old.access !== n.access) lines.push(`${n.slot}: now ${n.access === 'write' ? 'read and write' : 'read-only'}`);
+    if (old.access !== n.access) lines.push(`${n.slot}: now ${n.access === 'delete' ? 'read, write and delete' : n.access === 'write' ? 'read and write' : 'read-only'}`);
   }
   for (const n of bn) if (!(after.needs || []).some((x) => x.slot === n.slot)) lines.push(`No longer uses: ${n.slot}`);
 

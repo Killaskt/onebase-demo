@@ -12,3 +12,13 @@ export const PROMPTS = [
   { slug: 'study', prompt: 'I want to time my study sessions for my classes' },
   { slug: 'bjj', prompt: 'jiu jitsu training log, classes, rolls and techniques I learn' },
 ];
+
+// The 4-prompt real-model check for Phase 1b (opt-in, never in CI): a fresh workout, the owner's verbatim v4 edit
+// request (an EDIT of the workout built by the first prompt: `base` names it), a packing list and one old prompt.
+export const V4_EDIT = "Make each workout technique or cardio during an a workout into an active workout card then you can add a new rep to with a button to show that rep is competed, if you can't do this be clear about why and what's stopping you, or what abilities or ui features you need. I can request the dev";
+export const SUBSET = [
+  { slug: 'workout-fresh', prompt: 'Build me a workout tracker' },
+  { slug: 'workout-v4-edit', prompt: V4_EDIT, edit: true, base: 'workout-fresh' },
+  { slug: 'packing', prompt: 'packing list for my trip' },
+  PROMPTS.find((p) => p.slug === 'reading'),
+];

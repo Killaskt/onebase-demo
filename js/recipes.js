@@ -7,7 +7,7 @@ export const GENERAL_CHECKLIST = [
   '- Home answers "how am I doing?" (1-2 stats blocks) and offers the ONE main action as the primary button.',
   '- Design for the 2-3 intents the user returns for; logging must take few taps (sensible defaults, suggest on text, datetime defaults to now).',
   '- 3+ destinations: use tabs (home first), not link buttons. A history screen (list, rule:true, edit:true, limit 50) with a filter block (category chips or period) so entries can be found and fixed; a progress screen with a period filter when there is a date plus a number. Home stats usually use range (e.g. this week).',
-  '- Parent/child data (a session with many sets, a book with many readings) uses ref + scope, not one flat table.',
+  '- Parent/child data (a session with many sets, a book with many readings) uses ref + scope, not one flat table. A session of items = a card per item, not a flat list.',
   '- Anything with a start and an end (workout, sleep, fast) is a flow with Start/Finish buttons so it survives a reload.',
   '- Do not bake in personal targets. Say your assumptions to the user and invite correction.',
 ].join('\n');
@@ -16,11 +16,12 @@ export const RECIPES = [
   {
     id: 'workouts', match: /workout|gym|lift|strength|training|exercise|\bsets?\b|\breps?\b|bodybuild|powerlift/i,
     title: 'Workouts and strength training',
-    assumptions: ['A workout is a session of 2-5 exercises, each logged as sets (exercise, reps, weight).', 'Weight units are the user\'s own; do not label kg or lb.', 'Sessions are timed: Start workout, log sets, Finish workout.'],
-    intents: ['Start a workout and log sets fast', 'See what I did last time', 'Check I am getting stronger'],
-    screens: ['tabs Training, History, Progress; home: this-week stats (sessions, sets, best weight), primary Start workout, recent sessions', 'active: set form (exercise suggest, reps, weight, time), this session\'s sets, Finish workout', 'session_detail: that session\'s sets and totals', 'history: period filter, all sessions (edit:true)', 'progress: period filter, weight over time, sets by exercise'],
-    stats: ['sessions count', 'sets count', 'best (max) weight'],
-    niceToHave: ['volume = sets x reps x weight and personal records (future, needs computed columns)', 'rest timer, routines/templates (future)', 'a notes field on the session'],
+    assumptions: ['A workout is a session of 2-5 exercises, each shown as a card with its sets (weight, reps, done).', 'Weight units are the user\'s own; do not label kg or lb.', 'Sessions are timed: Start workout, add exercise cards, log sets, Finish workout.'],
+    intents: ['Start a workout and add exercises', 'Log a set in one tap (+ Set copies the last one)', 'See what I did last time', 'Check I am getting stronger'],
+    screens: ['tabs Training, History, Progress; home: this-week stats (sets count, best weight), primary Start workout, recent workouts (open detail)', 'active: stats (scope open), collection of exercise cards, form to add an exercise, primary Finish workout', 'workout_detail: stats scope row, the same cards read-only', 'history: period filter, workouts list (rule, edit)', 'progress: period filter, weight over time, exercises by name'],
+    stats: ['sets count', 'best (max) weight'],
+    cards: 'workouts (flow started_at/ended_at, screen active, notes) > exercises (child flow started_at/done_at, screen null; workout ref, name) > sets (workout ref, exercise ref, weight, reps, done boolean, at); access delete on all three. Active screen: collection exercises scope open, template card (title $row.name, badge $row.done_at) holding a collection sets scope parent sorted by at with a line of stepper weight, stepper reps, toggle done; action insert "+ Set" set {workout:$open, exercise:$parent, weight:$last.weight, reps:$last.reps, done:0, at:$now}; action finish target row "Done" with when {col:done_at, op:empty}; action delete target row "Remove" style link. The add-exercise form (scope open) has fields name (suggest) and started_at.',
+    niceToHave: ['volume = sets x reps x weight and personal records (future, needs computed columns)', 'rest timer, routines/templates (future)', 'a notes field on the workout'],
   },
   {
     id: 'cardio', match: /\bruns?\b|running|jog|cycl|\bbik(e|ing)\b|\brides?\b|cardio|swim|\bwalks?\b|hik(e|ing)|\bpace\b|marathon/i,
@@ -56,7 +57,8 @@ export const RECIPES = [
     intents: ['Add a book I want to read', 'Mark what I am reading or finished', 'See what I read this year and what I rated highest'],
     screens: ['tabs Reading, Library, Stats; home: stats (books, average rating), primary Add a book, currently reading list (filter status Reading)', 'add: form (title, author, status options, rating, finished date, notes) then back', 'library: status chips filter, list rule:true edit:true limit 100', 'stats: period filter, finished by month (bar), rating by status'],
     stats: ['books count', 'average rating', 'best rating'],
-    niceToHave: ['reading goal (future)', 'page count and pages per day (future)', 'quotes (future)'],
+    cards: 'For books being read: collection books (where status eq Reading) of cards (title $row.title, subtitle $row.author) with a stepper on pages_read, a toggle finished, a stamp action finished_at, delete link; needs a number column pages_read and a boolean finished.',
+    niceToHave: ['reading goal (future)', 'pages per day (future)', 'quotes (future)'],
   },
   {
     id: 'meals', match: /meal|\beat\b|\bate\b|eating|food|calorie|nutrition|diet|protein|macro|breakfast|dinner/i,
@@ -75,6 +77,16 @@ export const RECIPES = [
     screens: ['tabs Today, History, Trends; home: this-week stats (average sleep, average mood via range), primary Log today, last 3', 'log: form (date, hours, mood, energy, note) then back', 'history: period filter, list rule:true edit:true', 'trends: period filter, sleep over time (line), mood over time (line), mood by month (bar avg)'],
     stats: ['average hours', 'average mood', 'entries count'],
     niceToHave: ['correlation of sleep and mood (future)', 'tags like caffeine or exercise (future)'],
+  },
+  {
+    id: 'packing', match: /\bpack(ing)?\b|checklist|check list|to-?do|shopping list|grocery list|chores|errands/i,
+    title: 'Packing lists and checklists',
+    assumptions: ['One row per item: name, category (text), quantity (number, optional), packed (boolean).', 'A trip or list is optional; keep one list unless the user names several.', 'Ticking is one tap on a toggle, no form.'],
+    intents: ['Add an item fast', 'Tick things off as I pack', 'See what is still left'],
+    screens: ['home: stats (items count, left to pack via where packed eq 0), collection of items grouped by category as lines (title $row.name, value $row.qty, toggle packed), form to add an item'],
+    stats: ['items count', 'left to pack (where packed eq 0)'],
+    cards: 'collection items sort category, groupBy category, groupTemplate card (title $group, action insert "+ Item" set {category:$group, packed:0}), template line (title $row.name, value $row.qty, toggle packed, action delete row if offered); access write, or delete when Remove exists; minVersion 0.4.1.',
+    niceToHave: ['several named trips (future: needs parent slot with ref)', 'templates for repeat trips (future)'],
   },
   {
     id: 'generic', fallback: true, match: /./,
@@ -105,6 +117,7 @@ export function formatRecipes(recipes) {
     `Intents: ${r.intents.join('; ')}.`,
     `Screens: ${r.screens.join(' | ')}`,
     `Stats: ${r.stats.join(', ')}.`,
+    ...(r.cards ? [`Cards: ${r.cards}`] : []),
     `Nice to have: ${r.niceToHave.join('; ')}.`,
   ].join('\n')).join('\n\n');
 }

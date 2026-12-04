@@ -1,6 +1,20 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, canWrite } from './spec.js';
+import { screensOf, allBlocks, canWrite, canDelete } from './spec.js';
+
+const isAction = (n) => !!n && n.type === 'action';
+
+// Every node of a block tree with the slots of the enclosing rows (outermost first) and the nearest enclosing card.
+function walk(node, fn, rows = [], card = null) {
+  if (!node || typeof node !== 'object') return;
+  fn(node, rows, card);
+  if (node.type === 'collection') {
+    if (node.groupTemplate) walk(node.groupTemplate, fn, [...rows, node.slot], card);
+    walk(node.template, fn, [...rows, node.slot], card);
+  } else if (node.type === 'card' || node.type === 'line') {
+    for (const c of node.children || []) walk(c, fn, rows, node.type === 'card' ? node : card);
+  }
+}
 
 const MAX_BLOCKS = 6;
 
@@ -11,7 +25,9 @@ export function lintSpec(spec) {
   const blocks = allBlocks(spec).map((x) => x.block);
   const multi = Array.isArray(spec.screens);
   const writes = spec.needs.some((n) => canWrite(n.access));
-  const isPrimary = (b) => b && b.type === 'button' && b.style === 'primary';
+  const nodes = [];
+  screens.forEach((s) => (s.blocks || []).forEach((b) => walk(b, (node, rows, card) => nodes.push({ screen: s.id, node, rows, card }))));
+  const isPrimary = (b) => b && (b.type === 'button' || b.type === 'action') && b.style === 'primary';
 
   if (multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
     out.push(`The home screen "${screens[0].id}" has no primary button. Add one for the main action (for example Start or Add).`);
@@ -36,10 +52,12 @@ export function lintSpec(spec) {
   }
   for (const n of spec.needs) {
     if (!n.flow) continue;
-    if (!blocks.some((b) => b.type === 'button' && b.action === 'finish' && b.slot === n.slot)) {
+    if (!n.flow.screen) continue; // a child flow is finished from its own card (see lintCards)
+    if (!blocks.some((b) => b.type === 'button' && b.action === 'finish' && b.slot === n.slot) && !nodes.some((x) => isAction(x.node) && x.node.op === 'finish' && x.node.target === n.slot)) {
       out.push(`Slot "${n.slot}" has a flow but no button with action "finish". Add a Finish button on the "${n.flow.screen}" screen.`);
     }
   }
+  lintCards(spec, screens, nodes, out);
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
   return out;
@@ -94,4 +112,76 @@ function lintFilters(spec, screens, out) {
       }
     });
   });
+}
+
+// Slice 4b: cards, child flows and delete access.
+function lintCards(spec, screens, nodes, out) {
+  if (!Array.isArray(spec.screens)) return;
+  const slot = (name) => spec.needs.find((n) => n.slot === name);
+  const refTargets = (n) => n.columns.filter((c) => c.kind === 'ref' && c.to).map((c) => c.to);
+
+  // 1. A logging app with an open flow shows its children as a collection on the flow screen.
+  for (const n of spec.needs) {
+    if (!n.flow || !n.flow.screen) continue;
+    const kids = spec.needs.filter((k) => k.slot !== n.slot && refTargets(k).includes(n.slot));
+    if (!kids.length) continue;
+    const fs = screens.find((s) => s.id === n.flow.screen);
+    if (!fs) continue;
+    const has = (fs.blocks || []).some((b) => b.type === 'collection' && kids.some((k) => k.slot === b.slot));
+    if (!has) {
+      out.push(`Screen "${n.flow.screen}" is the flow screen of "${n.slot}" but does not show its children (${kids.map((k) => k.slot).join(', ')}) as a collection of cards. Use a collection (scope "open") with a card template, with the parts as a nested collection of lines, instead of a flat list.`);
+    }
+  }
+
+  // 2. A child flow needs a finish or stamp control inside its own card.
+  for (const n of spec.needs) {
+    if (!n.flow || n.flow.screen) continue;
+    const ok = nodes.some((x) => isAction(x.node) && ((x.node.op === 'finish' && (x.node.target === n.slot || (x.node.target === 'row' && x.rows[x.rows.length - 1] === n.slot)))
+      || (x.node.op === 'stamp' && x.node.target === 'row' && x.rows[x.rows.length - 1] === n.slot && (x.node.cols || []).includes(n.flow.end))));
+    if (!ok) out.push(`Child flow "${n.slot}" has no way to finish a row. Add an action with op "finish" and target "row" (a Done button) inside its card template, hidden with "when" once "${n.flow.end}" is set.`);
+  }
+
+  // 3. A collection that changes rows needs a way to add rows: an insert or start action, or a form, on the same screen.
+  const changes = (node) => { let r = false; walk(node, (x) => { if (x.type === 'toggle' || x.type === 'stepper' || isAction(x)) r = true; }); return r; };
+  for (const x of nodes) {
+    if (x.node.type !== 'collection' || !slot(x.node.slot) || !canWrite(slot(x.node.slot).access)) continue;
+    if (!changes(x.node.template) && !(x.node.groupTemplate && changes(x.node.groupTemplate))) continue;
+    const adds = nodes.some((y) => y.screen === x.screen && ((y.node.type === 'form' && y.node.slot === x.node.slot)
+      || (isAction(y.node) && (y.node.op === 'insert' || y.node.op === 'start') && y.node.target === x.node.slot)));
+    if (!adds) out.push(`Screen "${x.screen}": the collection of "${x.node.slot}" has controls but no way to add a row. Add an action with op "insert" (or "start") for "${x.node.slot}", or a form.`);
+  }
+
+  // 4. No two primary actions on one card.
+  for (const x of nodes) {
+    if (x.node.type !== 'card') continue;
+    const prim = (x.node.children || []).filter((c) => isAction(c) && c.style === 'primary').length;
+    if (prim > 1) out.push(`Screen "${x.screen}": a card has ${prim} primary actions. Keep one; make the others secondary or link.`);
+  }
+
+  // 5. Delete paths need delete access, and delete access is only asked for when something deletes.
+  const deletes = new Set();
+  const reach = (name) => { // deleting a row of `name` also deletes the rows that point to it
+    if (deletes.has(name)) return;
+    deletes.add(name);
+    for (const k of spec.needs) if (k.slot !== name && refTargets(k).includes(name)) reach(k.slot);
+  };
+  for (const x of nodes) {
+    if (isAction(x.node) && x.node.op === 'delete' && x.node.target === 'row') {
+      const name = x.rows[x.rows.length - 1];
+      if (slot(name) && !canDelete(slot(name).access)) out.push(`Screen "${x.screen}": a delete action on "${name}" needs "access": "delete" on slot "${name}".`);
+      if (name) reach(name);
+    }
+    if (x.node.type === 'list' && x.node.edit && slot(x.node.slot) && canDelete(slot(x.node.slot).access)) reach(x.node.slot);
+  }
+  for (const n of spec.needs) {
+    if (!canDelete(n.access)) {
+      // A delete that cascades into this slot needs delete here too.
+      if (deletes.has(n.slot) && n.access !== 'read') {
+        const parent = spec.needs.find((p) => p.slot !== n.slot && canDelete(p.access) && refTargets(n).includes(p.slot) && deletes.has(p.slot));
+        if (parent) out.push(`Slot "${n.slot}" is deleted along with "${parent.slot}" so it needs "access": "delete" too.`);
+      }
+      continue;
+    }
+    if (!deletes.has(n.slot)) out.push(`Slot "${n.slot}" asks for "delete" access but nothing deletes its rows (no delete action, no edit list on it or its parents). Use "write", or add a Remove action.`);
+  }
 }

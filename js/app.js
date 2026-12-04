@@ -9,7 +9,7 @@ import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } 
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, DATE_KINDS } from './spec.js';
+import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
 import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
@@ -1025,6 +1025,13 @@ function sheetHtml() {
       ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
       <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="act-confirm-go">${esc(s.label)}</button></div></div>`;
   }
+  if (s.kind === 'children-confirm') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit ${fresh}" role="dialog" aria-label="Finish them too?"><div class="grabber"></div>
+      <div class="sheet-head"><div><h2>${esc(openChildrenText(s.children))} Finish them too?</h2><p>Yes finishes them together with this one. Cancel finishes nothing.</p></div></div>
+      <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="children-go">Yes</button></div></div>`;
+  }
   if (s.kind === 'feedback') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -1159,6 +1166,7 @@ function render() {
   }
   updateToLatest();
   lastKey = key;
+  $app.querySelectorAll('form[data-form]').forEach(syncFormWhen);
   syncUi();
 }
 
@@ -1728,6 +1736,7 @@ const actions = {
     el.classList.toggle('on', on);
     el.setAttribute('aria-checked', String(on));
     if (state.sheet && state.sheet.kind === 'edit-row' && state.sheet.values) state.sheet.values[hid.name] = hid.value;
+    syncFormWhen(el.closest('form'));
   },
   // A tapped list row opens its detail screen, which receives the row id.
   'open-row'(el) {
@@ -1750,17 +1759,14 @@ const actions = {
     } catch (err) { toast(err.message); }
     render();
   },
-  'flow-finish'(el) {
-    const v = state.view;
-    if (!v || v.type !== 'iface') return;
-    try {
-      const iface = getIface(v.id);
-      const r = finishFlow(iface, el.dataset.slot);
-      v.stack = [homeScreenId(iface.spec)];
-      v.ruleOpen = null;
-      if (r) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) { toast('Finished'); } else { state.toast = null; } render(); }); }
-    } catch (err) { toast(err.message); }
-    render();
+  'flow-finish'(el) { finishFlowButton(el.dataset.slot, false); },
+  // "N exercises are still open. Finish them too?" answered Yes.
+  'children-go'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'children-confirm') return;
+    state.sheet = null;
+    if (s.node) performNodeAction(s.node, s.rows, { ...s.extra, finishChildren: true });
+    else finishFlowButton(s.slot, true);
   },
   // ---- row controls and actions of cards and lines (section 6). Each write re-renders: saving no longer does. ----
   'row-toggle'(el) { rowControl(el, (iface) => toggleRowCol(iface, el.dataset.node, el.dataset.rows)); },
@@ -1769,18 +1775,20 @@ const actions = {
     const v = state.view;
     if (!v || v.type !== 'iface' || state.sheet) return;
     const hit = nodeAt(getIface(v.id).spec, el.dataset.node);
+    // An action inside a groupTemplate knows its group ($group).
+    const extra = el.dataset.group !== undefined ? { group: { value: el.dataset.group, isNull: el.dataset.groupNull === '1' } } : {};
     if (hit && hit.node.confirm === true && hit.node.op !== 'delete') {
-      state.sheet = { kind: 'act-confirm', node: el.dataset.node, rows: el.dataset.rows, label: hit.node.label, error: null, fresh: true };
+      state.sheet = { kind: 'act-confirm', node: el.dataset.node, rows: el.dataset.rows, extra, label: hit.node.label, error: null, fresh: true };
       render();
       return;
     }
-    performNodeAction(el.dataset.node, el.dataset.rows);
+    performNodeAction(el.dataset.node, el.dataset.rows, extra);
   },
   'act-confirm-go'() {
     const s = state.sheet;
     if (!s || s.kind !== 'act-confirm') return;
     state.sheet = null;
-    performNodeAction(s.node, s.rows);
+    performNodeAction(s.node, s.rows, s.extra);
   },
   'retry-save'() { retrySave().then((ok) => { toast(ok ? 'Saved' : 'Still not saved'); render(); }); },
   'retry-open'() { state.block = { ...state.block, busy: true }; render(); becomeWriter(); },
@@ -1839,13 +1847,15 @@ function rowControl(el, write) {
 
 // Run an action node of the open interface. insert, stamp and finish write at once; delete goes through the
 // same confirm sheet and Undo toast as the edit sheet's Delete (js/rows.js).
-function performNodeAction(addr, rows) {
+function performNodeAction(addr, rows, extra = {}) {
   const v = state.view;
   if (!v || v.type !== 'iface') return;
   try {
     const iface = getIface(v.id);
-    const r = runNodeAction(iface, addr, rows);
-    if (r.op === 'delete') {
+    const r = runNodeAction(iface, addr, rows, extra);
+    if (r.op === 'finish-confirm') {
+      state.sheet = { kind: 'children-confirm', node: addr, rows, extra, slot: r.slot, children: r.children, fresh: true };
+    } else if (r.op === 'delete') {
       const plan = deleteImpact(r.slot, r.id, { iface, interfaces: loadInterfaces() });
       if (plan.blockedBy || plan.total > 0 || r.confirm) {
         state.sheet = { kind: 'edit-row', slot: r.slot, row: r.id, values: {}, confirm: true, plan, error: null, from: 'action', fresh: true };
@@ -1860,6 +1870,49 @@ function performNodeAction(addr, rows) {
     }
   } catch (err) { toast(err.message); }
   render();
+}
+
+// "2 exercises are still open." (the question is added by the sheet)
+function openChildrenText(c) {
+  const parts = (c.parts || []).map((p) => {
+    const name = String(p.label || p.slot).toLowerCase();
+    return `${p.count} ${p.count === 1 && /s$/.test(name) ? name.slice(0, -1) : name}`;
+  });
+  const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] || 'Some items';
+  return `${what} ${c.total === 1 ? 'is' : 'are'} still open.`;
+}
+
+// The Finish button of a top-level flow. With open child rows it asks first (section 9).
+function finishFlowButton(slot, children) {
+  const v = state.view;
+  if (!v || v.type !== 'iface') return;
+  try {
+    const iface = getIface(v.id);
+    const r = finishFlow(iface, slot, children ? { children: true } : {});
+    if (r && r.needsConfirm) {
+      state.sheet = { kind: 'children-confirm', slot, children: r.children, fresh: true };
+    } else {
+      v.stack = [homeScreenId(iface.spec)];
+      v.ruleOpen = null;
+      if (r) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) { toast('Finished'); } else { state.toast = null; } render(); }); }
+    }
+  } catch (err) { toast(err.message); }
+  render();
+}
+
+// Section 13: form fields with `when` show and hide as the person changes another field, with no re-render (focus stays).
+function syncFormWhen(form) {
+  if (!form || !form.querySelectorAll) return;
+  form.querySelectorAll('[data-when]').forEach((box) => {
+    let w;
+    try { w = JSON.parse(box.dataset.when); } catch { return; }
+    const src = form.elements[w.col];
+    const srcBox = src && src.closest ? src.closest('[data-when]') : null;
+    const val = src && !(srcBox && srcBox.hidden) ? src.value : '';
+    const ok = whenHolds(w, val, box.dataset.whenKind);
+    box.hidden = !ok;
+    box.querySelectorAll('input, select, textarea, button').forEach((i) => { i.disabled = !ok; });
+  });
 }
 
 // After a delete: screens opened for a row that no longer exists are popped (with anything above them).
@@ -1981,6 +2034,7 @@ $app.addEventListener('submit', (e) => {
 
 $app.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   const c = el.dataset.change;
   if (c === 'restore-file') { pickRestoreFile(el); return; }
   if (c === 'fb-files') { pickFeedbackFiles(el); return; }
@@ -1992,6 +2046,7 @@ $app.addEventListener('change', (e) => {
 
 $app.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   if (el.matches('textarea[name="msg"]')) {
     state.drafts[el.form.dataset.chat] = el.value;
     syncComposer(el.form);

@@ -102,29 +102,40 @@ const expenseLog = {
   ],
 };
 
-// Sessions-based worked example (also the one in the agent prompt): a workout is a
-// session (a flow with Start/Finish) that holds many sets. Uses datetime, ref, flow,
-// scope and list "open", plus the slice 3 vocabulary: tabs, range, filter and edit.
+// The worked example (also the one in the agent prompt, the no-key scripted workout and the Marketplace
+// Training Log). Phase 1b card style: a workout is a flow, each exercise is a child flow shown as a card on the
+// active screen, its sets are compact lines (steppers and a done toggle), "+ Set" copies the last set ($last),
+// Done is hidden once an exercise is finished (when). Needs OneBase 0.4.1.
 export const trainingLog = {
   name: 'Training Log',
   icon: '🏋️',
   color: '#2b8a3e',
-  description: 'Start a workout, log sets, see your progress.',
+  description: 'Log workouts as exercise cards with sets.',
+  minVersion: '0.4.1',
   needs: [
-    { slot: 'sessions', label: 'Workout sessions', access: 'write',
+    { slot: 'workouts', label: 'Workouts', access: 'delete',
       flow: { start: 'started_at', end: 'ended_at', screen: 'active' },
       columns: [
-        { key: 'started_at', kind: 'datetime', label: 'Started' },
-        { key: 'ended_at', kind: 'datetime', label: 'Finished' },
-        { key: 'notes', kind: 'text', label: 'Notes' },
+        { key: 'started_at', kind: 'datetime' },
+        { key: 'ended_at', kind: 'datetime' },
+        { key: 'notes', kind: 'text' },
       ] },
-    { slot: 'sets', label: 'Sets', access: 'write',
+    { slot: 'exercises', label: 'Exercises', access: 'delete',
+      flow: { start: 'started_at', end: 'done_at', screen: null },
       columns: [
-        { key: 'session', kind: 'ref', to: 'sessions', label: 'Session' },
-        { key: 'at', kind: 'datetime', label: 'Time' },
-        { key: 'exercise', kind: 'text', label: 'Exercise' },
-        { key: 'reps', kind: 'number', label: 'Reps' },
-        { key: 'weight', kind: 'number', label: 'Weight' },
+        { key: 'workout', kind: 'ref', to: 'workouts' },
+        { key: 'name', kind: 'text' },
+        { key: 'started_at', kind: 'datetime' },
+        { key: 'done_at', kind: 'datetime' },
+      ] },
+    { slot: 'sets', label: 'Sets', access: 'delete',
+      columns: [
+        { key: 'workout', kind: 'ref', to: 'workouts' },
+        { key: 'exercise', kind: 'ref', to: 'exercises' },
+        { key: 'weight', kind: 'number', default: 20 },
+        { key: 'reps', kind: 'number', default: 8 },
+        { key: 'done', kind: 'boolean' },
+        { key: 'at', kind: 'datetime' },
       ] },
   ],
   tabs: [
@@ -134,40 +145,48 @@ export const trainingLog = {
   ],
   screens: [
     { id: 'home', title: 'Training', blocks: [
-      { type: 'stats', slot: 'sessions', range: { col: 'started_at', period: 'week' }, items: [{ label: 'Workouts this week', agg: 'count' }] },
-      { type: 'stats', slot: 'sets', range: { col: 'at', period: 'week' }, items: [{ label: 'Sets this week', agg: 'count' }, { label: 'Best weight this week', agg: 'max', col: 'weight' }] },
-      { type: 'button', label: 'Start workout', action: 'start', slot: 'sessions', style: 'primary' },
-      { type: 'list', slot: 'sessions', title: 'Recent workouts', cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 3, open: 'session_detail' },
+      { type: 'stats', slot: 'sets', range: { col: 'at', period: 'week' }, items: [{ label: 'Sets this week', agg: 'count' }, { label: 'Best weight', agg: 'max', col: 'weight' }] },
+      { type: 'button', label: 'Start workout', action: 'start', slot: 'workouts', style: 'primary' },
+      { type: 'list', slot: 'workouts', title: 'Recent workouts', cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 3, open: 'workout_detail' },
     ] },
     { id: 'active', title: 'Workout', blocks: [
-      { type: 'form', slot: 'sets', title: 'Log a set', submit: 'Save set', scope: 'open', fields: [
-        { col: 'exercise', label: 'Exercise', placeholder: 'Squat', suggest: true },
-        { col: 'reps', label: 'Reps', min: 0 },
-        { col: 'weight', label: 'Weight', min: 0, step: 0.5 },
-        { col: 'at', label: 'Time' },
+      { type: 'stats', slot: 'sets', scope: 'open', items: [{ label: 'Sets', agg: 'count' }, { label: 'Top weight', agg: 'max', col: 'weight' }] },
+      { type: 'collection', slot: 'exercises', scope: 'open', title: 'Exercises', sort: { col: 'started_at', dir: 'asc' },
+        template: { type: 'card', title: '$row.name', badge: '$row.done_at', children: [
+          { type: 'collection', slot: 'sets', scope: 'parent', sort: { col: 'at', dir: 'asc' }, empty: 'No sets yet',
+            template: { type: 'line', children: [
+              { type: 'stepper', col: 'weight', label: 'weight', step: 2.5, min: 0, max: 999 },
+              { type: 'stepper', col: 'reps', label: 'reps', step: 1, min: 0, max: 99 },
+              { type: 'toggle', col: 'done' },
+            ] } },
+          { type: 'action', label: '+ Set', op: 'insert', target: 'sets', style: 'secondary',
+            set: { workout: '$open', exercise: '$parent', weight: '$last.weight', reps: '$last.reps', done: 0, at: '$now' }, when: { col: 'done_at', op: 'empty' } },
+          { type: 'action', label: 'Done', op: 'finish', target: 'row', style: 'secondary', when: { col: 'done_at', op: 'empty' } },
+          { type: 'action', label: 'Remove', op: 'delete', target: 'row', style: 'link' },
+        ] } },
+      { type: 'form', slot: 'exercises', title: 'Add an exercise', submit: 'Add exercise', scope: 'open', fields: [
+        { col: 'name', label: 'Exercise', placeholder: 'Squat', suggest: true },
       ] },
-      { type: 'list', slot: 'sets', title: 'This workout', scope: 'open', edit: true, cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'desc' }, limit: 50 },
-      { type: 'button', label: 'Finish workout', action: 'finish', slot: 'sessions', style: 'primary' },
+      { type: 'button', label: 'Finish workout', action: 'finish', slot: 'workouts', style: 'primary' },
     ] },
     { id: 'history', title: 'History', blocks: [
-      { type: 'filter', slot: 'sessions', col: 'started_at', periods: ['week', 'month', 'year', 'all'] },
-      { type: 'list', slot: 'sessions', title: 'All workouts', rule: true, edit: true, cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 50, open: 'session_detail' },
+      { type: 'filter', slot: 'workouts', col: 'started_at', periods: ['week', 'month', 'year', 'all'] },
+      { type: 'list', slot: 'workouts', title: 'All workouts', rule: true, edit: true, cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 50, open: 'workout_detail' },
     ] },
     { id: 'progress', title: 'Progress', blocks: [
       { type: 'filter', slot: 'sets', col: 'at', periods: ['month', 'year', 'all'] },
       { type: 'chart', slot: 'sets', title: 'Weight over time', kind: 'line', x: 'at', y: 'weight' },
-      { type: 'chart', slot: 'sets', title: 'Sets by exercise', kind: 'bar', x: 'exercise', groupBy: 'value', agg: 'count' },
+      { type: 'chart', slot: 'exercises', title: 'Exercises done', kind: 'bar', x: 'name', groupBy: 'value', agg: 'count' },
     ] },
-    { id: 'session_detail', title: 'Workout', blocks: [
+    { id: 'workout_detail', title: 'Workout', blocks: [
       { type: 'stats', slot: 'sets', scope: 'row', items: [{ label: 'Sets', agg: 'count' }, { label: 'Top weight', agg: 'max', col: 'weight' }] },
-      { type: 'list', slot: 'sets', title: 'Sets', scope: 'row', edit: true, cols: { title: 'exercise', subtitle: 'reps', value: 'weight' }, sort: { col: 'at', dir: 'asc' }, limit: 100 },
+      { type: 'collection', slot: 'exercises', scope: 'row', title: 'Exercises', sort: { col: 'started_at', dir: 'asc' },
+        template: { type: 'card', title: '$row.name', children: [
+          { type: 'collection', slot: 'sets', scope: 'parent', sort: { col: 'at', dir: 'asc' }, template: { type: 'line', title: '$row.weight', value: '$row.reps' } },
+        ] } },
     ] },
   ],
 };
-
-// The marketplace copy of Training Log asks for `delete` access (its edit lists can delete rows).
-// The exported trainingLog stays as it is: the agent prompt embeds it, and 1a changes no prompt.
-const trainingLogInstall = { ...trainingLog, needs: trainingLog.needs.map((n) => ({ ...n, access: 'delete' })) };
 
 // Marketplace listing. `spec` present means it really installs; otherwise it is a placeholder.
 // 0.4.0 preview: exercise cards built only from the new base blocks (collection, card, line,
@@ -235,10 +254,10 @@ export const CATALOG = [
     ],
   },
   {
-    key: 'training', spec: trainingLogInstall, preinstall: false, // marketplace only: a fresh install keeps just the first three
+    key: 'training', spec: trainingLog, preinstall: false, // marketplace only: a fresh install keeps just the first three
     chat: [
       { role: 'user', text: 'Build me a workout tracker: log sets with exercise, reps and weight, and show my progress.' },
-      { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen where you log each set, and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },
+      { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen, each exercise is a card with its sets (weight and reps steppers, a done tick, and + Set that copies your last set), Done finishes an exercise and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },
     ],
   },
   {

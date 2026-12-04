@@ -77,7 +77,7 @@ describe('lintSpec: tabs, filters and editing', () => {
   test('a destination also reachable from a list open is not link-only', () => {
     const s = clone(trainingLog);
     delete s.tabs;
-    s.screens[0].blocks.push({ type: 'button', label: 'Detail', to: 'session_detail', style: 'link' }, { type: 'button', label: 'History', to: 'history', style: 'link' }, { type: 'button', label: 'Progress', to: 'progress', style: 'link' });
+    s.screens[0].blocks.push({ type: 'button', label: 'Detail', to: 'workout_detail', style: 'link' }, { type: 'button', label: 'History', to: 'history', style: 'link' }, { type: 'button', label: 'Progress', to: 'progress', style: 'link' });
     assert.doesNotMatch(lintSpec(s).join('\n'), /link buttons/);
   });
   test('a history list with no filter block suggests one', () => {
@@ -96,22 +96,89 @@ describe('lintSpec: tabs, filters and editing', () => {
   test('a list on a write slot without edit suggests it', () => {
     const s = clone(trainingLog);
     delete hist(s).blocks[1].edit;
-    assert.match(lintSpec(s).join('\n'), /Screen "history", block 2: the list of "sessions" has no "edit": true/);
+    assert.match(lintSpec(s).join('\n'), /Screen "history", block 2: the list of "workouts" has no "edit": true/);
     const t = clone(trainingLog);
-    delete t.screens.find((x) => x.id === 'active').blocks[1].edit;
+    t.screens.find((x) => x.id === 'active').blocks.splice(1, 0, { type: 'list', slot: 'sets', scope: 'open', cols: { title: 'weight', value: 'reps' }, sort: { col: 'at', dir: 'asc' }, limit: 50 });
     assert.match(lintSpec(t).join('\n'), /Screen "active", block 2: the list of "sets" has no "edit"/);
   });
   test('short recent lists, read slots and edit lists are not nagged', () => {
     const s = clone(trainingLog);
     assert.deepEqual(lintSpec(s), [], 'home recent list (limit 3, open) needs no edit');
-    s.needs[1].access = 'read';
-    for (const sc of s.screens) sc.blocks = sc.blocks.filter((b) => !(b.type === 'form' && b.slot === 'sets'));
+    s.needs[2].access = 'read';
     assert.doesNotMatch(lintSpec(s).join('\n'), /"sets" has no "edit"/);
   });
   test('a filter with no stats, chart or list for its slot is flagged', () => {
     const s = clone(trainingLog);
     hist(s).blocks.push({ type: 'filter', slot: 'sets', col: 'exercise' });
     assert.match(lintSpec(s).join('\n'), /Screen "history" has a filter on "sets" but no stats, chart or list/);
+  });
+});
+
+describe('lintSpec: cards, child flows and delete access', () => {
+  const active = (s) => s.screens.find((x) => x.id === 'active');
+  const card = (s) => active(s).blocks.find((b) => b.type === 'collection').template;
+  const acts = (s) => card(s).children.filter((c) => c.type === 'action');
+  test('a flow screen that lists its children flat is told to use a collection of cards', () => {
+    const s = clone(trainingLog);
+    active(s).blocks = [
+      { type: 'list', slot: 'exercises', scope: 'open', edit: true, cols: { title: 'name' }, sort: { col: 'started_at', dir: 'asc' }, limit: 50 },
+      { type: 'button', label: 'Finish workout', action: 'finish', slot: 'workouts', style: 'primary' },
+    ];
+    assert.match(lintSpec(s).join('\n'), /Screen "active" is the flow screen of "workouts" but does not show its children \(exercises, sets\) as a collection of cards/);
+  });
+  test('a flow with no children is not asked for cards', () => {
+    const v = { name: 'x', needs: [{ slot: 'trips', access: 'write', flow: { start: 's', end: 'e', screen: 'live' }, columns: [{ key: 's', kind: 'datetime' }, { key: 'e', kind: 'datetime' }] }],
+      screens: [{ id: 'home', title: 'H', blocks: [{ type: 'button', label: 'Go', action: 'start', slot: 'trips', style: 'primary' }] },
+        { id: 'live', title: 'L', blocks: [{ type: 'button', label: 'End', action: 'finish', slot: 'trips', style: 'primary' }] }] };
+    assert.doesNotMatch(lintSpec(v).join('\n'), /collection of cards/);
+  });
+  test('a finish action on the flow slot counts as the finish control', () => {
+    const s = clone(trainingLog);
+    const b = active(s).blocks;
+    b[b.length - 1] = { type: 'action', label: 'Finish workout', op: 'finish', target: 'workouts', style: 'primary' };
+    assert.deepEqual(lintSpec(s), []);
+  });
+  test('a child flow with no finish or stamp control', () => {
+    const s = clone(trainingLog);
+    card(s).children = card(s).children.filter((c) => !(c.type === 'action' && c.op === 'finish'));
+    assert.match(lintSpec(s).join('\n'), /Child flow "exercises" has no way to finish a row/);
+  });
+  test('a stamp of the flow end column counts as finishing a child', () => {
+    const s = clone(trainingLog);
+    const done = acts(s).find((a) => a.op === 'finish');
+    Object.assign(done, { op: 'stamp', cols: ['done_at'] });
+    assert.deepEqual(lintSpec(s), []);
+  });
+  test('a collection with controls but no insert action or form', () => {
+    const s = clone(trainingLog);
+    card(s).children = card(s).children.filter((c) => !(c.type === 'action' && c.op === 'insert'));
+    assert.match(lintSpec(s).join('\n'), /Screen "active": the collection of "sets" has controls but no way to add a row/);
+    const t = clone(trainingLog);
+    active(t).blocks = active(t).blocks.filter((b) => b.type !== 'form');
+    assert.match(lintSpec(t).join('\n'), /the collection of "exercises" has controls but no way to add a row/);
+  });
+  test('a read-only collection of cards is not asked for an insert', () => {
+    const s = clone(trainingLog);
+    assert.doesNotMatch(lintSpec(s).join('\n'), /no way to add a row/, 'workout_detail has none');
+  });
+  test('two primary actions on one card', () => {
+    const s = clone(trainingLog);
+    for (const a of acts(s).slice(0, 2)) a.style = 'primary';
+    assert.match(lintSpec(s).join('\n'), /a card has 2 primary actions/);
+  });
+  test('a delete action on a slot without delete access', () => {
+    const s = clone(trainingLog);
+    s.needs[1].access = 'write';
+    assert.match(lintSpec(s).join('\n'), /a delete action on "exercises" needs "access": "delete"/);
+  });
+  test('delete access that nothing uses is flagged, and a cascade needs delete on the children', () => {
+    const s = clone(trainingLog);
+    card(s).children = card(s).children.filter((c) => !(c.type === 'action' && c.op === 'delete'));
+    s.screens.find((x) => x.id === 'history').blocks.find((b) => b.type === 'list').edit = false;
+    assert.match(lintSpec(s).join('\n'), /Slot "workouts" asks for "delete" access but nothing deletes/);
+    const t = clone(trainingLog);
+    t.needs[2].access = 'write';
+    assert.match(lintSpec(t).join('\n'), /Slot "sets" is deleted along with "(workouts|exercises)" so it needs "access": "delete" too/);
   });
 });
 
@@ -123,6 +190,14 @@ describe('recipes', () => {
     const want = { 'track my runs': 'cardio', 'habit tracker': 'habits', 'where does my money go': 'spending', 'reading list': 'reading', 'what I eat': 'meals', 'sleep and mood': 'sleep' };
     for (const [text, id] of Object.entries(want)) assert.equal(pickRecipes(text)[0].id, id, text);
   });
+  test('the workout recipe teaches the card pattern; packing and reading mention cards or toggles', () => {
+    const w = formatRecipes([RECIPES.find((r) => r.id === 'workouts')]);
+    for (const word of ['Cards:', 'child flow', '$last.weight', 'when', 'stepper', 'toggle', '$open', '$parent']) assert.ok(w.includes(word), word);
+    assert.equal(pickRecipes('packing list for my trip')[0].id, 'packing');
+    assert.match(formatRecipes(pickRecipes('packing list')), /toggle packed/);
+    assert.match(formatRecipes(pickRecipes('something for the books I read')), /stepper on pages_read/);
+    assert.doesNotMatch(formatRecipes(pickRecipes('track my runs')), /Cards:/, 'domains without cards get no extra examples');
+  });
   test('unknown text picks the generic recipe', () => {
     const r = pickRecipes('track my plants watering');
     assert.deepEqual(r.map((x) => x.id), ['generic']);
@@ -132,8 +207,8 @@ describe('recipes', () => {
     assert.equal(pickRecipes('workout and running and sleep').length, 2);
   });
   test('each formatted recipe stays small', () => {
-    for (const r of RECIPES) assert.ok(formatRecipes([r]).length <= 1100, `${r.id}: ${formatRecipes([r]).length}`);
-    assert.ok(formatRecipes(pickRecipes('workout and running')).length < 2200);
+    for (const r of RECIPES) assert.ok(formatRecipes([r]).length <= (r.cards ? 1900 : 1100), `${r.id}: ${formatRecipes([r]).length}`);
+    assert.ok(formatRecipes(pickRecipes('workout and running')).length < 3000);
     assert.ok(GENERAL_CHECKLIST.length < 1000);
   });
 });

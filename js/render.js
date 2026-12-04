@@ -1,6 +1,6 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
-import { query, run, qi } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
+import { query, run, qi, batch } from './db.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -65,21 +65,56 @@ function helpers(iface) {
 
 // ---- flows: the open one is the newest row with a start and no end ----
 
-export function openFlow(iface, slot) {
+// A child flow (section 9) is open only under the open row of its parent flow; many can be open at once, and this
+// returns the newest.
+export function openFlow(iface, slot, depth = 0) {
   const need = needOf(iface.spec, slot);
   const b = iface.bindings[slot];
   if (!need || !need.flow || !b) return null;
   const T = qi(b.table);
   const s = qi(b.columns[need.flow.start]);
   const e = qi(b.columns[need.flow.end]);
-  const r = query(`SELECT rowid AS id, ${s} AS started FROM ${T} WHERE ${e} IS NULL AND ${s} IS NOT NULL ORDER BY rowid DESC LIMIT 1`)[0];
+  let under = '';
+  const params = [];
+  if (isChildFlow(need)) {
+    const ref = flowParentRef(iface.spec, slot);
+    if (!ref || !b.columns[ref.key] || depth > 4) return null;
+    const p = openFlow(iface, ref.to, depth + 1);
+    if (!p) return null;
+    under = ` AND ${qi(b.columns[ref.key])} = ?`;
+    params.push(p.id);
+  }
+  const r = query(`SELECT rowid AS id, ${s} AS started FROM ${T} WHERE ${e} IS NULL AND ${s} IS NOT NULL${under} ORDER BY rowid DESC LIMIT 1`, params)[0];
   return r ? { id: r.id, started: r.started } : null;
+}
+
+// Child-flow rows still open under the open row of a top-level flow slot (all levels):
+// { total, parts: [{ slot, label, count, ids }] }.
+export function openChildren(iface, slot) {
+  const out = { total: 0, parts: [] };
+  const open = openFlow(iface, slot);
+  if (!open) return out;
+  const walk = (parentSlot, parentIds, depth) => {
+    if (depth > 3) return;
+    for (const need of iface.spec.needs) {
+      if (!isChildFlow(need) || !iface.bindings[need.slot]) continue;
+      const ref = flowParentRef(iface.spec, need.slot);
+      if (!ref || ref.to !== parentSlot) continue;
+      const b = iface.bindings[need.slot];
+      const rows = query(`SELECT rowid AS id, (${qi(b.columns[need.flow.end])} IS NULL AND ${qi(b.columns[need.flow.start])} IS NOT NULL) AS open FROM ${qi(b.table)} WHERE ${qi(b.columns[ref.key])} IN (${parentIds.map(() => '?').join(', ')})`, parentIds);
+      const ids = rows.filter((r) => Number(r.open) === 1).map((r) => Number(r.id));
+      if (ids.length) { out.parts.push({ slot: need.slot, label: need.label || need.slot, count: ids.length, ids }); out.total += ids.length; }
+      if (rows.length) walk(need.slot, rows.map((r) => Number(r.id)), depth + 1);
+    }
+  };
+  walk(slot, [open.id], 0);
+  return out;
 }
 
 // The first open flow of this interface, with what the active bar needs.
 export function activeFlow(iface, now = new Date()) {
   for (const need of iface.spec.needs) {
-    if (!need.flow) continue;
+    if (!need.flow || need.flow.screen == null) continue; // only a top-level flow drives Resume
     let f = null;
     try { f = openFlow(iface, need.slot); } catch (e) { console.error(e); }
     if (!f) continue;
@@ -101,6 +136,7 @@ function writable(iface, slot) {
 export function startFlow(iface, slot) {
   const need = needOf(iface.spec, slot);
   if (!need || !need.flow) throw new Error('Not a flow');
+  if (isChildFlow(need)) throw new Error('A child flow is started with an action inside its parent.');
   const b = writable(iface, slot);
   const open = openFlow(iface, slot);
   if (open) return { id: open.id, screen: need.flow.screen, existed: true, table: b.table };
@@ -110,15 +146,34 @@ export function startFlow(iface, slot) {
   return { id, screen: need.flow.screen, existed: false, table: b.table };
 }
 
-// Finish the open flow: set its end. Nothing else is touched. Returns null when none is open.
-export function finishFlow(iface, slot) {
+// Finish the open flow: set its end. Returns null when none is open.
+// With open child rows (section 9) nothing is written unless opts.children === true; the result is then
+// { needsConfirm: true, children } so the caller can ask "N exercises are still open. Finish them too?".
+// opts.children === true finishes the open children together with the parent, in one batch.
+export function finishFlow(iface, slot, opts = {}) {
   const need = needOf(iface.spec, slot);
   if (!need || !need.flow) throw new Error('Not a flow');
+  if (isChildFlow(need)) throw new Error('A child flow is finished from its own row.');
   const b = writable(iface, slot);
   const open = openFlow(iface, slot);
   if (!open) return null;
-  run(`UPDATE ${qi(b.table)} SET ${qi(b.columns[need.flow.end])} = ? WHERE rowid = ? AND ${qi(b.columns[need.flow.end])} IS NULL`, [nowIso(), open.id]);
-  return { id: open.id, table: b.table };
+  const kids = openChildren(iface, slot);
+  if (kids.total > 0 && opts.children !== true) return { needsConfirm: true, id: open.id, table: b.table, children: kids };
+  const now = nowIso();
+  for (const part of kids.parts) writable(iface, part.slot);
+  if (!kids.total) {
+    run(`UPDATE ${qi(b.table)} SET ${qi(b.columns[need.flow.end])} = ? WHERE rowid = ? AND ${qi(b.columns[need.flow.end])} IS NULL`, [now, open.id]);
+  } else {
+    batch((exec) => {
+      for (const part of kids.parts) {
+        const cb = iface.bindings[part.slot];
+        const ce = qi(cb.columns[needOf(iface.spec, part.slot).flow.end]);
+        exec(`UPDATE ${qi(cb.table)} SET ${ce} = ? WHERE rowid IN (${part.ids.map(() => '?').join(', ')}) AND ${ce} IS NULL`, [now, ...part.ids]);
+      }
+      exec(`UPDATE ${qi(b.table)} SET ${qi(b.columns[need.flow.end])} = ? WHERE rowid = ? AND ${qi(b.columns[need.flow.end])} IS NULL`, [now, open.id]);
+    });
+  }
+  return kids.total ? { id: open.id, table: b.table, finishedChildren: kids.total } : { id: open.id, table: b.table };
 }
 
 // ---- scope: which parent row a block follows ----
@@ -254,13 +309,34 @@ function formBlock(b, ref, h, ctx) {
   // A form that logs into an open flow (a set in a workout) is the bottom "log" sheet: big steppers
   // for numbers and values pre-filled from the last row, so the usual path is one tap.
   const logSheet = b.scope === 'open';
-  const last = logSheet ? lastRowOf(b, h) : null;
+  // Adding a new child-flow item (an exercise in a workout) starts blank: copying the last one would duplicate it.
+  const formNeed = ctx.iface && ctx.iface.spec.needs.find((n) => n.slot === b.slot);
+  const addsChildFlow = !!(formNeed && formNeed.flow && !formNeed.flow.screen);
+  const last = logSheet && !addsChildFlow ? lastRowOf(b, h) : null;
   const prev = (f) => {
     if (!last) return '';
     const v = last[colName(h, b.slot, f.col)];
     return v === null || v === undefined ? '' : String(v);
   };
-  const fields = b.fields.filter((f) => h.meta(b.slot, f.col).kind !== 'ref').map((f) => {
+  // Section 13: a field with `when` shows only while another field's value matches. The first render decides from the
+  // starting values; app.js then keeps it live as the person types (no re-render, so focus stays put).
+  const startVal = (f) => {
+    const m = h.meta(b.slot, f.col);
+    if (m.kind === 'boolean') return '0';
+    if (Array.isArray(f.options) && f.options.length) return String(f.options[0]);
+    if (m.kind === 'date') return new Date().toLocaleDateString('en-CA');
+    if (m.kind === 'datetime') return nowIso();
+    if (m.kind === 'number') return logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? prev(f) : '';
+    return logSheet ? prev(f) : '';
+  };
+  const withWhen = (f, html) => {
+    if (!f.when) return html;
+    const other = b.fields.find((x) => x.col === f.when.col);
+    const om = other ? h.meta(b.slot, other.col) : null;
+    const show = other ? whenHolds(f.when, startVal(other), om && om.kind) : true;
+    return html.replace(/^<(label|div)/, `<$1 data-when="${esc(JSON.stringify({ col: f.when.col, op: f.when.op, value: f.when.value ?? null }))}" data-when-kind="${esc(om ? om.kind : 'text')}"${show ? '' : ' hidden'}`);
+  };
+  const fields = b.fields.filter((f) => h.meta(b.slot, f.col).kind !== 'ref').map((f) => withWhen(f, ((f) => {
     const meta = h.meta(b.slot, f.col);
     const label = esc(f.label || colLabel(meta));
     const name = esc(f.col);
@@ -296,7 +372,7 @@ function formBlock(b, ref, h, ctx) {
       input = `<input type="text" name="${name}"${value} placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" ${req}>${list}`;
     }
     return `<label class="row field"><span class="field-label">${logSheet ? `<span class="cap">${label}</span>` : label}</span>${input}</label>`;
-  }).join('');
+  })(f))).join('');
   if (logSheet) {
     return `<section class="block log-sheet" aria-label="${esc(b.title || 'Log')}">
     ${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
@@ -525,6 +601,7 @@ export function resolveToken(tok, env, col = null) {
   const rows = env.rows || [];
   const last = rows[rows.length - 1];
   if (tok === '$now') return col && col.kind === 'date' ? ymdNow() : nowStamp();
+  if (tok === '$group') return env.group ? env.group.value : undefined;
   if (tok === '$row') return last && (!col || !col.to || col.to === last.slot) ? last.id : undefined;
   if (tok === '$parent') {
     if (!col || !col.to) return undefined;
@@ -540,11 +617,23 @@ export function resolveToken(tok, env, col = null) {
   return undefined;
 }
 
+// Section 13: does `when` hold for the enclosing row (the last of rc)? No row (or no when) means yes.
+function whenOk(w, rc, h) {
+  if (!w) return true;
+  const row = rc[rc.length - 1];
+  if (!row) return true;
+  const meta = h.meta(row.slot, w.col);
+  return whenHolds(w, row.values[w.col], meta && meta.kind);
+}
+// The header text of a group: its value, or "Other" for rows with none.
+const groupLabel = (g) => (g.value === null || g.value === undefined || g.value === '' ? 'Other' : g.kind === 'ref' ? `#${g.value}` : String(g.value));
+
 // Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
 function nodeText(v, h, rc, ctx) {
   if (v == null || v === '') return '';
   if (!isTokenLike(v)) return String(v);
   if (v === '$now') return fmtDateTime(nowStamp());
+  if (v === '$group') return ctx && ctx.group ? groupLabel(ctx.group) : '';
   const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
   const row = rc[rc.length - 1];
   if (!m || !row) return '';
@@ -568,7 +657,9 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
     if (c) { conds.push(c.sql); params.push(...c.params); }
   }
   for (const c of extraConds(n, h, ctx)) { conds.push(c.sql); params.push(...c.params); }
-  const order = n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC';
+  // groupBy (section 12) is the same single query, ordered by the group first.
+  const gc = n.groupBy && h.meta(slot, n.groupBy) ? `${h.C(slot, n.groupBy)} ASC, ` : '';
+  const order = gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
   const toRow = (r) => { const { __rid, __n, ...values } = r; return { id: Number(__rid), values }; };
   const out = new Map();
   if (sc) {
@@ -631,13 +722,15 @@ function stepperHtml(n, addr, h, rc) {
   const btn = (dir, off, svg) => `<button type="button" class="step" data-act="row-step" data-dir="${dir}" ${addrAttrs(addr, rc).replace('data-ctl="', `data-ctl="${dir > 0 ? '+' : '-'}`)} aria-label="${esc(label)} ${dir > 0 ? 'up' : 'down'} by ${esc(fmtVal(step))}" ${off ? 'disabled' : ''}>${svg}</button>`;
   return `<div class="stepper compact" role="group" aria-label="${esc(label)}">${btn(-1, lo, SVG_MINUS)}<span class="step-val mono">${cur === null ? '—' : esc(fmtVal(cur))}${n.label ? `<small class="step-unit">${esc(n.label)}</small>` : ''}</span>${btn(1, hi, SVG_PLUS)}</div>`;
 }
-function actionHtml(n, addr, rc, screenLevel = false) {
+function actionHtml(n, addr, rc, screenLevel = false, group = null) {
   const style = n.style || 'secondary';
   const cls = screenLevel ? `btn ${style === 'primary' ? 'primary ' : ''}${style === 'link' ? 'link-btn ' : ''}wide` : `tact ${style}`;
-  return `<button type="button" class="${cls}" data-op="${esc(n.op)}" data-act="row-action" ${addrAttrs(addr, rc)}>${esc(n.label)}</button>`;
+  const g = group ? ` data-group="${esc(group.value ?? '')}" data-group-null="${group.value === null || group.value === undefined ? 1 : 0}"` : '';
+  return `<button type="button" class="${cls}" data-op="${esc(n.op)}" data-act="row-action" ${addrAttrs(addr, rc)}${g}>${esc(n.label)}</button>`;
 }
 
 function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
+  if (!whenOk(n.when, rc, h)) return '';
   let m = cache.get(n);
   if (!m) {
     m = loadCollection(n, h, ctx, null, null);
@@ -649,20 +742,42 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
   const kind = n.template.type;
   const title = n.title ? `<h3 class="block-title">${esc(n.title)}</h3>` : '';
   if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(n.empty || 'Nothing here yet.')}</p></div>`;
-  const items = rows.map((r) => templateHtml(n.template, `${addr}/t`, h, ctx, [...rc, { slot: n.slot, id: r.id, values: r.values }], cache)).join('');
-  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}" data-coll="${esc(addr)}">${title}${items}</div>`;
+  const rowHtml = (r) => templateHtml(n.template, `${addr}/t`, h, ctx, [...rc, { slot: n.slot, id: r.id, values: r.values }], cache);
+  if (n.groupBy) {
+    // One header (or groupTemplate card) per distinct value, in the order the single query returned them.
+    const gmeta = h.meta(n.slot, n.groupBy);
+    const groups = [];
+    const at = new Map();
+    for (const r of rows) {
+      const v = r.values[n.groupBy];
+      const value = v === null || v === undefined || v === '' ? null : v;
+      const key = value === null ? '\0' : String(value);
+      if (!at.has(key)) { at.set(key, groups.length); groups.push({ value, kind: gmeta ? gmeta.kind : 'text', rows: [] }); }
+      groups[at.get(key)].rows.push(r);
+    }
+    const body = groups.map((g) => {
+      const inner = `<div class="tgroup-rows rows-${kind}">${g.rows.map(rowHtml).join('')}</div>`;
+      if (n.groupTemplate) return templateHtml(n.groupTemplate, `${addr}/g`, h, { ...ctx, group: g }, rc, cache, inner);
+      return `<section class="tgroup"><h4 class="tgroup-h cap">${esc(groupLabel(g))}</h4>${inner}</section>`;
+    }).join('');
+    return `<div class="coll coll-grouped ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}${body}</div>`;
+  }
+  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}" data-coll="${esc(addr)}">${title}${rows.map(rowHtml).join('')}</div>`;
 }
 
 function childHtml(c, addr, h, ctx, rc, cache) {
+  if (!whenOk(c.when, rc, h)) return '';
   if (c.type === 'toggle') return toggleHtml(c, addr, h, rc);
   if (c.type === 'stepper') return stepperHtml(c, addr, h, rc);
-  if (c.type === 'action') return actionHtml(c, addr, rc);
+  if (c.type === 'action') return actionHtml(c, addr, rc, false, ctx.group || null);
   if (c.type === 'collection') return collectionHtml(c, addr, h, ctx, rc, cache, true);
   return templateHtml(c, addr, h, ctx, rc, cache);
 }
 
-// A card or a line. rc is the chain of enclosing rows (empty for a standalone card).
-function templateHtml(t, addr, h, ctx, rc, cache) {
+// A card or a line. rc is the chain of enclosing rows (empty for a standalone card). `inner` is the group's rows
+// (only a groupTemplate has it); it sits between the head and the children.
+function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
+  if (!whenOk(t.when, rc, h)) return '';
   const txt = (v) => nodeText(v, h, rc, ctx);
   const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? txt(t.badge) : '';
   const kids = t.children || [];
@@ -674,6 +789,7 @@ function templateHtml(t, addr, h, ctx, rc, cache) {
   const parts = [];
   kids.forEach((c, i) => {
     const html = childHtml(c, `${addr}/${i}`, h, ctx, rc, cache);
+    if (!html) return; // hidden by `when`
     if (c.type === 'action' && parts.length && parts[parts.length - 1].acts) parts[parts.length - 1].html += html;
     else parts.push(c.type === 'action' ? { acts: true, html } : { html });
   });
@@ -681,7 +797,7 @@ function templateHtml(t, addr, h, ctx, rc, cache) {
   const head = title || sub || value || badge
     ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${esc(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${esc(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge">${esc(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${esc(value)}</span>` : ''}</header>`
     : '';
-  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}">${head}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
+  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
 }
 
 function collectionBlock(b, ref, h, ctx) {
@@ -704,7 +820,7 @@ function resolveRowNode(iface, addr, rowIds) {
   const h = helpers(iface);
   const rows = r.slots.map((slot, i) => ({ slot, id: ids[i] }));
   for (const row of rows) if (!query(`SELECT 1 AS x FROM ${h.T(row.slot)} WHERE rowid = ?`, [row.id]).length) throw new Error('That row no longer exists.');
-  return { node: r.node, rows, h };
+  return { node: r.node, rows, h, group: r.group };
 }
 
 // Flip a boolean column of the enclosing row.
@@ -744,12 +860,94 @@ function coerceLiteral(meta, v) {
   return v;
 }
 
-// Run an action. insert, stamp and finish write here; delete is only resolved (the app confirms it, then
+// Section 10: a row that holds two related refs (sets: workout and exercise, where the exercise belongs to a
+// workout) must not mix them up. Refuses the write, with a message, when they disagree.
+function checkRefAgreement(iface, h, slot, vals) {
+  for (const p of relatedRefPairs(iface.spec, slot)) {
+    const va = vals.get(p.a), vb = vals.get(p.b);
+    if (va == null || vb == null) continue;
+    const yslot = needOf(iface.spec, slot).columns.find((c) => c.key === p.b).to;
+    const yb = iface.bindings[yslot];
+    if (!yb || !yb.columns[p.via]) continue;
+    const got = query(`SELECT ${qi(yb.columns[p.via])} AS v FROM ${qi(yb.table)} WHERE rowid = ?`, [vb])[0];
+    if (!got || Number(got.v) !== Number(va)) throw new Error(`Couldn't add: that ${p.b} doesn't belong to that ${p.a}.`);
+  }
+}
+
+// $last.col (section 11): the column of the newest row of the slot with the same parent (the same value in every
+// ref column being written), else the newest row overall, else NULL. Never reads or writes a ref column.
+function lastValue(h, slot, need, col, vals) {
+  const conds = [];
+  const params = [];
+  for (const c of need.columns) if (c.kind === 'ref' && vals.get(c.key) != null) { conds.push(`${h.C(slot, c.key)} = ?`); params.push(vals.get(c.key)); }
+  const pick = (cs, ps) => query(`SELECT ${h.C(slot, col)} AS v FROM ${h.T(slot)} ${andWhere(cs)} ORDER BY rowid DESC LIMIT 1`, ps);
+  let r = conds.length ? pick(conds, params) : [];
+  if (!r.length) r = pick([], []);
+  return r.length && r[0].v !== undefined ? r[0].v : null;
+}
+
+// The values of an insert (action insert or start): `auto` first, then `set` resolved token by token.
+function insertValues(iface, h, slot, set, env, auto = new Map()) {
+  const need = needOf(iface.spec, slot);
+  const b = writable(iface, slot);
+  const vals = new Map(auto);
+  const lasts = [];
+  for (const [key, raw] of Object.entries(set || {})) {
+    const meta = need && need.columns.find((c) => c.key === key);
+    if (!meta || !b.columns[key]) throw new Error(`Column "${key}" isn't bound.`);
+    if (isTokenLike(raw) && /^\$last(\.|$)/.test(raw)) { lasts.push([key, raw, meta]); continue; }
+    let v;
+    if (isTokenLike(raw)) {
+      v = resolveToken(raw, env, meta);
+      if (v === undefined || v === null) {
+        if (meta.optional !== true) {
+          throw new Error(raw === '$open' ? `Nothing is open to add this to. Start ${lcfirst((needOf(iface.spec, meta.to) || {}).label || 'one')} first.` : `Couldn't add: ${meta.label || colLabel(meta)} isn't available here.`);
+        }
+        v = null;
+      }
+    } else v = coerceLiteral(meta, raw);
+    vals.set(key, v);
+  }
+  for (const [key, raw, meta] of lasts) {
+    const m = /^\$last\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(raw);
+    const lc = m && need.columns.find((c) => c.key === m[1]);
+    if (!lc || lc.kind === 'ref' || meta.kind === 'ref' || !b.columns[lc.key]) throw new Error(`Couldn't add: ${raw} isn't available here.`);
+    const got = lastValue(h, slot, need, lc.key, vals);
+    // Nothing to copy yet (the first set): fall back to the column's declared default, if any.
+    vals.set(key, got === null || got === undefined ? (meta.default !== undefined ? meta.default : null) : got);
+  }
+  checkRefAgreement(iface, h, slot, vals);
+  return vals;
+}
+function insertRow(h, slot, vals) {
+  const keys = [...vals.keys()];
+  try {
+    if (keys.length) run(`INSERT INTO ${h.T(slot)} (${keys.map((k) => h.C(slot, k)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => vals.get(k)));
+    else run(`INSERT INTO ${h.T(slot)} DEFAULT VALUES`);
+  } catch (e) {
+    if (/NOT NULL/i.test(String(e && e.message))) throw new Error(`Couldn't add: a required value is missing (${String(e.message).replace(/^.*: /, '')}).`);
+    throw e;
+  }
+}
+
+// Run an action. insert, start, stamp and finish write here; delete is only resolved (the app confirms it, then
 // uses js/rows.js). Returns { op, table, ... }. Throws Errors with a message fit to show.
-export function runNodeAction(iface, addr, rowIds) {
-  const { node, rows, h } = resolveRowNode(iface, addr, rowIds);
+//   extra.group           { value } the group an action inside a groupTemplate was tapped in ($group)
+//   extra.finishChildren  true: finishing a flow also finishes its open children. Without it, finishing a flow
+//                         that has open children returns { op: 'finish-confirm', children } and writes nothing.
+export function runNodeAction(iface, addr, rowIds, extra = {}) {
+  const { node, rows, h, group } = resolveRowNode(iface, addr, rowIds);
   if (node.type !== 'action') throw new Error('Not an action.');
   const env = { iface, rows };
+  if (group && extra.group) {
+    const gm = h.meta(group.slot, group.groupBy);
+    let value = extra.group.isNull ? null : extra.group.value;
+    if (value !== null && gm && gm.kind === 'ref') {
+      value = Number(value);
+      if (!validId(value) || !query(`SELECT 1 AS x FROM ${h.T(gm.to)} WHERE rowid = ?`, [value]).length) throw new Error('That group no longer exists.');
+    }
+    env.group = { value, kind: gm ? gm.kind : 'text' };
+  }
   const last = rows[rows.length - 1];
   if (node.op === 'delete') {
     if (!last) throw new Error('There is no row to delete here.');
@@ -774,38 +972,27 @@ export function runNodeAction(iface, addr, rowIds) {
       run(`UPDATE ${h.T(last.slot)} SET ${e} = ? WHERE rowid = ? AND ${e} IS NULL`, [nowStamp(), last.id]);
       return { op: 'finish', table: b.table, slot: last.slot };
     }
-    const r = finishFlow(iface, node.target);
+    const r = finishFlow(iface, node.target, { children: extra.finishChildren === true ? true : undefined });
+    if (r && r.needsConfirm) return { op: 'finish-confirm', table: r.table, slot: node.target, children: r.children };
     return { op: 'finish', table: r ? r.table : h.table(node.target), slot: node.target, none: !r };
   }
-  if (node.op === 'insert') {
+  if (node.op === 'start') {
+    // A child flow (section 9): a new row with its start set to now and its ref set to the open parent.
     const need = needOf(iface.spec, node.target);
     const b = writable(iface, node.target);
-    const cols = [];
-    const vals = [];
-    for (const [key, raw] of Object.entries(node.set || {})) {
-      const meta = need && need.columns.find((c) => c.key === key);
-      if (!meta || !b.columns[key]) throw new Error(`Column "${key}" isn't bound.`);
-      let v;
-      if (isTokenLike(raw)) {
-        v = resolveToken(raw, env, meta);
-        if (v === undefined || v === null) {
-          if (meta.optional !== true) {
-            throw new Error(raw === '$open' ? `Nothing is open to add this to. Start ${lcfirst((needOf(iface.spec, meta.to) || {}).label || 'one')} first.` : `Couldn't add: ${meta.label || colLabel(meta)} isn't available here.`);
-          }
-          v = null;
-        }
-      } else v = coerceLiteral(meta, raw);
-      cols.push(h.C(node.target, key));
-      vals.push(v);
-    }
-    try {
-      if (cols.length) run(`INSERT INTO ${h.T(node.target)} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals);
-      else run(`INSERT INTO ${h.T(node.target)} DEFAULT VALUES`);
-    } catch (e) {
-      if (/NOT NULL/i.test(String(e && e.message))) throw new Error(`Couldn't add: a required value is missing (${String(e.message).replace(/^.*: /, '')}).`);
-      throw e;
-    }
-    return { op: 'insert', table: b.table, slot: node.target };
+    const ref = isChildFlow(need) ? flowParentRef(iface.spec, node.target) : null;
+    if (!ref || !b.columns[ref.key]) throw new Error('That can only start inside a flow.');
+    // Inside a row of the parent slot the new child goes to that row; otherwise to the open parent.
+    const enclosing = [...rows].reverse().find((r) => r.slot === ref.to);
+    const parentId = enclosing ? enclosing.id : (openFlow(iface, ref.to) || {}).id;
+    if (parentId == null) throw new Error(`Nothing is open to add this to. Start ${lcfirst((needOf(iface.spec, ref.to) || {}).label || 'one')} first.`);
+    const auto = new Map([[need.flow.start, nowStamp()], [ref.key, parentId]]);
+    insertRow(h, node.target, insertValues(iface, h, node.target, node.set, env, auto));
+    return { op: 'start', table: b.table, slot: node.target };
+  }
+  if (node.op === 'insert') {
+    insertRow(h, node.target, insertValues(iface, h, node.target, node.set, env));
+    return { op: 'insert', table: h.table(node.target), slot: node.target };
   }
   throw new Error('Unknown action.');
 }
@@ -870,9 +1057,14 @@ export function submitForm(iface, ref, formData, ctx = {}) {
     scope = resolveScope(b, { iface, screenId, row: ctx.row ?? null });
     if (!scope || !scope.ok || scope.id == null) throw new Error(scope && scope.mode === 'open' ? 'Start one first.' : 'Open an item first.');
   }
+  const fieldVal = (col) => { const v = formData.get(col); return v === null || v === undefined ? '' : String(v).trim(); };
   for (const f of b.fields) {
     const meta = h.meta(b.slot, f.col);
     if (meta.kind === 'ref') continue;
+    if (f.when) { // hidden by `when`: not asked, not written (the column stays empty)
+      const om = h.meta(b.slot, f.when.col);
+      if (!whenHolds(f.when, fieldVal(f.when.col), om && om.kind)) continue;
+    }
     if (meta.kind === 'boolean') { cols.push(h.C(b.slot, f.col)); vals.push(isTrue(String(formData.get(f.col) ?? '').trim()) ? 1 : 0); continue; }
     let v = String(formData.get(f.col) ?? '').trim();
     if (v === '') {
@@ -888,6 +1080,9 @@ export function submitForm(iface, ref, formData, ctx = {}) {
     vals.push(v);
   }
   if (scope && scope.ref) { cols.push(h.C(b.slot, scope.ref)); vals.push(scope.id); }
+  // A form on a child flow starts the child (section 9): the start column is stamped now, unless the form asks for it.
+  const need = needOf(iface.spec, b.slot);
+  if (scope && scope.mode === 'open' && isChildFlow(need) && !b.fields.some((f) => f.col === need.flow.start)) { cols.push(h.C(b.slot, need.flow.start)); vals.push(nowStamp()); }
   run(`INSERT INTO ${h.T(b.slot)} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals);
   return { table: h.table(b.slot), then: b.then || null };
 }

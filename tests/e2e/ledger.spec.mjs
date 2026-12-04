@@ -2,6 +2,7 @@
 // following prefers-color-scheme), and smoke checks that Home, the Training Log overview,
 // the docked log-a-set sheet and the drawer render. No network beyond the local server.
 import { test, expect } from '@playwright/test';
+import { FLAT_TRAINING } from '../fixtures/flat-training.mjs';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -120,11 +121,31 @@ test('Home: brand from CSS, interface cards with their tables, database card, lo
   expect(foreign).toEqual([]);
 });
 
-test('Training Log: overview, docked log sheet with steppers and pre-filled values, Home resume, drawer', async ({ page }) => {
+// The flat (0.4.0) Training Log, installed straight into the database: the Marketplace Training Log
+// is card-style since 0.4.1, but the docked log sheet still exists for forms that log into a flow.
+async function installFlatTraining(page) {
+  await page.evaluate(async (spec) => {
+    const db = await import('/js/db.js');
+    const kinds = { date: 'DATE', datetime: 'DATETIME', number: 'REAL', text: 'TEXT', ref: 'INTEGER', boolean: 'BOOLEAN' };
+    db.batch((exec) => {
+      for (const n of spec.needs) exec(`CREATE TABLE ${n.slot} (id INTEGER PRIMARY KEY AUTOINCREMENT, ${n.columns.map((c) => `${c.key} ${kinds[c.kind]}`).join(', ')})`);
+      const bindings = Object.fromEntries(spec.needs.map((n) => [n.slot, { table: n.slot, access: n.access, columns: Object.fromEntries(n.columns.map((c) => [c.key, c.key])) }]));
+      const pos = (db.query('SELECT MAX(position) AS p FROM _ob_interfaces')[0].p || 0) + 1;
+      exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)', ['iflat', JSON.stringify(spec), JSON.stringify(bindings), '[]', pos, 'training']);
+      exec('INSERT INTO _ob_versions (iface, spec, note, at) VALUES (?, ?, ?, ?)', ['iflat', JSON.stringify(spec), 'Installed', new Date().toISOString()]);
+    });
+    await db.whenSaved();
+  }, FLAT_TRAINING);
+  await page.reload();
+  await page.locator('.tile[data-id="iflat"]').click();
+  await expect(page.locator('.iface-head .large-title')).toHaveText('Training');
+}
+
+test('Training Log (flat 0.4.0 shape): overview, docked log sheet with steppers and pre-filled values, Home resume, drawer', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await openHome(page);
-  await installTraining(page);
+  await installFlatTraining(page);
 
   // Overview.
   await expect(page.locator('.iface-head .date-cap')).toHaveText(/^[A-Za-z]{3} \d{1,2} [A-Za-z]{3,4} · Week \d{1,2}$/);

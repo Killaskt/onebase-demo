@@ -9,8 +9,8 @@ import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } 
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, filterPeriods } from './render.js';
+import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, DATE_KINDS } from './spec.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
@@ -1017,6 +1017,14 @@ function sheetHtml() {
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit ${fresh}" role="dialog" aria-label="Edit row"><div class="grabber"></div>${editSheet(s)}</div>`;
   }
+  if (s.kind === 'act-confirm') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit ${fresh}" role="dialog" aria-label="${esc(s.label)}"><div class="grabber"></div>
+      <div class="sheet-head"><div><h2>${esc(s.label)}?</h2><p>Are you sure?</p></div></div>
+      ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+      <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="act-confirm-go">${esc(s.label)}</button></div></div>`;
+  }
   if (s.kind === 'feedback') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -1677,7 +1685,13 @@ const actions = {
     } catch (err) { s.error = err.message; }
     render();
   },
-  'cancel-delete'() { const s = state.sheet; if (s && s.kind === 'edit-row') { s.confirm = false; s.error = null; render(); } },
+  'cancel-delete'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'edit-row') return;
+    if (s.from === 'action') state.sheet = null; // opened by a Remove action: there is no edit form to go back to
+    else { s.confirm = false; s.error = null; }
+    render();
+  },
   'confirm-delete-row'() {
     const s = state.sheet;
     const v = state.view;
@@ -1748,6 +1762,26 @@ const actions = {
     } catch (err) { toast(err.message); }
     render();
   },
+  // ---- row controls and actions of cards and lines (section 6). Each write re-renders: saving no longer does. ----
+  'row-toggle'(el) { rowControl(el, (iface) => toggleRowCol(iface, el.dataset.node, el.dataset.rows)); },
+  'row-step'(el) { rowControl(el, (iface) => stepRowCol(iface, el.dataset.node, el.dataset.rows, Number(el.dataset.dir))); },
+  'row-action'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface' || state.sheet) return;
+    const hit = nodeAt(getIface(v.id).spec, el.dataset.node);
+    if (hit && hit.node.confirm === true && hit.node.op !== 'delete') {
+      state.sheet = { kind: 'act-confirm', node: el.dataset.node, rows: el.dataset.rows, label: hit.node.label, error: null, fresh: true };
+      render();
+      return;
+    }
+    performNodeAction(el.dataset.node, el.dataset.rows);
+  },
+  'act-confirm-go'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'act-confirm') return;
+    state.sheet = null;
+    performNodeAction(s.node, s.rows);
+  },
   'retry-save'() { retrySave().then((ok) => { toast(ok ? 'Saved' : 'Still not saved'); render(); }); },
   'retry-open'() { state.block = { ...state.block, busy: true }; render(); becomeWriter(); },
   reload() { location.reload(); },
@@ -1788,6 +1822,45 @@ const actions = {
     render();
   },
 };
+
+// A toggle or stepper: write, then redraw and give the same control focus back (a keyboard user keeps their place).
+function rowControl(el, write) {
+  const v = state.view;
+  if (!v || v.type !== 'iface' || state.sheet) return;
+  const ctl = el.dataset.ctl;
+  const had = document.activeElement === el;
+  try { write(getIface(v.id)); } catch (err) { toast(err.message); }
+  render();
+  if (had && ctl) {
+    const again = $app.querySelector(`[data-ctl="${CSS.escape(ctl)}"]`);
+    if (again && !again.disabled) again.focus({ preventScroll: true });
+  }
+}
+
+// Run an action node of the open interface. insert, stamp and finish write at once; delete goes through the
+// same confirm sheet and Undo toast as the edit sheet's Delete (js/rows.js).
+function performNodeAction(addr, rows) {
+  const v = state.view;
+  if (!v || v.type !== 'iface') return;
+  try {
+    const iface = getIface(v.id);
+    const r = runNodeAction(iface, addr, rows);
+    if (r.op === 'delete') {
+      const plan = deleteImpact(r.slot, r.id, { iface, interfaces: loadInterfaces() });
+      if (plan.blockedBy || plan.total > 0 || r.confirm) {
+        state.sheet = { kind: 'edit-row', slot: r.slot, row: r.id, values: {}, confirm: true, plan, error: null, from: 'action', fresh: true };
+      } else {
+        const d = deleteRows(plan, { confirm: true });
+        dropGoneRows(iface);
+        showUndo(d.rows, 'Deleted');
+      }
+    } else if (r.op === 'finish' && !activeFlow(iface)) {
+      v.stack = [homeScreenId(iface.spec)];
+      v.ruleOpen = null;
+    }
+  } catch (err) { toast(err.message); }
+  render();
+}
 
 // After a delete: screens opened for a row that no longer exists are popped (with anything above them).
 function dropGoneRows(iface) {

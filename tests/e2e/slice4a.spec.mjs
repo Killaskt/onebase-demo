@@ -135,7 +135,10 @@ test('delete a parent: confirm lists counts (incl. another interface), Undo rest
 
 test('leaving the interface drops the undo; a delete with no children also offers Undo', async ({ page }) => {
   await setup(page);
-  await page.evaluate(async () => (await import('/js/db.js')).run("INSERT INTO workouts (day) VALUES ('Friday')"));
+  await page.evaluate(async () => { const db = await import('/js/db.js'); db.run("INSERT INTO workouts (day) VALUES ('Friday')"); await db.whenSaved(); });
+  // A write from outside the UI does not re-render by itself: reload to pick it up.
+  await page.reload();
+  await reopen(page);
   await editRow(page, 'Friday');
   await expect(page.locator('.sheet.edit')).not.toContainText('Also deletes');
   await page.locator('.sheet.edit [data-act="confirm-delete-row"]').click();

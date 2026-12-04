@@ -1270,7 +1270,8 @@ async function sendNew(text) {
     if (v.draft) v.chat[v.chat.length - 1].draft = true;
   }
   persistDraft(v);
-  if (state.view === v) render();
+  // Re-render when this chat is open, or when Home is showing (its Recent chats line changes).
+  if (state.view === v || (!state.view && !state.sheet && !state.block)) render();
 }
 
 async function sendIface(text) {
@@ -2101,10 +2102,16 @@ async function requestPersistence(fromButton = false) {
 
 // ---------- boot ----------
 
+// Re-render only when the save banner changes: an error appears, or a later save clears it.
+// A routine "saved" must not re-render: with batched saves it lands ~400 ms after a tap and would
+// replace the DOM under the person (e.g. a file picker in the middle of choosing a photo).
+let lastSaveStatus = getSaveState().status;
 onSaveState((s) => {
+  const prev = lastSaveStatus;
+  lastSaveStatus = s.status;
   if (s.status === 'error' && s.error instanceof NotOwnerError) { setWritable(false); state.sheet = null; state.block = { kind: 'other-tab', lost: true }; }
   if (s.status === 'error' && s.error instanceof ExistsError) { setWritable(false); state.block = { kind: 'exists' }; }
-  if (s.status === 'error' || s.status === 'saved') render();
+  if (s.status === 'error' || (s.status === 'saved' && prev === 'error')) render();
 });
 
 // Runs whenever this tab becomes the writer (first load, take-over, or the

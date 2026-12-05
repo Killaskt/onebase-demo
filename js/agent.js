@@ -27,6 +27,8 @@ export const getModel = () => {
   try { const m = localStorage.getItem(MODEL_STORE); if (MODELS.some((x) => x.id === m)) return m; } catch { /* private mode */ }
   return MODELS[0].id;
 };
+// Free building (the owner's key, capped per device) is Sonnet only; the other models need your own key.
+export const FREE_MODEL = 'claude-sonnet-5-5';
 export const setModel = (m) => { if (!MODELS.some((x) => x.id === m)) return; try { localStorage.setItem(MODEL_STORE, m); } catch { /* private mode */ } };
 
 // ---------- free AI through the OneBase server ----------
@@ -47,7 +49,7 @@ export const serverAvailable = () => !!aiEndpoint();
 
 const SERVER_ERRORS = {
   rate_limited: 'Free builds are used up for today on this device. Add your own key in the key settings to keep going, or come back tomorrow.',
-  model_not_allowed: 'Free building does not offer that model. Pick another model under the message box.',
+  model_not_allowed: 'Free building does not offer that model. Add your own key in the key settings to use it.',
   device_cap: 'You have used this month\'s free building on this device. Add your own key in the key settings to keep going, or it resets on the 1st of next month.',
   over_budget: 'Free building is paused for today. Add your own key to keep going, or try again tomorrow.',
   paused: 'AI building is paused right now. Your apps and data work as normal.',
@@ -263,7 +265,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
       method: 'POST',
       signal: ctl.signal,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId(), model: getModel() }),
+      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId(), model: FREE_MODEL }),
     } : {
       method: 'POST',
       signal: ctl.signal,

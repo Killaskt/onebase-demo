@@ -52,7 +52,7 @@ set a small monthly cap (for example 20), and add the current prompt hash.
 
 ```sql
 update ops_config set
-  model_prices = '{"claude-sonnet-5-5":{"in":2,"out":10},"claude-opus-5-5":{"in":4,"out":20},"claude-haiku-5-5":{"in":0.1,"out":0.5}}',
+  model_prices = '{"claude-sonnet-5-5":{"in":2,"out":10}}',   -- free building is Sonnet only (owner's decision)
   ai_model = 'claude-sonnet-5-5', price_in_per_mtok = 2, price_out_per_mtok = 10,
   device_month_cap_usd = 0.30,
   monthly_cap_usd = 20, daily_cap_usd = null,   -- the whole-app ceiling, still the owner's call
@@ -60,9 +60,12 @@ update ops_config set
 where id = 1;
 ```
 
-The model picker (above the chat box, shown when a live model answers) offers Sonnet (default), Opus and Haiku
-(`MODELS` in `js/agent.js`). With the user's own key the pick goes straight to Anthropic; through the free
-server it must be in `model_prices`. Rough cost per new build: Sonnet ~7¢, Opus ~14¢, Haiku <1¢ (estimates).
+Free building (the owner's key, 30¢ per device per month) is **Sonnet only**: the app always sends
+`FREE_MODEL` and the server only prices Sonnet. With their own key, people pick Sonnet, Opus or Haiku in the
+picker above the chat box (`MODELS` in `js/agent.js`) and the call goes straight to Anthropic.
+
+Key rotation: the owner's Anthropic key is created with a 1-year life. A reminder is scheduled about a month
+before it ends; to rotate, create a new key, replace the `ANTHROPIC_API_KEY` function secret, then revoke the old key. Rough cost per new build: Sonnet ~7¢, Opus ~14¢, Haiku <1¢ (estimates).
 
 Kill switch: `update ops_config set ai_enabled = false where id = 1;` (takes effect on the next request).
 Setting `monthly_cap_usd = 0` has the same effect.

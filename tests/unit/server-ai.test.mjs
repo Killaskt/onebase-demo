@@ -20,7 +20,7 @@ let cfg; let usage; let fetchCalls; let logs; let upstreamStatus; let turnstileO
 
 const fakeDb = () => ({
   async getConfig() { return cfg; },
-  async monthCost(day) { return [...usage.values()].filter((r) => r.scope === 'global' && r.day <= day && r.day.slice(0, 7) === day.slice(0, 7)).reduce((a, r) => a + r.cost_usd, 0); },
+  async monthCost(day, scope = 'global', subject = 'global') { return [...usage.values()].filter((r) => r.scope === scope && r.subject === subject && r.day <= day && r.day.slice(0, 7) === day.slice(0, 7)).reduce((a, r) => a + r.cost_usd, 0); },
   async getUsage(day, scope, subject) { return usage.get(`${day}|${scope}|${subject}`) || null; },
   async bump(a) {
     const k = `${a.day}|${a.scope}|${a.subject}`;
@@ -80,8 +80,10 @@ describe('allowed path', () => {
     assert.ok(![...usage.values()].some((r) => r.subject === 'dev-1' || r.subject === '1.2.3.4'), 'raw ids are not stored');
   });
 
-  test('model, max_tokens and key come from the server, not the client', async () => {
-    await (await call(req(body({ model: 'claude-expensive', max_tokens: 999999, effort: 'low', kind: 'edit' })))).text();
+  test('max_tokens and key come from the server; an unpriced model is refused', async () => {
+    const no = await call(req(body({ model: 'claude-expensive' })));
+    assert.equal(no.status, 400); assert.equal(await code(no), 'model_not_allowed');
+    await (await call(req(body({ max_tokens: 999999, effort: 'low', kind: 'edit' })))).text();
     const [c] = upstreamCalls();
     const sent = JSON.parse(c.init.body);
     assert.equal(sent.model, 'claude-test-model');
@@ -187,6 +189,47 @@ describe('rejections never call upstream', () => {
     cfg.daily_cap_usd = 1000;
     const res = await call(req());
     assert.equal(res.status, 429); assert.equal(await code(res), 'over_budget'); assert.equal(fetchCalls.length, 0);
+  });
+
+  test('per-device monthly cap: blocks the device that spent it, not others', async () => {
+    cfg.device_month_cap_usd = 0.3;
+    const dev = await saltedHash('dev-1', 'salt');
+    usage.set(`2026-12-02|device|${dev}`, { day: '2026-12-02', scope: 'device', subject: dev, cost_usd: 0.31, new_count: 0, edit_count: 0 });
+    usage.set(`2026-11-30|device|${dev}`, { day: '2026-11-30', scope: 'device', subject: dev, cost_usd: 5, new_count: 0, edit_count: 0 });
+    let res = await call(req(body({ device: 'dev-1' })));
+    assert.equal(res.status, 429); assert.equal(await code(res), 'device_cap'); assert.equal(upstreamCalls().length, 0);
+    res = await call(req(body({ device: 'dev-2' })));
+    assert.equal(res.status, 200); await res.text();
+    usage.get(`2026-12-02|device|${dev}`).cost_usd = 0.29; // last month's spend does not count
+    res = await call(req(body({ device: 'dev-1' })));
+    assert.equal(res.status, 200); await res.text();
+  });
+
+  test('the picked model is used and charged at its own price', async () => {
+    cfg.model_prices = { 'claude-cheap': { in: 1, out: 2 } };
+    const res = await call(req(body({ model: 'claude-cheap' })));
+    assert.equal(res.status, 200); await res.text();
+    assert.equal(JSON.parse(upstreamCalls()[0].init.body).model, 'claude-cheap');
+    const g = usage.get(`${DAY}|global|global`);
+    assert.ok(Math.abs(g.cost_usd - (1000 * 1 + 500 * 2) / 1e6) < 1e-12);
+  });
+
+  test('a model without a price is refused before any call', async () => {
+    cfg.model_prices = { 'claude-cheap': { in: 1, out: 2 } };
+    for (const m of ['claude-unpriced', 42, { x: 1 }]) {
+      const res = await call(req(body({ model: m })));
+      assert.equal(res.status, 400); assert.equal(await code(res), 'model_not_allowed');
+    }
+    cfg.model_prices = { 'claude-free': { in: 0, out: 0 } };
+    const res = await call(req(body({ model: 'claude-free' })));
+    assert.equal(res.status, 400);
+    assert.equal(upstreamCalls().length, 0);
+  });
+
+  test('no model sent falls back to ai_model at the legacy prices', async () => {
+    const res = await call(req());
+    assert.equal(res.status, 200); await res.text();
+    assert.equal(JSON.parse(upstreamCalls()[0].init.body).model, 'claude-test-model');
   });
 
   test('over the daily cap (explicit)', async () => {

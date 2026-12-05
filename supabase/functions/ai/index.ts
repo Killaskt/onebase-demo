@@ -1,5 +1,5 @@
 // Free AI function. Deploy with verify_jwt = false (the app has no Supabase login).
-// Secrets: ANTHROPIC_API_KEY; optional ONEBASE_HASH_SALT (else the ops_secret table), TURNSTILE_SECRET, optional ONEBASE_ALLOW_NO_ORIGIN.
+// Secrets: ANTHROPIC_API_KEY (or ONEBASE-ANTHROPIC-API-KEY, the name in use); optional ONEBASE_HASH_SALT (else the ops_secret table), TURNSTILE_SECRET, optional ONEBASE_ALLOW_NO_ORIGIN.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. Logic lives in handler.js.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { handleAi } from './handler.js';
@@ -35,7 +35,8 @@ const db = {
 };
 
 const env = {
-  ANTHROPIC_API_KEY: Deno.env.get('ANTHROPIC_API_KEY') ?? '',
+  // The owner saved the key as ONEBASE-ANTHROPIC-API-KEY; ANTHROPIC_API_KEY also works.
+  ANTHROPIC_API_KEY: Deno.env.get('ANTHROPIC_API_KEY') || Deno.env.get('ONEBASE-ANTHROPIC-API-KEY') || '',
   ONEBASE_HASH_SALT: Deno.env.get('ONEBASE_HASH_SALT') ?? '',
   TURNSTILE_SECRET: Deno.env.get('TURNSTILE_SECRET') ?? '',
   ONEBASE_ALLOW_NO_ORIGIN: Deno.env.get('ONEBASE_ALLOW_NO_ORIGIN') ?? '',

@@ -65,14 +65,14 @@ Free building (the owner's key, 30¢ per device per month) is **Sonnet only**: t
 picker above the chat box (`MODELS` in `js/agent.js`) and the call goes straight to Anthropic.
 
 Key rotation: the owner's Anthropic key is created with a 1-year life. A reminder is scheduled about a month
-before it ends; to rotate, create a new key, replace the `ANTHROPIC_API_KEY` function secret, then revoke the old key. Rough cost per new build: Sonnet ~7¢, Opus ~14¢, Haiku <1¢ (estimates).
+before it ends; to rotate, create a new key, replace the function secret (saved as `ONEBASE-ANTHROPIC-API-KEY`; `ANTHROPIC_API_KEY` also works), then revoke the old key. Rough cost per new build: Sonnet ~7¢, Opus ~14¢, Haiku <1¢ (estimates).
 
 Kill switch: `update ops_config set ai_enabled = false where id = 1;` (takes effect on the next request).
 Setting `monthly_cap_usd = 0` has the same effect.
 
 ## Secrets (Edge Function secrets)
 
-- `ANTHROPIC_API_KEY`: the key that pays for free builds. Never commit it.
+- `ANTHROPIC_API_KEY` (saved in this project as `ONEBASE-ANTHROPIC-API-KEY`; the function reads either): the key that pays for free builds. Never commit it.
 - `ONEBASE_HASH_SALT` (optional): salts device and IP hashes. If it is not set, the functions use the random salt the server generated in the service-only `ops_secret` table. Changing the salt resets everyone's counters.
 - `TURNSTILE_SECRET`: optional, only with `turnstile_required = true`.
 - `ONEBASE_ALLOW_NO_ORIGIN=1`: optional, lets non-browser callers (curl, smoke tests) through. Leave unset in production.

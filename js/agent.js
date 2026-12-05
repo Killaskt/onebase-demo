@@ -15,7 +15,19 @@ const cleanKey = (k) => String(k || '').replace(/[\s\u200B-\u200D\u2060\uFEFF]/g
 export const getKey = () => { try { return cleanKey(localStorage.getItem(KEY_STORE)); } catch { return ''; } };
 export const setKey = (k) => { try { const c = cleanKey(k); c ? localStorage.setItem(KEY_STORE, c) : localStorage.removeItem(KEY_STORE); } catch { /* private mode */ } };
 
-const MODEL = 'claude-opus-5-5';
+// Models the user can pick in the chat. The choice applies from the next message. The free server
+// accepts only models priced in ops_config.model_prices and charges each at its own price.
+export const MODELS = [
+  { id: 'claude-sonnet-5-5', label: 'Sonnet', note: 'balanced' },
+  { id: 'claude-opus-5-5', label: 'Opus', note: 'best, costs more' },
+  { id: 'claude-haiku-5-5', label: 'Haiku', note: 'fastest, cheapest' },
+];
+const MODEL_STORE = 'onebase.model';
+export const getModel = () => {
+  try { const m = localStorage.getItem(MODEL_STORE); if (MODELS.some((x) => x.id === m)) return m; } catch { /* private mode */ }
+  return MODELS[0].id;
+};
+export const setModel = (m) => { if (!MODELS.some((x) => x.id === m)) return; try { localStorage.setItem(MODEL_STORE, m); } catch { /* private mode */ } };
 
 // ---------- free AI through the OneBase server ----------
 const DEVICE_STORE = 'onebase.deviceId';
@@ -35,6 +47,8 @@ export const serverAvailable = () => !!aiEndpoint();
 
 const SERVER_ERRORS = {
   rate_limited: 'Free builds are used up for today on this device. Add your own key in the key settings to keep going, or come back tomorrow.',
+  model_not_allowed: 'Free building does not offer that model. Pick another model under the message box.',
+  device_cap: 'You have used this month\'s free building on this device. Add your own key in the key settings to keep going, or it resets on the 1st of next month.',
   over_budget: 'Free building is paused for today. Add your own key to keep going, or try again tomorrow.',
   paused: 'AI building is paused right now. Your apps and data work as normal.',
   prompt_not_allowed: 'This version of OneBase needs an update. Reload the app.',
@@ -249,7 +263,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
       method: 'POST',
       signal: ctl.signal,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId() }),
+      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId(), model: getModel() }),
     } : {
       method: 'POST',
       signal: ctl.signal,
@@ -261,7 +275,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
-        model: MODEL,
+        model: getModel(),
         max_tokens: 16000,
         stream: true,
         output_config: { effort },

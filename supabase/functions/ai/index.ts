@@ -14,8 +14,8 @@ const db = {
     if (error) throw error;
     return data;
   },
-  async monthCost(day: string) {
-    const { data, error } = await sb.rpc('month_cost', { p_day: day });
+  async monthCost(day: string, scope = 'global', subject = 'global') {
+    const { data, error } = await sb.rpc('month_cost', { p_day: day, p_scope: scope, p_subject: subject });
     if (error) throw error;
     return Number(data) || 0;
   },

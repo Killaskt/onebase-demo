@@ -816,3 +816,7 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .tline:has(.item-main:empty) .tline-ctl { margin-left: 0; flex: 1; justify-content: space-between; }
 /* A row-layout card already pads its body; its action row must not pad twice. */
 .tcard.layout-row > .tcard-body > .tacts { padding-left: 0; padding-right: 0; padding-bottom: 0; border-top: 0; }
+
+/* Model picker above the chat box */
+.model-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #888); margin: 0 4px 6px; }
+.model-pick select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 8px; padding: 2px 6px; }

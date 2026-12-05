@@ -33,11 +33,13 @@ Error codes the app understands: `rate_limited`, `over_budget`, `paused`, `promp
 | Field | Default | Meaning |
 |---|---|---|
 | `ai_enabled` | true | Kill switch for free AI. false returns `paused`. |
-| `ai_model` | claude-opus-5-5 | Model used for the free tier. |
+| `ai_model` | claude-opus-5-5 | Model used when the app sends no `model` (older builds). Set to claude-sonnet-5-5. |
+| `model_prices` | {} | Models people may pick in the chat, with prices: `{"<id>": {"in": USD/MTok, "out": USD/MTok}}`. A picked model that isn't listed (and isn't `ai_model` with prices set) gets 400 `model_not_allowed`. Each call is charged at its model's price. |
+| `device_month_cap_usd` | 0 | Spend per device per UTC calendar month; at or over it the device gets 429 `device_cap`. 0 = off. Chosen: 0.30. Cost is recorded after each call, so one build can run a little past it. |
 | `ai_max_tokens` | 16000 | Hard ceiling on output tokens per request. |
 | `monthly_cap_usd` | 0 | Month-to-date spend ceiling. **0 keeps free AI off.** |
 | `daily_cap_usd` | null | Daily ceiling; null means `monthly_cap_usd / 30`. |
-| `price_in_per_mtok` | 0 | USD per million input tokens for `ai_model`. Must be set or spend reads as 0. |
+| `price_in_per_mtok` | 0 | USD per million input tokens for `ai_model` (legacy fallback; `model_prices` wins). |
 | `price_out_per_mtok` | 0 | USD per million output tokens. |
 | `device_new_per_day` | 10 | New-interface builds per device per UTC day. |
 | `device_edit_per_day` | 40 | Edits per device per UTC day. |
@@ -50,11 +52,17 @@ set a small monthly cap (for example 20), and add the current prompt hash.
 
 ```sql
 update ops_config set
-  price_in_per_mtok = 5, price_out_per_mtok = 25,   -- replace with the real prices for ai_model
-  monthly_cap_usd = 20, daily_cap_usd = null,
+  model_prices = '{"claude-sonnet-5-5":{"in":2,"out":10},"claude-opus-5-5":{"in":4,"out":20},"claude-haiku-5-5":{"in":0.1,"out":0.5}}',
+  ai_model = 'claude-sonnet-5-5', price_in_per_mtok = 2, price_out_per_mtok = 10,
+  device_month_cap_usd = 0.30,
+  monthly_cap_usd = 20, daily_cap_usd = null,   -- the whole-app ceiling, still the owner's call
   updated_at = now()
 where id = 1;
 ```
+
+The model picker (above the chat box, shown when a live model answers) offers Sonnet (default), Opus and Haiku
+(`MODELS` in `js/agent.js`). With the user's own key the pick goes straight to Anthropic; through the free
+server it must be in `model_prices`. Rough cost per new build: Sonnet ~7¢, Opus ~14¢, Haiku <1¢ (estimates).
 
 Kill switch: `update ops_config set ai_enabled = false where id = 1;` (takes effect on the next request).
 Setting `monthly_cap_usd = 0` has the same effect.
@@ -95,7 +103,7 @@ select cost_usd, new_count, edit_count, input_tokens, output_tokens
 from usage_daily where scope = 'global' and day = (now() at time zone 'utc')::date;
 
 -- Month to date
-select month_cost((now() at time zone 'utc')::date);
+select month_cost((now() at time zone 'utc')::date);  -- whole app; add 'device', '<hash>' for one device
 
 -- Spend per day this month
 select day, cost_usd from usage_daily
@@ -120,4 +128,5 @@ Enforcement is checked before each request, so one request can overshoot the cap
 
 - Deployed: function `ai` (version 1, `verify_jwt` off) in project `onebase-feedback` (`xrtzwckkpvloidagaswn`). Live checks: an unset cap answers 503 `paused`, a foreign origin 403, a bad body 400.
 - Free AI is OFF: `ops_config.monthly_cap_usd` is 0 and `js/ai-config.js` has `enabled: false`, so the app does not call the server yet and people without a key get the scripted examples.
-- To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, the two prices for `ai_model`, and `allowed_prompt_hashes` (run `node tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.
+- 0.4.2 (2026-12-05): chat model picker and the per-device monthly cap. Needs migration `20261205_model_pick.sql` and a redeploy of `ai` (see below for status).
+- To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, `model_prices` and `device_month_cap_usd` (SQL above), and `allowed_prompt_hashes` (run `node tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.

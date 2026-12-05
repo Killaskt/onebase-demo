@@ -3,7 +3,7 @@
 //
 //   handleAi(req, { db, env, fetch, now, log })
 //     db:  { getConfig() -> ops_config row,
-//            monthCost(day) -> number,
+//            monthCost(day, scope = 'global', subject = 'global') -> number (spend this month up to day),
 //            getUsage(day, scope, subject) -> { cost_usd, ... } | null,
 //            bump({ day, scope, subject, new, edit, input, output, cost }) -> usage_daily row }
 //     env: { ANTHROPIC_API_KEY, ONEBASE_HASH_SALT, TURNSTILE_SECRET?, ONEBASE_ALLOW_NO_ORIGIN? }
@@ -55,6 +55,15 @@ export async function handleAi(req, deps) {
   const monthlyCap = Number(cfg.monthly_cap_usd) || 0;
   if (!(monthlyCap > 0)) return reject(503, 'paused', 'Free AI is not set up.');
 
+  // The model the user picked in the chat. Allowed only when it has a price (model_prices, or the
+  // legacy ai_model + price_* columns), so every call is costed against the caps.
+  const model = body.model == null || body.model === '' ? cfg.ai_model : body.model;
+  const priced = cfg.model_prices && typeof cfg.model_prices === 'object' ? cfg.model_prices : {};
+  const price = typeof model !== 'string' ? null
+    : Object.prototype.hasOwnProperty.call(priced, model) ? priced[model]
+      : model === cfg.ai_model ? { in: cfg.price_in_per_mtok, out: cfg.price_out_per_mtok } : null;
+  if (!price || !(Number(price.in) > 0) || !(Number(price.out) > 0)) return reject(400, 'model_not_allowed', 'That model is not offered.');
+
   const hash = await sha256Hex(system);
   if (!(cfg.allowed_prompt_hashes || []).includes(hash)) return reject(403, 'prompt_not_allowed', 'This version of OneBase needs an update.');
 
@@ -93,6 +102,14 @@ export async function handleAi(req, deps) {
     { scope: 'ip', subject: await saltedHash(clientIp(req), salt) },
     { scope: 'global', subject: 'global' },
   ];
+  // Per-device monthly spend cap (device_month_cap_usd; 0 = off). Cost is recorded after each call,
+  // so one build can run slightly past the cap; the daily device counts bound that.
+  const deviceCap = Number(cfg.device_month_cap_usd) || 0;
+  if (deviceCap > 0) {
+    let spent;
+    try { spent = Number(await db.monthCost(today, 'device', subjects[0].subject)) || 0; } catch { return reject(500, 'server', 'Usage unavailable.'); }
+    if (spent >= deviceCap) return reject(429, 'device_cap', 'Monthly free limit reached on this device.');
+  }
   const isNew = kind === 'new';
   const counts = { new: isNew ? 1 : 0, edit: isNew ? 0 : 1 };
   const bump = (s, o) => db.bump({ day: today, scope: s.scope, subject: s.subject, new: 0, edit: 0, input: 0, output: 0, cost: 0, ...o });
@@ -117,7 +134,7 @@ export async function handleAi(req, deps) {
       method: 'POST',
       headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': ANTHROPIC_VERSION, 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: cfg.ai_model,
+        model,
         max_tokens: Math.min(Number(body.max_tokens) || maxTokens, maxTokens),
         stream: true,
         system,
@@ -149,9 +166,9 @@ export async function handleAi(req, deps) {
   };
   const record = async () => {
     if (recorded) return; recorded = true;
-    const cost = (tokIn * (Number(cfg.price_in_per_mtok) || 0) + tokOut * (Number(cfg.price_out_per_mtok) || 0)) / 1e6;
+    const cost = (tokIn * Number(price.in) + tokOut * Number(price.out)) / 1e6;
     for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
-    log({ fn: 'ai', status: 200, kind, in: tokIn, out: tokOut, cost, ms: Date.now() - t0 });
+    log({ fn: 'ai', status: 200, kind, model, in: tokIn, out: tokOut, cost, ms: Date.now() - t0 });
   };
   const stream = new ReadableStream({
     async pull(ctrl) {

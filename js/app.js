@@ -13,7 +13,7 @@ import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLab
 import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
-import { getKey, setKey, askModel, serverAvailable, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
+import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 
 const $app = document.getElementById('app');
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -475,11 +475,19 @@ function draftCard(v) {
   </div>`;
 }
 
+// Which model the next message uses. Shown only when a live model answers (own key or free server).
+function modelPicker() {
+  if (!(getKey() || serverAvailable())) return '';
+  const cur = getModel();
+  return `<label class="model-pick"><span>Model</span><select data-change="model" aria-label="Model for the next message">${MODELS.map((m) => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.label)} (${esc(m.note)})</option>`).join('')}</select></label>`;
+}
+
 function composer(id, chips, placeholder, busy) {
   const draft = state.drafts[id] || '';
   return `<div class="composer-wrap">
     <button class="to-latest" type="button" data-act="to-latest" data-keepfocus aria-label="Scroll to latest" hidden>${ICON.down}</button>
     ${chips.length ? `<div class="chips">${chips.map((c) => `<button class="chip" data-act="chip" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
+    ${modelPicker()}
     <form class="composer" data-form="chat" data-chat="${esc(id)}">
       <div class="field"><textarea name="msg" rows="1" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="sentences" enterkeyhint="send">${esc(draft)}</textarea>
       <button class="clear" type="button" data-act="clear-draft" data-keepfocus aria-label="Clear message" ${draft ? '' : 'hidden'}>${ICON.close}</button></div>
@@ -1223,6 +1231,16 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { state.toast = null; const t = $app.querySelector('.toast:not(.undo)'); if (t) t.remove(); }, 2600);
 }
+// After a save lands: update the toast in place. A full render here (it comes ~400 ms after the tap)
+// would wipe whatever the person has started typing for the next entry. On failure, render: the
+// save-error banner needs it.
+function savedToast(ok, text) {
+  if (!ok) { state.toast = null; render(); return; }
+  toast(text);
+  let t = $app.querySelector('.toast:not(.undo)');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; $app.appendChild(t); }
+  t.textContent = state.toast;
+}
 
 // ---------- agent flows ----------
 
@@ -1755,7 +1773,7 @@ const actions = {
       const iface = getIface(v.id);
       const r = startFlow(iface, el.dataset.slot);
       goFlowScreen(r.screen);
-      if (!r.existed) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) { toast('Started'); requestPersistence(); } else { state.toast = null; } render(); }); }
+      if (!r.existed) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) requestPersistence(); savedToast(ok, 'Started'); }); }
     } catch (err) { toast(err.message); }
     render();
   },
@@ -1894,7 +1912,7 @@ function finishFlowButton(slot, children) {
     } else {
       v.stack = [homeScreenId(iface.spec)];
       v.ruleOpen = null;
-      if (r) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => { if (ok) { toast('Finished'); } else { state.toast = null; } render(); }); }
+      if (r) { toast(`Saving to ${r.table}…`); whenSaved().then((ok) => savedToast(ok, 'Finished')); }
     }
   } catch (err) { toast(err.message); }
   render();
@@ -2008,7 +2026,7 @@ $app.addEventListener('submit', (e) => {
       const { table } = updateRow(getIface(state.view.id), s.slot, s.row, new FormData(form));
       state.sheet = null;
       toast(`Saving to ${table}…`);
-      whenSaved().then((ok) => { if (ok) toast(`Saved to ${table}`); else state.toast = null; render(); });
+      whenSaved().then((ok) => savedToast(ok, `Saved to ${table}`));
     } catch (err) {
       s.error = err.message;
     }
@@ -2022,10 +2040,7 @@ $app.addEventListener('submit', (e) => {
     skipLogKeep = true;
     if (then) actions.go({ dataset: { to: then } });
     toast(`Saving to ${table}…`);
-    whenSaved().then((ok) => {
-      if (ok) { toast(`Saved to ${table}`); requestPersistence(); } else { state.toast = null; }
-      render();
-    });
+    whenSaved().then((ok) => { if (ok) requestPersistence(); savedToast(ok, `Saved to ${table}`); });
   } catch (err) {
     toast(err.message);
   }
@@ -2036,6 +2051,7 @@ $app.addEventListener('change', (e) => {
   const el = e.target;
   if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   const c = el.dataset.change;
+  if (c === 'model') { setModel(el.value); return; }
   if (c === 'restore-file') { pickRestoreFile(el); return; }
   if (c === 'fb-files') { pickFeedbackFiles(el); return; }
   if (c === 'bind-table') { state.sheet.choice[el.dataset.slot].table = el.value; state.sheet.error = null; render(); }

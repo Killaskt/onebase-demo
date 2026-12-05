@@ -2,7 +2,7 @@
 // No network: every test replaces globalThis.fetch.
 import { test, describe, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { getKey, setKey, askModel } from '../../js/agent.js';
+import { getKey, setKey, askModel, getModel, setModel, MODELS } from '../../js/agent.js';
 import { validateSpec } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
 import { trainingLog } from '../../js/seed.js';
@@ -63,6 +63,24 @@ describe('API key cleaning', () => {
   });
 });
 
+describe('model pick', () => {
+  afterEach(() => { localStorage.removeItem('onebase.model'); });
+  test('defaults to Sonnet, switches for the next message, ignores unknown ids', async () => {
+    assert.equal(getModel(), 'claude-sonnet-5-5');
+    assert.deepEqual(MODELS.map((m) => m.id).sort(), ['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+    setModel('claude-opus-5-5');
+    assert.equal(getModel(), 'claude-opus-5-5');
+    setModel('gpt-whatever');
+    assert.equal(getModel(), 'claude-opus-5-5');
+    localStorage.setItem('onebase.model', 'tampered');
+    assert.equal(getModel(), 'claude-sonnet-5-5');
+    setModel('claude-haiku-5-5');
+    mockFetch(textReply('Sure.'));
+    await askModel({ chat: [{ role: 'user', text: 'hi' }], schema: [], currentSpec: SPEC });
+    assert.equal(calls[0].body.model, 'claude-haiku-5-5');
+  });
+});
+
 describe('request shape', () => {
   test('posts to the Messages API with browser-access headers and only schema plus chat', async () => {
     mockFetch(textReply('Sure.'));
@@ -79,7 +97,7 @@ describe('request shape', () => {
     assert.equal(init.headers['anthropic-dangerous-direct-browser-access'], 'true');
     assert.ok(init.headers['anthropic-version']);
     assert.ok(init.signal instanceof AbortSignal);
-    assert.equal(body.model, 'claude-opus-5-5');
+    assert.equal(body.model, 'claude-sonnet-5-5', 'Sonnet is the default pick');
     assert.deepEqual(body.output_config, { effort: 'low' }, 'edits run at low effort');
     assert.equal(body.messages.length, 1, 'leading agent turn dropped, consecutive user turns merged');
     assert.equal(body.messages[0].role, 'user');
@@ -586,7 +604,7 @@ describe('free AI through the OneBase server', () => {
     assert.equal(calls[0].url, ENDPOINT);
     assert.equal(calls[0].init.headers['x-api-key'], undefined);
     const b = calls[0].body;
-    assert.deepEqual(Object.keys(b).sort(), ['device', 'effort', 'kind', 'messages', 'system']);
+    assert.deepEqual(Object.keys(b).sort(), ['device', 'effort', 'kind', 'messages', 'model', 'system']);
     assert.equal(b.kind, 'new'); assert.equal(b.effort, 'medium');
     assert.ok(b.system.includes('OneBase'));
     assert.ok(out.spec);

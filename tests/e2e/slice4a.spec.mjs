@@ -269,8 +269,28 @@ test('a boolean column: switch in the form and the edit sheet, check mark in the
   await page.locator('form.form [name="title"]').fill('Sleep');
   await page.locator('form.form button[type="submit"]').click();
   await expect(page.locator('.item', { hasText: 'Sleep' }).locator('.item-value')).toHaveText('');
+  // Typing the next entry right after a submit survives the save landing. Saves are held back 800 ms
+  // here, as on a busy phone, so the typing happens first (this used to wipe the field).
+  await page.evaluate(() => {
+    const real = IDBDatabase.prototype.transaction;
+    const desc = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+    IDBDatabase.prototype.transaction = function (...a) {
+      const tx = real.apply(this, a);
+      if (a[1] === 'readwrite') {
+        Object.defineProperty(tx, 'oncomplete', { configurable: true, get: () => desc.get.call(tx), set: (f) => desc.set.call(tx, (e) => setTimeout(() => f.call(tx, e), 800)) });
+      }
+      return tx;
+    };
+  });
+  await page.locator('form.form [name="title"]').fill('Third');
+  await page.locator('form.form button[type="submit"]').click();
+  await page.locator('form.form [name="title"]').fill('Next one');
+  await expect(page.locator('.toast')).toContainText('Saved to todo', { timeout: 5000 });
+  await page.waitForTimeout(100);
+  await expect(page.locator('form.form [name="title"]')).toHaveValue('Next one');
+  await page.locator('form.form [name="title"]').fill('');
   const rows = () => page.evaluate(async () => (await import('/js/db.js')).query('SELECT title, done FROM todo ORDER BY id'));
-  expect(await rows()).toEqual([{ title: 'Write tests', done: 1 }, { title: 'Sleep', done: 0 }]);
+  expect(await rows()).toEqual([{ title: 'Write tests', done: 1 }, { title: 'Sleep', done: 0 }, { title: 'Third', done: 0 }]);
 
   // Edit sheet: prefilled switch, flip and save.
   await page.locator('.item', { hasText: 'Sleep' }).click();
@@ -280,6 +300,6 @@ test('a boolean column: switch in the form and the edit sheet, check mark in the
   await sheet.locator('button[type="submit"]').click();
   await expect(page.locator('.sheet')).toHaveCount(0);
   await expect(page.locator('.item', { hasText: 'Sleep' }).locator('.item-value')).toHaveText('✓');
-  expect(await rows()).toEqual([{ title: 'Write tests', done: 1 }, { title: 'Sleep', done: 1 }]);
+  expect(await rows()).toEqual([{ title: 'Write tests', done: 1 }, { title: 'Sleep', done: 1 }, { title: 'Third', done: 0 }]);
   expect(errors).toEqual([]);
 });

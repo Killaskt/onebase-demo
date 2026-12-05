@@ -3,7 +3,7 @@
 //   ANTHROPIC_API_KEY=sk-ant-... npm run eval
 //   EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/run.mjs --subset   (through the free server; no local key)
 // Skipped without a key or EVAL_SERVER, and never runs when CI is set.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setKey, askModel } from '../../js/agent.js';
@@ -22,12 +22,16 @@ export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out
     const row = { slug, prompt, screens: 0, flow: false, ref: false, lint: 0, valid: false, tabs: false, filter: false, range: false, edit: false, gaps: 0, note: '' };
     try {
       // An edit prompt changes the spec built by its base prompt.
-      const currentSpec = edit ? specs[base] : undefined;
+      let currentSpec = edit ? specs[base] : undefined;
+      if (edit && !currentSpec) { try { currentSpec = JSON.parse(readFileSync(path.join(outDir, `${base}.json`), 'utf8')).spec; } catch { /* none saved */ } }
       if (edit && !currentSpec) throw new Error(`no spec from ${base} to edit`);
       const out = await askModel({ chat: [{ role: 'user', text: prompt }], schema: [], ...(currentSpec ? { currentSpec } : {}) });
       if (out.spec) specs[slug] = out.spec;
       row.gaps = (out.gaps || []).length;
-      if (!out.spec) row.note = out.reply.slice(0, 80);
+      if (!out.spec) {
+        row.note = out.reply.slice(0, 80);
+        writeFileSync(path.join(outDir, `${slug}.json`), JSON.stringify({ prompt, failed: true, reply: out.reply, errors: out.errors || [], gaps: out.gaps || [], failedSpec: out.failedSpec || null }, null, 2));
+      }
       else {
         const spec = out.spec;
         const errs = validateSpec(spec);
@@ -68,7 +72,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     globalThis.fetch = (url, init = {}) => (String(url) === AI_SERVER.endpoint
       ? realFetch(url, { ...init, headers: { ...(init.headers || {}), origin: 'https://killaskt.github.io' } })
       : realFetch(url, init));
-    await runEval(process.argv.includes('--subset') ? { prompts: SUBSET } : {});
+    const only = process.env.EVAL_ONLY;
+    const list = process.argv.includes('--subset') ? SUBSET : PROMPTS;
+    await runEval({ prompts: only ? list.filter((p) => p.slug === only) : list });
   } else if (!process.env.ANTHROPIC_API_KEY) console.log('eval: ANTHROPIC_API_KEY is not set, skipping.');
   else {
     setKey(process.env.ANTHROPIC_API_KEY);

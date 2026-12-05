@@ -90,6 +90,8 @@ describe('validator: card, line and limits', () => {
     const tg = { type: 'toggle', col: 'done' };
     assert.deepEqual(errsOf((sc) => { setLine(sc).children = [clone(tg), clone(tg), clone(tg)]; }), []);
     sameKinds(errsOf((sc) => { setLine(sc).children = [clone(tg), clone(tg), clone(tg), clone(tg)]; }), /a line holds at most 3 children/);
+    // Hidden-by-when children still count, and the message points at the fix (one line per kind).
+    sameKinds(errsOf((sc) => { setLine(sc).children = [1, 2, 3, 4].map((v) => ({ ...clone(tg), when: { col: 'done', op: 'eq', value: v } })); }), /counting ones hidden by when\. For different controls per kind, make the template a card holding one line per kind/);
     sameKinds(errsOf((sc) => { setLine(sc).children = [{ type: 'card', title: 'x' }]; }), /a line can hold toggle, stepper, action, not "card"/);
     sameKinds(errsOf((sc) => { setLine(sc).children = [{ type: 'collection', slot: 'sets', template: { type: 'line' } }]; }), /a line can hold/);
   });

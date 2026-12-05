@@ -36,7 +36,7 @@ describe('valid specs', () => {
     assert.deepEqual(validateSpec(s), []);
   });
   test('vocabulary constants', () => {
-    assert.deepEqual(KINDS, ['date', 'datetime', 'number', 'text', 'ref', 'boolean']);
+    assert.deepEqual(KINDS, ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration']);
     assert.deepEqual(AGGS, ['avg', 'max', 'min', 'sum', 'count']);
     assert.deepEqual(BLOCK_TYPES, ['form', 'stats', 'chart', 'list', 'note', 'button', 'filter']);
     assert.deepEqual(BUTTON_STYLES, ['primary', 'secondary', 'link']);
@@ -293,7 +293,7 @@ describe('slice 2: datetime, refs, flows, scope, open', () => {
     s = workout(); s.screens[0].blocks.pop(); has(s, /Screen "session_detail" can't be reached/);
   });
   test('v1 column kinds message lists the new kinds', () => {
-    const s = base(); s.needs[0].columns[0].kind = 'blob'; has(s, /kind must be date, datetime, number, text, boolean or ref/);
+    const s = base(); s.needs[0].columns[0].kind = 'blob'; has(s, /kind must be date, datetime, number, text, boolean, choice, duration or ref/);
   });
   test('scopeOf / rowSlotsOf', () => {
     const s = workout();

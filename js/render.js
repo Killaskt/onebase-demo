@@ -1,6 +1,7 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
 import { query, run, qi, batch } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS, ROW_CALCS, DAY_CALCS, refsTo, walkNodes, reorderTargets, moveIds, positionPairs, likePattern, formatShareDate, shareText as buildShareText } from './spec.js';
+import { timerView, elapsedSeconds } from './timers.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -34,9 +35,19 @@ function fmtNum(v, format, decimals) {
 }
 // A boolean shows as a check mark, or nothing.
 const isTrue = (v) => v === true || v === 1 || v === '1' || (typeof v === 'string' && v.toLowerCase() === 'true');
+// ★★★☆☆ for a number column with format "stars" (the column's max, 3 to 10, sets how many; default 5).
+export function fmtStars(v, total) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  const t = Number.isInteger(total) && total >= 3 && total <= 10 ? total : 5;
+  const on = Math.max(0, Math.min(t, Math.round(n)));
+  return '★'.repeat(on) + '☆'.repeat(t - on);
+}
 function fmt(v, meta, opts = {}) {
   if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
+  if (meta && meta.kind === 'duration') { const d = fmtDuration(v); return d === '' ? String(v) : d; }
+  if (meta && meta.kind === 'number' && meta.format === 'stars') return fmtStars(v, meta.max);
   if (meta && meta.kind === 'date') return fmtDate(v);
   if (meta && meta.kind === 'datetime') return fmtDateTime(v);
   if (meta && meta.kind === 'number') return fmtNum(v, meta.format, opts.decimals);
@@ -246,6 +257,11 @@ function filterSel(fb, ref, ctx, isDate) {
   if (isDate) return FILTER_PERIODS.includes(v) && filterPeriods(fb).includes(v) ? v : filterPeriods(fb)[0];
   return typeof v === 'string' && v !== '' ? v : null;
 }
+// What is typed in a search block (trimmed). It lives in the view only, like a filter choice.
+function searchText(ctx, ref) {
+  const v = ctx.filters ? ctx.filters[ref] : undefined;
+  return typeof v === 'string' ? v.trim().slice(0, 100) : '';
+}
 // All extra conditions for a stats, chart or list block: its where and range, then the filter blocks of the screen on the same slot.
 function extraConds(b, h, ctx) {
   const out = [];
@@ -254,6 +270,15 @@ function extraConds(b, h, ctx) {
   if (b.range) { const c = rangeCond(h, b.slot, b.range.col, b.range.period, now); if (c) out.push(c); }
   const screen = screenById(ctx.iface.spec, ctx.screenId);
   ((screen && screen.blocks) || []).forEach((fb, i) => {
+    if (fb && fb.type === 'search' && fb.slot === b.slot) {
+      const text = searchText(ctx, `${screen.id}.${i}`);
+      const cols = (fb.cols || []).filter((k) => h.meta(fb.slot, k));
+      if (text && cols.length) {
+        out.push({ sql: `(${cols.map((k) => `${h.C(fb.slot, k)} LIKE ? ESCAPE '\\'`).join(' OR ')})`, params: cols.map(() => likePattern(text)) });
+        out.searching = true;
+      }
+      return;
+    }
     if (!fb || fb.type !== 'filter' || fb.slot !== b.slot) return;
     const fm = h.meta(fb.slot, fb.col);
     if (!fm) return;
@@ -296,6 +321,104 @@ export function switchRow(name, label, on) {
     <button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" data-act="bool-toggle"><i></i></button></div>`;
 }
 
+// ---- field controls (phase 2a): shared by forms and the edit sheet ----
+const SVG_STEP_MINUS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg>';
+const SVG_STEP_PLUS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+
+// The settings of one field, from its form field (or the first form field for the column, in the edit sheet) and its column.
+export function fieldDesc(f, meta, optionalDefault = false) {
+  const fl = f || {};
+  return {
+    key: meta.key, label: fl.label || colLabel(meta), kind: meta.kind, whole: meta.whole === true,
+    optional: f ? fl.optional === true : optionalDefault,
+    options: meta.kind === 'choice' ? meta.options : (Array.isArray(fl.options) && fl.options.length ? fl.options : null),
+    control: meta.kind === 'number' && FIELD_CONTROLS.includes(fl.control) ? fl.control : null,
+    min: fl.min, max: fl.max, step: fl.step, placeholder: fl.placeholder, suggest: fl.suggest === true, dflt: meta.default,
+  };
+}
+const roundN = (n) => Math.round(Number(n) * 1e6) / 1e6;
+// A number input. Whole numbers use the numeric keypad and step 1; others the decimal keypad and any step.
+// `lenient` (the edit sheet): a field step is only the stepper's increment (data-step), never a rule a stored value must fit,
+// so an old value that is off the step grid can still be saved.
+function numberInput(d, value, { id = '', cls = '', req = '', lenient = false } = {}) {
+  const attrs = ['min', 'max'].filter((k) => d[k] != null).map((k) => `${k}="${esc(d[k])}"`).join(' ');
+  const step = d.step != null && !lenient ? esc(d.step) : d.whole ? '1' : 'any';
+  const dataStep = lenient && d.step != null ? ` data-step="${esc(d.step)}"` : '';
+  const ph = d.placeholder || (d.optional ? 'Optional' : '');
+  return `<input ${id ? `id="${esc(id)}" ` : ''}${cls ? `class="${cls}" ` : ''}type="number" inputmode="${d.whole ? 'numeric' : 'decimal'}" name="${esc(d.key)}"${value !== '' && value != null ? ` value="${esc(value)}"` : ''} ${attrs} step="${step}"${dataStep} placeholder="${esc(ph)}" ${req}>`;
+}
+// The - / input / + stepper of the log sheet. The buttons are data-act="step" (see app.js).
+function stepperRow(d, input, id) {
+  const label = esc(d.label);
+  const step = d.step != null && Number(d.step) > 0 ? Number(d.step) : 1;
+  return `<div class="row field step-field"><label class="field-label" for="${esc(id)}"><span class="cap">${label}</span><span class="field-sub">± ${esc(fmtStep(step))}</span></label>
+          <div class="stepper"><button type="button" class="step" data-act="step" data-dir="-1" aria-label="${label} down by ${esc(fmtStep(step))}">${SVG_STEP_MINUS}</button>${input}<button type="button" class="step" data-act="step" data-dir="1" aria-label="${label} up by ${esc(fmtStep(step))}">${SVG_STEP_PLUS}</button></div></div>`;
+}
+// A radio group: hidden input (the value), then one button per item. Tap or arrow keys (app.js) pick one.
+function radioGroup(d, id, kind, cls, itemsHtml, value) {
+  return `<div class="row field choice-field"><span class="field-label" id="${esc(id)}-l">${esc(d.label)}</span>
+    <div class="${cls}" role="radiogroup" aria-labelledby="${esc(id)}-l" data-radios="${kind}"><input type="hidden" name="${esc(d.key)}" value="${esc(value)}">${itemsHtml}</div></div>`;
+}
+// Choice column: a segmented control (up to 4 short options) or wrapping chips. Optional fields get a None item.
+export function choiceRow(d, value, id) {
+  const opts = d.options || [];
+  let sel = String(value ?? '');
+  if (!d.optional && sel === '') sel = opts[0] ?? '';
+  const items = [...(d.optional ? [{ v: '', t: 'None', none: true }] : []), ...opts.map((o) => ({ v: o, t: o }))];
+  const at = items.findIndex((i) => i.v === sel);
+  const seg = useSegmented(opts);
+  const html = items.map((i, n) => {
+    const on = n === at;
+    const tab = on || (at < 0 && n === 0) ? 0 : -1;
+    return `<button type="button" role="radio" class="${seg ? 'seg-btn' : 'fchip'}${on ? ' on' : ''}${i.none ? ' none' : ''}" aria-checked="${on}" tabindex="${tab}" data-act="radio-pick" data-value="${esc(i.v)}">${esc(i.t)}</button>`;
+  }).join('');
+  return radioGroup(d, id, 'choice', seg ? 'seg choice' : 'choice choice-chips', html, sel);
+}
+// Rating: 1 to max stars (a number column). Tap a star to set; tap the same one again to clear (optional fields only).
+export function ratingRow(d, value, id) {
+  const max = ratingMax(d);
+  const n = Number(value);
+  const cur = Number.isInteger(n) && n >= 1 && n <= max ? n : 0;
+  const html = Array.from({ length: max }, (_, k) => k + 1).map((i) => `<button type="button" role="radio" class="star${i <= cur ? ' on' : ''}" aria-checked="${i === cur}" aria-label="${i} ${i === 1 ? 'star' : 'stars'}" tabindex="${i === cur || (cur === 0 && i === 1) ? 0 : -1}" data-act="radio-pick" data-value="${i}"${d.optional ? ' data-clearable="1"' : ''}>★</button>`).join('');
+  return radioGroup(d, id, 'rating', 'rating', html, cur ? String(cur) : '');
+}
+// Slider: a range input with its value beside it. Starts at the column default, else the middle of the range.
+export function sliderRow(d, value, id) {
+  const min = Number(d.min), max = Number(d.max);
+  const step = d.step != null && Number(d.step) > 0 ? Number(d.step) : 1;
+  let cur = value === '' || value == null ? NaN : Number(value);
+  if (!Number.isFinite(cur)) cur = typeof d.dflt === 'number' ? d.dflt : Math.min(max, min + Math.round((max - min) / 2 / step) * step);
+  cur = roundN(Math.max(min, Math.min(max, cur)));
+  return `<div class="row field slider-field"><label class="field-label" for="${esc(id)}">${esc(d.label)}</label>
+    <div class="slider"><input id="${esc(id)}" type="range" name="${esc(d.key)}" min="${esc(min)}" max="${esc(max)}" step="${esc(step)}" value="${esc(cur)}"><output class="slider-val mono" for="${esc(id)}">${esc(cur)}</output></div></div>`;
+}
+// Duration: typed as m:ss, h:mm:ss or minutes. Text keyboard (a numeric keypad has no colon); the placeholder is the hint.
+function durationRow(d, value, req = '') {
+  return `<label class="row field"><span class="field-label">${esc(d.label)}</span><input type="text" name="${esc(d.key)}" value="${esc(value)}" placeholder="${esc(d.placeholder || 'min or m:ss')}" autocomplete="off" autocapitalize="off" ${req}></label>`;
+}
+// One field of the edit sheet, from editFields(). Uses the same controls as the forms.
+export function editFieldRow(f, value) {
+  const id = `ef-${f.key}`;
+  const d = f;
+  if (f.kind === 'boolean') return switchRow(f.key, f.label, value === '1');
+  if (f.kind === 'choice') return choiceRow(d, value, id);
+  if (f.kind === 'number' && f.control === 'rating') return ratingRow(d, value, id);
+  if (f.kind === 'number' && f.control === 'slider') return sliderRow(d, value, id);
+  if (f.kind === 'duration') return durationRow(d, value);
+  let input;
+  if (Array.isArray(f.options) && f.options.length) {
+    const list = f.options.map(String);
+    const all = value !== '' && !list.includes(value) ? [value, ...list] : list;
+    input = `<select name="${esc(f.key)}">${f.optional || value === '' ? '<option value=""></option>' : ''}${all.map((o) => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  } else if (f.kind === 'date') input = `<input type="date" name="${esc(f.key)}" value="${esc(value)}">`;
+  else if (f.kind === 'datetime') input = `<input type="datetime-local" name="${esc(f.key)}" value="${esc(value)}">`;
+  else if (f.kind === 'number') {
+    if (f.control === 'stepper') return stepperRow(d, numberInput({ ...d, optional: false, placeholder: f.placeholder || '0' }, value, { id, cls: 'step-input', lenient: true }), id);
+    input = numberInput({ ...d, optional: false, placeholder: f.placeholder }, value, { lenient: true });
+  } else input = `<input type="text" name="${esc(f.key)}" value="${esc(value)}"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''} autocomplete="off">`;
+  return `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input}</label>`;
+}
+
 function formBlock(b, ref, h, ctx) {
   const dl = ref.replace(/\./g, '-');
   if (b.scope) {
@@ -323,6 +446,8 @@ function formBlock(b, ref, h, ctx) {
   const startVal = (f) => {
     const m = h.meta(b.slot, f.col);
     if (m.kind === 'boolean') return '0';
+    if (m.kind === 'choice') { const p = logSheet ? prev(f) : ''; return m.options.includes(p) ? p : f.optional === true ? '' : String(m.options[0]); }
+    if (m.kind === 'duration') return logSheet && prev(f) !== '' ? fmtDuration(prev(f)) : '';
     if (Array.isArray(f.options) && f.options.length) return String(f.options[0]);
     if (m.kind === 'date') return new Date().toLocaleDateString('en-CA');
     if (m.kind === 'datetime') return nowIso();
@@ -341,10 +466,14 @@ function formBlock(b, ref, h, ctx) {
     const label = esc(f.label || colLabel(meta));
     const name = esc(f.col);
     const req = f.optional === true ? '' : 'required';
+    const d = fieldDesc(f, meta);
+    const id = `f-${dl}-${name}`;
     let input;
     if (meta.kind === 'boolean') {
       return switchRow(f.col, f.label || colLabel(meta), false);
     }
+    if (meta.kind === 'choice') return choiceRow(d, startVal(f), id);
+    if (meta.kind === 'duration') return durationRow(d, startVal(f), req);
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
@@ -352,16 +481,17 @@ function formBlock(b, ref, h, ctx) {
     } else if (meta.kind === 'datetime') {
       input = `<input type="datetime-local" name="${name}" value="${nowIso()}" ${req}>`;
     } else if (meta.kind === 'number') {
-      const attrs = ['min', 'max', 'step'].filter((k) => f[k] != null).map((k) => `${k}="${esc(f[k])}"`).join(' ');
-      const value = logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? ` value="${esc(prev(f))}"` : '';
-      input = `<input type="number" inputmode="decimal" name="${name}"${value} ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || (f.optional === true ? 'Optional' : ''))}" ${req}>`;
-      if (logSheet) {
-        const id = `f-${dl}-${name}`;
-        const step = f.step != null && Number(f.step) > 0 ? Number(f.step) : 1;
-        input = input.replace('<input ', `<input id="${id}" class="step-input" `);
-        return `<div class="row field step-field"><label class="field-label" for="${id}"><span class="cap">${label}</span><span class="field-sub">± ${esc(fmtStep(step))}</span></label>
-          <div class="stepper"><button type="button" class="step" data-act="step" data-dir="-1" aria-label="${label} down by ${esc(fmtStep(step))}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg></button>${input}<button type="button" class="step" data-act="step" data-dir="1" aria-label="${label} up by ${esc(fmtStep(step))}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div></div>`;
+      const pv = logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? prev(f) : '';
+      if (d.control === 'rating') return ratingRow(d, pv, id);
+      if (d.control === 'slider') return sliderRow(d, pv, id);
+      if (logSheet) return stepperRow(d, numberInput(d, pv, { id, cls: 'step-input', req }), id);
+      if (d.control === 'stepper') {
+        // Outside the log sheet the input must be visibly a field: show "0" as a hint, and prefill the column default,
+        // else (required field) the min.
+        const pre = typeof d.dflt === 'number' ? d.dflt : !d.optional && d.min != null ? d.min : '';
+        return stepperRow(d, numberInput({ ...d, placeholder: d.placeholder || '0' }, pre, { id, cls: 'step-input', req }), id);
       }
+      input = numberInput(d, pv, { req });
     } else {
       let list = '';
       if (f.suggest) {
@@ -396,7 +526,12 @@ function formBlock(b, ref, h, ctx) {
 function statsBlock(b, h, ctx) {
   const cond = scopeCond(b, h, ctx);
   const conds = [...(cond ? [cond] : []), ...extraConds(b, h, ctx)];
+  const calcCache = new Map();
   const items = b.items.map((it) => {
+    if (it.calc !== undefined) {
+      const r = evalCalc(it, h, [], ctx, calcCache);
+      return `<div class="stat"><div class="stat-value">${esc(r && r.text !== '' ? r.text : '—')}</div><div class="stat-label">${esc(it.label || String(it.calc).replace('_', ' '))}</div></div>`;
+    }
     const expr = it.agg === 'count' ? 'COUNT(*)' : `${it.agg.toUpperCase()}(${h.C(b.slot, it.col)})`;
     const v = query(`SELECT ${expr} AS v FROM ${h.T(b.slot)} ${andWhere(conds.map((c) => c.sql))}`, conds.flatMap((c) => c.params))[0].v;
     const meta = it.agg === 'count' ? { kind: 'number' } : h.meta(b.slot, it.col);
@@ -499,9 +634,12 @@ export function ruleOptions(iface, b) {
   return { sorts, filters };
 }
 
-function listBlock(b, ref, h, iface, open, ctx) {
-  const keys = [...new Set([b.cols.title, b.cols.subtitle, b.cols.value].filter(Boolean))];
-  const sel = keys.map((k) => `${h.C(b.slot, k)} AS ${qi(k)}`).concat(b.open || b.edit ? ['rowid AS "_rid"'] : []).join(', ');
+// The rows a list shows: the same conditions, order and limit for drawing the list and for sharing it as text.
+// `keys` are the columns to read; `_rid` is the row id. A reorder list sorts by its order column (ties by row id, empty last).
+const REORDER_LIST_LIMIT = 200;
+const orderBy = (h, slot, col) => `${h.C(slot, col)} IS NULL, ${h.C(slot, col)} ASC, rowid ASC`;
+function listRows(b, h, ctx, keys) {
+  const sel = [...keys.map((k) => `${h.C(b.slot, k)} AS ${qi(k)}`), 'rowid AS "_rid"'].join(', ');
   const params = [];
   const conds = [];
   if (b.filter && b.filter.value != null) { conds.push(`${h.C(b.slot, b.filter.col)} = ?`); params.push(b.filter.value); }
@@ -510,8 +648,50 @@ function listBlock(b, ref, h, iface, open, ctx) {
   const extra = extraConds(b, h, ctx);
   for (const c of extra) { conds.push(c.sql); params.push(...c.params); }
   const where = andWhere(conds);
-  const order = b.sort ? `ORDER BY ${h.C(b.slot, b.sort.col)} ${b.sort.dir === 'asc' ? 'ASC' : 'DESC'}, rowid DESC` : 'ORDER BY rowid DESC';
-  const rows = query(`SELECT ${sel} FROM ${h.T(b.slot)} ${where} ${order} LIMIT ${Number(b.limit) || 5}`, params);
+  const order = typeof b.reorder === 'string' ? `ORDER BY ${orderBy(h, b.slot, b.reorder)}`
+    : b.sort ? `ORDER BY ${h.C(b.slot, b.sort.col)} ${b.sort.dir === 'asc' ? 'ASC' : 'DESC'}, rowid DESC` : 'ORDER BY rowid DESC';
+  const limit = Number(b.limit) || (typeof b.reorder === 'string' ? REORDER_LIST_LIMIT : 5);
+  return { rows: query(`SELECT ${sel} FROM ${h.T(b.slot)} ${where} ${order} LIMIT ${limit}`, params), extra };
+}
+
+const SVG_GRIP = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg>';
+const SVG_UP = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+const SVG_DOWN = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+const SVG_SHARE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
+const plainText = (x) => String(x instanceof Raw ? x.html.replace(/<[^>]*>/g, ' ') : x ?? '').replace(/\s+/g, ' ').trim();
+// A reorderable row: a grab handle (pointer drag, handled in app.js), and Move up / Move down buttons that stay visually
+// hidden until they take keyboard focus, so Tab and screen readers reach them. `addr` is the list or collection address.
+function reorderRow(inner, addr, id, label, index, count) {
+  const name = label ? ` ${esc(label)}` : '';
+  const btn = (dir, off, svg) => `<button type="button" class="rmove" data-act="row-move" data-dir="${dir}" data-coll="${esc(addr)}" data-rid="${esc(id)}" aria-label="Move${name} ${dir < 0 ? 'up' : 'down'}" ${off ? 'disabled' : ''}>${svg}</button>`;
+  return `<div class="rrow" data-rid="${esc(id)}" data-rcoll="${esc(addr)}"><span class="rhandle" data-handle aria-hidden="true">${SVG_GRIP}</span><div class="rbody">${inner}</div><span class="rmoves" role="group" aria-label="Reorder${name}">${btn(-1, index === 0, SVG_UP)}${btn(1, index === count - 1, SVG_DOWN)}</span></div>`;
+}
+const canReorder = (iface, b) => typeof b.reorder === 'string' && !!iface.bindings[b.slot] && canWrite(iface.bindings[b.slot].access);
+
+// The text a list's Share button hands over: a title line, then one line per row the list shows right now.
+export function shareListText(iface, ref, opts = {}) {
+  const b = blockAt(iface.spec, ref);
+  if (!b || b.type !== 'list' || !b.share) throw new Error('That list has nothing to share.');
+  const h = helpers(iface);
+  const screenId = String(ref).split('.')[0];
+  const ctx = { iface, screenId, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null };
+  const { line, date, title } = b.share;
+  const keys = [...new Set([...String(line).matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).filter((k) => h.meta(b.slot, k)))];
+  const { rows } = listRows(b, h, ctx, keys);
+  const cell = (r, k) => {
+    const meta = h.meta(b.slot, k);
+    const v = r[k];
+    if (!meta || v === null || v === undefined || v === '') return '';
+    if (meta.kind === 'date' || meta.kind === 'datetime') return formatShareDate(v, date || 'D MMM');
+    return fmt(v, meta);
+  };
+  return { text: buildShareText({ line, title: title || null }, rows, cell), title: title || (iface.spec.name || ''), count: rows.length };
+}
+
+function listBlock(b, ref, h, iface, open, ctx) {
+  const keys = [...new Set([b.cols.title, b.cols.subtitle, b.cols.value].filter(Boolean))];
+  const { rows, extra } = listRows(b, h, ctx, keys);
+  const reo = canReorder(iface, b);
   const m = (k) => h.meta(b.slot, k);
   const chev = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="chev"><path d="M9 5l7 7-7 7"/></svg>';
   const inner = (r, n) => `${b.rule ? `<span class="rank">${n + 1}</span>` : ''}
@@ -520,6 +700,10 @@ function listBlock(b, ref, h, iface, open, ctx) {
       ${b.cols.value ? `<span class="item-value">${esc(fmt(r[b.cols.value], m(b.cols.value)))}</span>` : ''}`;
   const pencil = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/></svg>';
   const items = rows.map((r, n) => {
+    const one = itemHtml(r, n);
+    return reo ? reorderRow(one, ref, r._rid, b.cols.title ? plainText(fmt(r[b.cols.title], m(b.cols.title))) : '', n, rows.length) : one;
+  }).join('');
+  function itemHtml(r, n) {
     if (b.edit && b.open) {
       // Two targets: the row opens its detail, the pencil edits it.
       return `<div class="row item split"><button class="item-open" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}">${inner(r, n)}${chev}</button>
@@ -528,7 +712,7 @@ function listBlock(b, ref, h, iface, open, ctx) {
     if (b.edit) return `<button class="row item tap" data-act="edit-row" data-block="${esc(ref)}" data-row="${esc(r._rid)}">${inner(r, n)}<span class="edit-hint" aria-hidden="true">${pencil}</span></button>`;
     if (b.open) return `<button class="row item tap" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}">${inner(r, n)}${chev}</button>`;
     return `<div class="row item">${inner(r, n)}</div>`;
-  }).join('');
+  }
   const rule = b.rule ? `<button class="rule-bar" data-act="edit-rule" data-block="${esc(ref)}">
       <span class="rule-text"><span class="rule-cap">Ranking rule</span>${esc(describeRule(b, iface))}</span><span class="rule-edit">${open ? 'Done' : 'Edit ranking rule'}</span></button>` : '';
   let panel = '';
@@ -541,8 +725,12 @@ function listBlock(b, ref, h, iface, open, ctx) {
       <label class="row field"><span class="field-label">Show</span><select data-change="rule-limit" data-block="${esc(ref)}">${[...new Set([3, 5, 10, Number(b.limit) || 5])].sort((x, y) => x - y).map((n) => `<option value="${n}" ${Number(b.limit) === n ? 'selected' : ''}>Top ${n}</option>`).join('')}</select></label>
     </div>`;
   }
-  return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
-    <div class="card">${rule}${panel}${items || `<p class="empty">${b.rule || (b.filter && b.filter.value != null) || extra.length ? 'Nothing matches this rule.' : 'Nothing here yet.'}</p>`}</div></section>`;
+  const share = b.share && iface.bindings[b.slot]
+    ? `<button type="button" class="share-btn" data-act="list-share" data-block="${esc(ref)}" aria-label="Share${b.title ? ` ${esc(b.title)}` : ''} as text">${SVG_SHARE}<span>Share</span></button>` : '';
+  const head = share ? `<div class="block-head">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : '<span></span>'}${share}</div>` : b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : '';
+  const none = extra.searching ? 'No matches.' : b.rule || (b.filter && b.filter.value != null) || extra.length ? 'Nothing matches this rule.' : 'Nothing here yet.';
+  return `<section class="block">${head}
+    <div class="card${reo ? ' reorder' : ''}"${reo ? ` data-reorder="${esc(ref)}"` : ''}>${rule}${panel}${items || `<p class="empty">${none}</p>`}</div></section>`;
 }
 
 const PERIOD_LABEL = { today: 'Today', week: 'Week', month: 'Month', year: 'Year', last7: '7 days', last30: '30 days', last90: '90 days', all: 'All' };
@@ -560,6 +748,17 @@ function filterBlock(b, ref, h, ctx) {
   if (sel !== null && !vals.includes(sel)) vals.push(sel);
   const chip = (value, label, on) => `<button class="fchip ${on ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(value)}" aria-pressed="${on}">${esc(label)}</button>`;
   return `<section class="block"><div class="fchips" data-chips="${esc(ref)}" role="group" aria-label="${esc(`Filter: ${colLabel(meta)}`)}">${chip('', 'All', sel === null)}${vals.map((v) => chip(v, v, v === sel)).join('')}</div></section>`;
+}
+
+// A search block: one text box. What is typed filters the lists, collections, stats and charts of the same slot on this
+// screen (see extraConds). app.js updates those blocks in place while typing, so the box never loses focus.
+const SVG_SEARCH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>';
+const SVG_CLEAR = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+function searchBlock(b, ref, h, ctx) {
+  const text = ctx.filters && typeof ctx.filters[ref] === 'string' ? ctx.filters[ref] : '';
+  const labels = (b.cols || []).map((k) => { const m = h.meta(b.slot, k); return m ? colLabel(m).toLowerCase() : k; });
+  const ph = b.placeholder || 'Search';
+  return `<section class="block"><div class="searchbox">${SVG_SEARCH}<input type="search" class="search-input" data-search="${esc(ref)}" name="search-${esc(ref)}" value="${esc(text)}" placeholder="${esc(ph)}" aria-label="${esc(b.placeholder ? ph : `Search ${labels.join(', ')}`)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="search-clear" data-act="search-clear" data-block="${esc(ref)}" aria-label="Clear search" ${text ? '' : 'hidden'}>${SVG_CLEAR}</button></div></section>`;
 }
 
 // A run of consecutive link buttons shares one grouped card, like an iOS settings list.
@@ -629,8 +828,17 @@ function whenOk(w, rc, h) {
 const groupLabel = (g) => (g.value === null || g.value === undefined || g.value === '' ? 'Other' : g.kind === 'ref' ? `#${g.value}` : String(g.value));
 
 // Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
-function nodeText(v, h, rc, ctx) {
+function nodeText(v, h, rc, ctx, cache, badge = false) {
   if (v == null || v === '') return '';
+  if (isCalcObj(v)) {
+    const r = evalCalc(v, h, rc, ctx, cache || new Map());
+    if (!r || r.text === '') return '';
+    if (badge) return r.text; // badges are tight: the number only (the label goes in aria-label and title)
+    const num = r.live ? `<span class="ttimer-live" role="timer" aria-live="off" aria-label="Elapsed time" data-timer="up" data-from="${esc(r.live.from)}">${esc(r.text)}</span>` : esc(r.text);
+    const unit = v.unit ? ` <span class="calc-unit">${esc(v.unit)}</span>` : '';
+    if (!v.label) return r.live || unit ? new Raw(num + unit) : r.text;
+    return new Raw(`<span class="calc-wrap"><span class="calc-num">${num}${unit}</span><small class="calc-cap">${esc(v.label)}</small></span>`);
+  }
   if (!isTokenLike(v)) return String(v);
   if (v === '$now') return fmtDateTime(nowStamp());
   if (v === '$group') return ctx && ctx.group ? groupLabel(ctx.group) : '';
@@ -640,6 +848,164 @@ function nodeText(v, h, rc, ctx) {
   const val = row.values[m[1]];
   if (val === null || val === undefined || val === '') return '';
   return fmt(val, h.meta(row.slot, m[1]));
+}
+
+// ---- section B1: calc values. Rollups run one parameterised query per calc for all parent rows of a level (cached by
+// calc object and parent id); row derives read the enclosing row; streak and days_since are one query each. ----
+class Raw { constructor(html) { this.html = html; } }
+const ev = (x) => (x instanceof Raw ? x.html : esc(x));
+const isCalcObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && v.calc !== undefined;
+const isBlank = (v) => v === null || v === undefined || v === '';
+const num2 = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const cleanNum = (n) => Math.round(Number(n) * 1e6) / 1e6;
+const SUM_LIKE = ['count', 'sum', 'volume'];
+function calcFmt(v, meta) {
+  if (isBlank(v)) return '';
+  if (meta && meta.kind === 'duration') return fmtDuration(v);
+  if (meta && (meta.kind !== 'number' || meta.format)) return fmt(v, meta);
+  return Number.isFinite(Number(v)) ? num2(v) : String(v);
+}
+function calcConds(c, h, ctx) {
+  const out = [];
+  for (const w of c.where || []) out.push(whereCond(h, c.of, w));
+  if (c.range) { const r = rangeCond(h, c.of, c.range.col, c.range.period, ctx.now || currentNow()); if (r) out.push(r); }
+  return out;
+}
+// ids: parent row ids (rollups inside a row), or null for a rollup over the whole slot. Fills cache.get(c).map.
+function rollupBatch(c, h, ctx, cache, ids, enc) {
+  let ent = cache.get(c);
+  if (!ent) { ent = { have: new Set(), map: new Map() }; cache.set(c, ent); }
+  const want = ids === null ? ['*'] : [...new Set(ids.map(String))].filter((x) => !ent.have.has(x));
+  if (!want.length) return ent.map;
+  for (const x of want) ent.have.add(x);
+  const refs = ids === null ? [] : refsTo(ctx.iface.spec, c.of, enc);
+  if (ids !== null && refs.length !== 1) return ent.map;
+  const T = h.T(c.of);
+  const conds = [];
+  const params = [];
+  let refC = null;
+  if (ids !== null) {
+    refC = h.C(c.of, refs[0].key);
+    conds.push(`${refC} IN (${want.map(() => '?').join(', ')})`);
+    params.push(...want.map(Number));
+  }
+  for (const x of calcConds(c, h, ctx)) { conds.push(x.sql); params.push(...x.params); }
+  const where = andWhere(conds);
+  const put = (p, v) => ent.map.set(p, v === undefined ? null : v);
+  if (c.calc === 'latest') {
+    const dt = h.need(c.of).columns.find((x) => x.kind === 'datetime');
+    const ord = `${dt ? `${h.C(c.of, dt.key)} DESC, ` : ''}rowid DESC`;
+    const val = h.C(c.of, c.col);
+    if (refC) for (const r of cq(`SELECT "p", "v" FROM (SELECT ${refC} AS "p", ${val} AS "v", ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${ord}) AS "n" FROM ${T} ${where}) WHERE "n" = 1`, params)) put(String(r.p), r.v);
+    else { const r = cq(`SELECT ${val} AS "v" FROM ${T} ${where} ORDER BY ${ord} LIMIT 1`, params)[0]; if (r) put('*', r.v); }
+    return ent.map;
+  }
+  const expr = c.calc === 'count' ? 'COUNT(*)' : c.calc === 'volume' ? `SUM(${h.C(c.of, c.a)} * ${h.C(c.of, c.b)})` : `${c.calc.toUpperCase()}(${h.C(c.of, c.col)})`;
+  if (refC) for (const r of cq(`SELECT ${refC} AS "p", ${expr} AS "v" FROM ${T} ${where} GROUP BY ${refC}`, params)) put(String(r.p), r.v);
+  else { const r = cq(`SELECT ${expr} AS "v" FROM ${T} ${where}`, params)[0]; if (r) put('*', r.v); }
+  return ent.map;
+}
+// streak and days_since: the distinct local days (stored timestamps are already local) of `col`, newest first.
+function dayCalc(c, h, ctx, cache) {
+  const ent = cache.get(c);
+  if (ent) return ent.val;
+  const col = h.C(c.of, c.col);
+  const conds = [`${col} IS NOT NULL`, ...calcConds(c, h, ctx).map((x) => x.sql)];
+  const params = calcConds(c, h, ctx).flatMap((x) => x.params);
+  const days = cq(`SELECT DISTINCT substr(${col}, 1, 10) AS "d" FROM ${h.T(c.of)} WHERE ${conds.join(' AND ')} ORDER BY "d" DESC LIMIT 1000`, params).map((r) => String(r.d)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  const now = ctx.now || currentNow();
+  const day = (k) => ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - k));
+  let val = null;
+  if (c.calc === 'streak') {
+    const set = new Set(days);
+    let k = set.has(day(0)) ? 0 : set.has(day(1)) ? 1 : -1;
+    val = 0;
+    if (k >= 0) for (; set.has(day(k)); k++) val++;
+  } else if (days.length) {
+    const u = (d) => { const [y, m, dd] = d.split('-').map(Number); return Date.UTC(y, m - 1, dd); };
+    val = Math.max(0, Math.round((u(ymd(now)) - u(days[0])) / 86400000));
+  }
+  cache.set(c, { val });
+  return val;
+}
+// One calc for the enclosing row chain rc: { raw, text, live? }, or null when it can't be worked out here.
+function evalCalc(c, h, rc, ctx, cache) {
+  const row = rc[rc.length - 1];
+  const now = ctx.now || currentNow();
+  if (ROW_CALCS.includes(c.calc)) {
+    if (!row) return null;
+    const v = row.values;
+    if (c.calc === 'elapsed') {
+      const open = !c.to || isBlank(v[c.to]);
+      const secs = elapsedSeconds(v[c.from], c.to ? v[c.to] : null, now.getTime());
+      return secs === null ? { raw: null, text: '' } : { raw: secs, text: fmtDuration(secs), live: open ? { from: v[c.from] } : null };
+    }
+    if (isBlank(v[c.a]) || isBlank(v[c.b]) || !Number.isFinite(Number(v[c.a])) || !Number.isFinite(Number(v[c.b]))) return { raw: null, text: '' };
+    const raw = cleanNum(c.calc === 'product' ? Number(v[c.a]) * Number(v[c.b]) : Number(v[c.a]) - Number(v[c.b]));
+    return { raw, text: calcFmt(raw, null) };
+  }
+  if (DAY_CALCS.includes(c.calc)) {
+    const raw = dayCalc(c, h, ctx, cache);
+    return { raw, text: raw === null ? '' : calcFmt(raw, null) };
+  }
+  const map = row ? rollupBatch(c, h, ctx, cache, [row.id], row.slot) : rollupBatch(c, h, ctx, cache, null, null);
+  const key = row ? String(row.id) : '*';
+  const raw = map.has(key) ? map.get(key) : SUM_LIKE.includes(c.calc) ? 0 : null;
+  const meta = ['sum', 'avg', 'min', 'max', 'latest'].includes(c.calc) ? h.meta(c.of, c.col) : null;
+  return { raw, text: calcFmt(raw, meta) };
+}
+// The calc objects of a template row (its text fields, and those of card and line children, and progress values).
+function calcsOf(t, out = []) {
+  for (const k of ['title', 'subtitle', 'value', 'badge']) if (isCalcObj(t[k])) out.push(t[k]);
+  for (const c of t.children || []) {
+    if (!c || c.type === 'collection') continue;
+    if (c.type === 'card' || c.type === 'line') calcsOf(c, out);
+    else if (c.type === 'progress') { if (isCalcObj(c.value)) out.push(c.value); }
+  }
+  return out;
+}
+// Run each rollup of a template once for all the rows of its level.
+function batchCalcs(tpl, rows, slot, h, ctx, cache) {
+  if (!rows.length) return;
+  for (const c of calcsOf(tpl)) {
+    if (ROW_CALCS.includes(c.calc) || DAY_CALCS.includes(c.calc)) continue;
+    try { rollupBatch(c, h, ctx, cache, rows.map((r) => r.id), slot); } catch (e) { console.error(e); }
+  }
+}
+
+// ---- section B2/B3: timers and progress bars ----
+// Stamp columns that a countdown reads keep seconds ("2026-12-05T09:00:30"): a countdown must not lose up to a minute.
+const countdownKeys = (spec) => { const s = new Set(); walkNodes(spec, (n) => { if (n.type === 'timer' && Number.isInteger(n.seconds) && n.from) s.add(n.from); }); return s; };
+function timerHtml(n, addr, h, ctx, rc) {
+  const row = rc[rc.length - 1];
+  let from;
+  if (row) from = row.values[n.from];
+  else {
+    const slot = n.slot || (ctx.iface.spec.needs.find((x) => x.flow && x.flow.screen === ctx.screenId) || {}).slot;
+    const open = slot ? openFlow(ctx.iface, slot) : null;
+    if (!open) return '';
+    from = (cq(`SELECT ${h.C(slot, n.from)} AS "v" FROM ${h.T(slot)} WHERE rowid = ?`, [open.id])[0] || {}).v;
+  }
+  const down = Number.isInteger(n.seconds) && n.seconds > 0;
+  const view = timerView({ from, seconds: down ? n.seconds : undefined, nowMs: (ctx.now || currentNow()).getTime() });
+  const rows = rc.map((r) => r.id).join(',');
+  return `<div class="ttimer ${down ? 'down' : 'up'} ${view.state}" role="timer" aria-live="off" aria-label="${esc(`${n.label || 'Timer'} timer`)}" data-timer="${down ? 'down' : 'up'}" data-from="${esc(isBlank(from) ? '' : from)}"${down ? ` data-seconds="${n.seconds}"` : ''} data-tid="${esc(`${addr}|${rows}`)}"${view.state === 'done' ? ' data-done="1"' : ''}>${n.label ? `<span class="ttimer-label">${esc(n.label)}</span>` : ''}<span class="ttimer-val mono">${esc(view.text)}</span></div>`;
+}
+function progressHtml(n, h, rc, ctx, cache) {
+  const row = rc[rc.length - 1];
+  const pick = (k) => { const key = String(k).replace(/^\$row\./, ''); return { v: row ? row.values[key] : undefined, meta: row ? h.meta(row.slot, key) : null }; };
+  let val, vmeta = null, goal, gmeta = null;
+  if (isCalcObj(n.value)) { const r = evalCalc(n.value, h, rc, ctx, cache); val = r ? r.raw : null; }
+  else { const p = pick(n.value); val = p.v; vmeta = p.meta; }
+  if (typeof n.goal === 'number') goal = n.goal;
+  else { const p = pick(n.goal); goal = p.v; gmeta = p.meta; }
+  const v = Number.isFinite(Number(val)) && !isBlank(val) ? Number(val) : 0;
+  const g = Number.isFinite(Number(goal)) && !isBlank(goal) ? Number(goal) : 0;
+  const show = (x, meta) => (meta && meta.kind === 'duration' ? fmtDuration(x) : num2(x));
+  const text = `${show(v, vmeta)} / ${show(g, gmeta || vmeta)}`;
+  const pct = g > 0 ? Math.max(0, Math.min(100, (v / g) * 100)) : 0;
+  const label = n.label || 'Progress';
+  return `<div class="tprog${g > 0 && v >= g ? ' met' : ''}" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${esc(cleanNum(g))}" aria-valuenow="${esc(cleanNum(Math.min(v, g)))}" aria-valuetext="${esc(text)}"><div class="tprog-head"><span class="tprog-label">${esc(label)}</span><span class="tprog-text mono">${esc(text)}</span></div><div class="tprog-track" aria-hidden="true"><span class="tprog-fill" style="width:${pct.toFixed(1)}%"></span></div></div>`;
 }
 
 // -- loading rows: one query per collection level --
@@ -659,7 +1025,7 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
   for (const c of extraConds(n, h, ctx)) { conds.push(c.sql); params.push(...c.params); }
   // groupBy (section 12) is the same single query, ordered by the group first.
   const gc = n.groupBy && h.meta(slot, n.groupBy) ? `${h.C(slot, n.groupBy)} ASC, ` : '';
-  const order = gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
+  const order = typeof n.reorder === 'string' && h.meta(slot, n.reorder) ? orderBy(h, slot, n.reorder) : gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
   const toRow = (r) => { const { __rid, __n, ...values } = r; return { id: Number(__rid), values }; };
   const out = new Map();
   if (sc) {
@@ -688,7 +1054,9 @@ function prefetch(tpl, rows, slot, h, ctx, cache) {
     if (cache.has(c)) continue;
     const m = loadCollection(c, h, ctx, rows.map((r) => r.id), slot);
     cache.set(c, m);
-    prefetch(c.template, [...m.values()].flat(), c.slot, h, ctx, cache);
+    const level = [...m.values()].flat();
+    batchCalcs(c.template, level, c.slot, h, ctx, cache);
+    prefetch(c.template, level, c.slot, h, ctx, cache);
   }
 }
 
@@ -735,14 +1103,23 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
   if (!m) {
     m = loadCollection(n, h, ctx, null, null);
     cache.set(n, m);
-    prefetch(n.template, [...m.values()].flat(), n.slot, h, ctx, cache);
+    const level = [...m.values()].flat();
+    batchCalcs(n.template, level, n.slot, h, ctx, cache);
+    prefetch(n.template, level, n.slot, h, ctx, cache);
   }
   const parent = rc[rc.length - 1];
   const rows = n.scope === 'parent' ? (parent ? m.get(String(parent.id)) : null) || [] : m.get('*') || [];
   const kind = n.template.type;
   const title = n.title ? `<h3 class="block-title">${esc(n.title)}</h3>` : '';
-  if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(n.empty || 'Nothing here yet.')}</p></div>`;
-  const rowHtml = (r) => templateHtml(n.template, `${addr}/t`, h, ctx, [...rc, { slot: n.slot, id: r.id, values: r.values }], cache);
+  if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(extraConds(n, h, ctx).searching ? 'No matches.' : n.empty || 'Nothing here yet.')}</p></div>`;
+  const reo = canReorder(ctx.iface, n);
+  const rowHtml = (r, i) => {
+    const rcs = [...rc, { slot: n.slot, id: r.id, values: r.values }];
+    const html = templateHtml(n.template, `${addr}/t`, h, ctx, rcs, cache);
+    if (!reo) return html;
+    const t = n.template.title != null ? plainText(nodeText(n.template.title, h, rcs, ctx, cache)) : '';
+    return reorderRow(html, addr, r.id, t, i, rows.length);
+  };
   if (n.groupBy) {
     // One header (or groupTemplate card) per distinct value, in the order the single query returned them.
     const gmeta = h.meta(n.slot, n.groupBy);
@@ -762,7 +1139,7 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
     }).join('');
     return `<div class="coll coll-grouped ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}${body}</div>`;
   }
-  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}" data-coll="${esc(addr)}">${title}${rows.map(rowHtml).join('')}</div>`;
+  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}${reo ? ' reorder' : ''}" data-coll="${esc(addr)}"${reo ? ` data-reorder="${esc(addr)}"` : ''}>${title}${rows.map(rowHtml).join('')}</div>`;
 }
 
 function childHtml(c, addr, h, ctx, rc, cache) {
@@ -770,6 +1147,8 @@ function childHtml(c, addr, h, ctx, rc, cache) {
   if (c.type === 'toggle') return toggleHtml(c, addr, h, rc);
   if (c.type === 'stepper') return stepperHtml(c, addr, h, rc);
   if (c.type === 'action') return actionHtml(c, addr, rc, false, ctx.group || null);
+  if (c.type === 'timer') return timerHtml(c, addr, h, ctx, rc);
+  if (c.type === 'progress') return progressHtml(c, h, rc, ctx, cache);
   if (c.type === 'collection') return collectionHtml(c, addr, h, ctx, rc, cache, true);
   return templateHtml(c, addr, h, ctx, rc, cache);
 }
@@ -778,12 +1157,13 @@ function childHtml(c, addr, h, ctx, rc, cache) {
 // (only a groupTemplate has it); it sits between the head and the children.
 function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   if (!whenOk(t.when, rc, h)) return '';
-  const txt = (v) => nodeText(v, h, rc, ctx);
-  const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? txt(t.badge) : '';
+  const txt = (v) => nodeText(v, h, rc, ctx, cache);
+  const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? nodeText(t.badge, h, rc, ctx, cache, true) : '';
+  const calcBadge = isCalcObj(t.badge); // a counted badge is a number, not the "settled" check mark
   const kids = t.children || [];
   if (t.type === 'line') {
     const ctl = kids.map((c, i) => childHtml(c, `${addr}/${i}`, h, ctx, rc, cache)).join('');
-    return `<div class="tline"><span class="item-main">${title ? `<span class="item-title">${esc(title)}</span>` : ''}${sub ? `<span class="item-sub">${esc(sub)}</span>` : ''}</span>${value ? `<span class="item-value">${esc(value)}</span>` : ''}${ctl ? `<span class="tline-ctl">${ctl}</span>` : ''}</div>`;
+    return `<div class="tline"><span class="item-main">${title ? `<span class="item-title">${ev(title)}</span>` : ''}${sub ? `<span class="item-sub">${ev(sub)}</span>` : ''}</span>${value ? `<span class="item-value">${ev(value)}</span>` : ''}${ctl ? `<span class="tline-ctl">${ctl}</span>` : ''}</div>`;
   }
   // Consecutive actions share one row of buttons.
   const parts = [];
@@ -795,9 +1175,9 @@ function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   });
   const body = parts.map((p) => (p.acts ? `<div class="tacts">${p.html}</div>` : p.html)).join('');
   const head = title || sub || value || badge
-    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${esc(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${esc(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge">${esc(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${esc(value)}</span>` : ''}</header>`
+    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${ev(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${ev(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge${calcBadge ? ' calc' : ''}"${calcBadge && t.badge.label ? ` role="img" aria-label="${esc(`${t.badge.label}: ${badge}`)}" title="${esc(`${t.badge.label}: ${badge}`)}"` : ''}>${ev(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${ev(value)}</span>` : ''}</header>`
     : '';
-  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
+  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge && !calcBadge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
 }
 
 function collectionBlock(b, ref, h, ctx) {
@@ -805,6 +1185,13 @@ function collectionBlock(b, ref, h, ctx) {
 }
 function cardBlock(b, ref, h, ctx) {
   return `<section class="block">${templateHtml(b, ref, h, ctx, [], new Map())}</section>`;
+}
+function timerBlock(b, ref, h, ctx) {
+  const html = timerHtml(b, ref, h, ctx, []);
+  return html ? `<section class="block">${html}</section>` : '';
+}
+function progressBlock(b, h, ctx) {
+  return `<section class="block">${progressHtml(b, h, [], ctx, new Map())}</section>`;
 }
 function actionBlock(b, ref) {
   return `<section class="block">${actionHtml(b, ref, [], true)}</section>`;
@@ -847,6 +1234,7 @@ export function stepRowCol(iface, addr, rowIds, dir) {
   if (node.min != null && v < node.min) v = Number(node.min);
   if (node.max != null && v > node.max) v = Number(node.max);
   v = Math.round(v * 1000) / 1000;
+  if (h.meta(row.slot, node.col).whole === true) v = Math.round(v);
   if (Number.isFinite(num) && v === num) return { table: b.table, value: v, changed: false };
   run(`UPDATE ${h.T(row.slot)} SET ${h.C(row.slot, node.col)} = ? WHERE rowid = ?`, [v, row.id]);
   return { table: b.table, value: v, changed: true };
@@ -856,7 +1244,7 @@ const lcfirst = (s) => String(s).charAt(0).toLowerCase() + String(s).slice(1);
 function coerceLiteral(meta, v) {
   if (v === null || v === undefined) return null;
   if (meta.kind === 'boolean') return isTrue(v) ? 1 : 0;
-  if (meta.kind === 'number') return Number(v);
+  if (meta.kind === 'number') return meta.whole === true ? Math.round(Number(v)) : Number(v);
   return v;
 }
 
@@ -919,7 +1307,26 @@ function insertValues(iface, h, slot, set, env, auto = new Map()) {
   checkRefAgreement(iface, h, slot, vals);
   return vals;
 }
-function insertRow(h, slot, vals) {
+// A new row in a reorderable slot (a list or collection with `reorder`) goes to the end: max(position) + 1 within the same
+// scope (the same parent row when that list is scoped, else the whole slot). `refOf(key)` gives the ref values being written.
+export function nextPosition(iface, slot, refOf = () => null) {
+  const t = reorderTargets(iface.spec).find((x) => x.slot === slot && iface.bindings[slot] && iface.bindings[slot].columns[x.col]);
+  if (!t) return null;
+  const h = helpers(iface);
+  const conds = [];
+  const params = [];
+  const rv = t.ref ? refOf(t.ref) : null;
+  if (t.ref && rv !== null && rv !== undefined && iface.bindings[slot].columns[t.ref]) { conds.push(`${h.C(slot, t.ref)} = ?`); params.push(rv); }
+  const m = query(`SELECT MAX(${h.C(slot, t.col)}) AS m FROM ${h.T(slot)} ${andWhere(conds)}`, params)[0];
+  const cur = m && m.m !== null && m.m !== undefined ? Number(m.m) : 0;
+  return { key: t.col, value: (Number.isFinite(cur) ? Math.floor(cur) : 0) + 1 };
+}
+function insertRow(h, slot, vals, iface = null) {
+  if (iface) {
+    const have = (k) => vals.has(k) && vals.get(k) !== null && vals.get(k) !== undefined && vals.get(k) !== '';
+    const np = nextPosition(iface, slot, (k) => (vals.has(k) ? vals.get(k) : null));
+    if (np && !have(np.key)) vals.set(np.key, np.value);
+  }
   const keys = [...vals.keys()];
   try {
     if (keys.length) run(`INSERT INTO ${h.T(slot)} (${keys.map((k) => h.C(slot, k)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => vals.get(k)));
@@ -959,7 +1366,9 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
     const cols = (node.cols || []).filter((k) => b.columns[k]);
     if (!cols.length) throw new Error('Nothing to stamp.');
     const now = nowStamp();
-    run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map(() => now), last.id]);
+    const secs = countdownKeys(iface.spec);
+    const withSeconds = `${now}:${String(currentNow().getSeconds()).padStart(2, '0')}`;
+    run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map((k) => (secs.has(k) ? withSeconds : now)), last.id]);
     return { op: 'stamp', table: b.table };
   }
   if (node.op === 'finish') {
@@ -987,11 +1396,11 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
     const parentId = enclosing ? enclosing.id : (openFlow(iface, ref.to) || {}).id;
     if (parentId == null) throw new Error(`Nothing is open to add this to. Start ${lcfirst((needOf(iface.spec, ref.to) || {}).label || 'one')} first.`);
     const auto = new Map([[need.flow.start, nowStamp()], [ref.key, parentId]]);
-    insertRow(h, node.target, insertValues(iface, h, node.target, node.set, env, auto));
+    insertRow(h, node.target, insertValues(iface, h, node.target, node.set, env, auto), iface);
     return { op: 'start', table: b.table, slot: node.target };
   }
   if (node.op === 'insert') {
-    insertRow(h, node.target, insertValues(iface, h, node.target, node.set, env));
+    insertRow(h, node.target, insertValues(iface, h, node.target, node.set, env), iface);
     return { op: 'insert', table: h.table(node.target), slot: node.target };
   }
   throw new Error('Unknown action.');
@@ -1004,33 +1413,40 @@ export function renderScreenParts(iface, screenId, opts = {}) {
   const screen = screenById(iface.spec, screenId) || screenById(iface.spec, homeScreenId(iface.spec));
   const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null };
   const out = [];
+  const blocks = {};
   let dock = '';
   let links = null;
   const flush = () => { if (links) { out.push(`<section class="block"><div class="card">${links.join('')}</div></section>`); links = null; } };
   (screen.blocks || []).forEach((b, i) => {
     const ref = `${screen.id}.${i}`;
+    // opts.only: just these blocks (a search updates the blocks it filters in place); each comes back tagged with its ref.
+    if (opts.only && !opts.only.has(ref)) return;
+    const push = (html) => { const t = opts.tag ? html.replace('<section class="block"', `<section class="block" data-bref="${esc(ref)}"`) : html; blocks[ref] = t; out.push(t); };
     try {
       if (b.type === 'button' && b.style === 'link') { (links ||= []).push(buttonBlock(b)); return; }
       flush();
       if (b.type === 'form') {
         const html = formBlock(b, ref, h, ctx);
-        if (!dock && b.scope === 'open' && html.includes('log-sheet')) dock = html; else out.push(html);
-      } else if (b.type === 'stats') out.push(statsBlock(b, h, ctx));
-      else if (b.type === 'filter') out.push(filterBlock(b, ref, h, ctx));
-      else if (b.type === 'chart') out.push(chartBlock(b, h, ctx));
-      else if (b.type === 'list') out.push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
-      else if (b.type === 'button') out.push(buttonBlock(b));
-      else if (b.type === 'collection') out.push(collectionBlock(b, ref, h, ctx));
-      else if (b.type === 'card') out.push(cardBlock(b, ref, h, ctx));
-      else if (b.type === 'action') out.push(actionBlock(b, ref));
-      else if (b.type === 'note') out.push(`<section class="block"><p class="note-block">${esc(b.text)}</p></section>`);
+        if (!dock && b.scope === 'open' && html.includes('log-sheet')) dock = html; else push(html);
+      } else if (b.type === 'stats') push(statsBlock(b, h, ctx));
+      else if (b.type === 'filter') push(filterBlock(b, ref, h, ctx));
+      else if (b.type === 'search') push(searchBlock(b, ref, h, ctx));
+      else if (b.type === 'chart') push(chartBlock(b, h, ctx));
+      else if (b.type === 'list') push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
+      else if (b.type === 'button') push(buttonBlock(b));
+      else if (b.type === 'collection') push(collectionBlock(b, ref, h, ctx));
+      else if (b.type === 'card') push(cardBlock(b, ref, h, ctx));
+      else if (b.type === 'action') push(actionBlock(b, ref));
+      else if (b.type === 'timer') push(timerBlock(b, ref, h, ctx));
+      else if (b.type === 'progress') push(progressBlock(b, h, ctx));
+      else if (b.type === 'note') push(`<section class="block"><p class="note-block">${esc(b.text)}</p></section>`);
     } catch (e) {
       console.error(e);
       out.push(`<section class="block"><div class="card pad"><p class="empty">This block can't reach its table. Check the bindings in the menu.</p></div></section>`);
     }
   });
   flush();
-  return { main: out.join(''), dock };
+  return { main: out.join(''), dock, blocks };
 }
 
 export function renderScreen(iface, screenId, opts = {}) {
@@ -1040,6 +1456,30 @@ export function renderScreen(iface, screenId, opts = {}) {
 
 export function renderBlocks(iface, opts = {}) {
   return renderScreen(iface, homeScreenId(iface.spec), opts);
+}
+
+// Text typed or picked in a field -> the value to store, for its column kind. `f` holds the field settings (control, min, max).
+// Throws an Error with a message fit to show.
+function typedValue(v, meta, f, label) {
+  if (meta.kind === 'number') {
+    let n = Number(v);
+    if (!Number.isFinite(n)) throw new Error(`${label} must be a number.`);
+    if (meta.whole === true) n = Math.round(n);
+    const c = f && f.control;
+    if (c === 'rating') { const max = ratingMax(f); if (!Number.isInteger(n) || n < 1 || n > max) throw new Error(`${label} must be from 1 to ${max}.`); }
+    if (c === 'slider' && (n < Number(f.min) || n > Number(f.max))) throw new Error(`${label} must be from ${f.min} to ${f.max}.`);
+    return n;
+  }
+  if (meta.kind === 'duration') {
+    const n = parseDuration(v);
+    if (n === null) throw new Error(`${label} must look like mm:ss, h:mm:ss or a number of minutes.`);
+    return n;
+  }
+  if (meta.kind === 'choice') {
+    if (!Array.isArray(meta.options) || !meta.options.includes(v)) throw new Error(`${label} must be one of: ${(meta.options || []).join(', ')}.`);
+    return v;
+  }
+  return v;
 }
 
 // Insert a row from a form block (addressed by ref). Returns the table written to and where to go next.
@@ -1072,10 +1512,7 @@ export function submitForm(iface, ref, formData, ctx = {}) {
       cols.push(h.C(b.slot, f.col)); vals.push(null); // optional and left empty
       continue;
     }
-    if (meta.kind === 'number') {
-      v = Number(v);
-      if (!Number.isFinite(v)) throw new Error(`${f.label || colLabel(meta)} must be a number.`);
-    }
+    v = typedValue(v, meta, f, f.label || colLabel(meta));
     cols.push(h.C(b.slot, f.col));
     vals.push(v);
   }
@@ -1083,8 +1520,40 @@ export function submitForm(iface, ref, formData, ctx = {}) {
   // A form on a child flow starts the child (section 9): the start column is stamped now, unless the form asks for it.
   const need = needOf(iface.spec, b.slot);
   if (scope && scope.mode === 'open' && isChildFlow(need) && !b.fields.some((f) => f.col === need.flow.start)) { cols.push(h.C(b.slot, need.flow.start)); vals.push(nowStamp()); }
+  const np = nextPosition(iface, b.slot, (k) => (scope && scope.ref === k ? scope.id : null));
+  if (np && h.col(b.slot, np.key) && !cols.includes(h.C(b.slot, np.key))) { cols.push(h.C(b.slot, np.key)); vals.push(np.value); }
   run(`INSERT INTO ${h.T(b.slot)} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals);
   return { table: h.table(b.slot), then: b.then || null };
+}
+
+// Reorder: move one row of a reorderable list or collection (addressed like a row control: the list block ref, or the
+// collection's address) to sit before or after another row of the same scope. Rewrites the positions of that scope to
+// 1..n in one batch. Returns { table, moved } (moved false when nothing changed).
+export function moveRow(iface, addr, rowId, where) {
+  const hit = nodeAt(iface.spec, addr);
+  const t = hit && reorderTargets(iface.spec).find((x) => x.node === hit.node);
+  if (!t) throw new Error('That list can no longer be reordered.');
+  const h = helpers(iface);
+  const slot = t.slot;
+  const b = writable(iface, slot);
+  if (!b.columns[t.col] || (t.ref && !b.columns[t.ref])) throw new Error('That list can no longer be reordered.');
+  if (!validId(rowId)) throw new Error('That row no longer exists.');
+  const P = h.C(slot, t.col);
+  const me = query(`SELECT rowid AS id${t.ref ? `, ${h.C(slot, t.ref)} AS r` : ''} FROM ${h.T(slot)} WHERE rowid = ?`, [Number(rowId)])[0];
+  if (!me) throw new Error('That row no longer exists.');
+  const conds = [];
+  const params = [];
+  if (t.ref) { if (me.r === null || me.r === undefined) conds.push(`${h.C(slot, t.ref)} IS NULL`); else { conds.push(`${h.C(slot, t.ref)} = ?`); params.push(me.r); } }
+  const all = query(`SELECT rowid AS id, ${P} AS p FROM ${h.T(slot)} ${andWhere(conds)} ORDER BY ${orderBy(h, slot, t.col)}`, params);
+  const next = moveIds(all.map((r) => r.id), rowId, { before: where && where.before, after: where && where.after });
+  if (!next) {
+    if (where && (where.before != null || where.after != null) && !all.some((r) => Number(r.id) === Number(where.before ?? where.after))) throw new Error('That row no longer exists.');
+    return { table: b.table, moved: false };
+  }
+  const old = new Map(all.map((r) => [Number(r.id), r.p === null || r.p === undefined ? null : Number(r.p)]));
+  const changes = positionPairs(next).filter((x) => old.get(x.id) !== x.position);
+  batch((exec) => { for (const c of changes) exec(`UPDATE ${h.T(slot)} SET ${P} = ? WHERE rowid = ?`, [c.position, c.id]); });
+  return { table: b.table, moved: true };
 }
 
 // ---- edit and delete rows (slice 3). Everything is addressed by slot and row id; SQL is parameterised. ----
@@ -1104,7 +1573,11 @@ export function editFields(iface, slot, id) {
     if (c.kind === 'boolean') value = isTrue(raw) ? '1' : '0';
     else if (c.kind === 'date') value = value.slice(0, 10);
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
-    return { key: c.key, label: c.label || colLabel(c), kind: c.kind, value };
+    else if (c.kind === 'duration') value = fmtDuration(raw);
+    // The first form field for this column on any screen decides how it is edited (options, control, min, max, step...).
+    const ff = fieldSettings(iface.spec, slot, c.key);
+    const d = fieldDesc(ff, c, true);
+    return { ...d, label: ff && ff.label ? ff.label : c.label || colLabel(c), value };
   });
   return { slot, id: Number(id), table: h.table(slot), label: slotLabel(iface, slot), fields };
 }
@@ -1113,7 +1586,8 @@ export function editFields(iface, slot, id) {
 export function updateRow(iface, slot, id, formData) {
   const h = helpers(iface);
   writable(iface, slot);
-  if (!validId(id) || !query(`SELECT 1 AS x FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]).length) throw new Error('That row no longer exists.');
+  const old = validId(id) ? query(`SELECT * FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)])[0] : null;
+  if (!old) throw new Error('That row no longer exists.');
   const sets = [];
   const vals = [];
   for (const c of h.need(slot).columns) {
@@ -1121,10 +1595,10 @@ export function updateRow(iface, slot, id, formData) {
     let v = String(formData.get(c.key) ?? '').trim();
     if (c.kind === 'boolean') v = isTrue(v) ? 1 : 0;
     else if (v === '') v = null;
-    else if (c.kind === 'number') {
-      v = Number(v);
-      if (!Number.isFinite(v)) throw new Error(`${c.label || colLabel(c)} must be a number.`);
-    }
+    else if (c.kind === 'choice' && Array.isArray(c.options) && !c.options.includes(v)) {
+      // A value that was already stored (before the options changed) can stay; anything new must be an option.
+      if (!(old && String(old[iface.bindings[slot].columns[c.key]]) === v)) v = typedValue(v, c, null, c.label || colLabel(c));
+    } else v = typedValue(v, c, fieldSettings(iface.spec, slot, c.key), c.label || colLabel(c));
     sets.push(`${h.C(slot, c.key)} = ?`);
     vals.push(v);
   }

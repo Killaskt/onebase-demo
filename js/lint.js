@@ -1,6 +1,6 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, canWrite, canDelete } from './spec.js';
+import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5 } from './spec.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -47,7 +47,7 @@ export function lintSpec(spec) {
     if (prim > 1) out.push(`Screen "${s.id}" has ${prim} primary buttons. Keep one; make the others secondary or link.`);
     if (bs.length > MAX_BLOCKS) out.push(`Screen "${s.id}" has ${bs.length} blocks. Keep it to ${MAX_BLOCKS} or fewer; move detail to another screen.`);
     bs.forEach((b, i) => {
-      if (b.type === 'list' && !b.sort) out.push(`Screen "${s.id}", block ${i + 1}: the list has no sort.`);
+      if (b.type === 'list' && !b.sort && !b.reorder) out.push(`Screen "${s.id}", block ${i + 1}: the list has no sort.`);
     });
   }
   for (const n of spec.needs) {
@@ -58,9 +58,23 @@ export function lintSpec(spec) {
     }
   }
   lintCards(spec, screens, nodes, out);
+  lintMinVersion(spec, out);
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
   return out;
+}
+
+// A spec that uses a feature from a newer OneBase should say so with minVersion, so an older app shows
+// "needs a newer OneBase" instead of failing. Each release lists its features in spec.js (FEATURES_0_5, ...);
+// add the next release's list to this table.
+const FEATURES_BY_VERSION = [['0.5.0', FEATURES_0_5]];
+function lintMinVersion(spec, out) {
+  for (const [version, features] of FEATURES_BY_VERSION) {
+    const used = features.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
+    if (!used.length) continue;
+    const have = typeof spec.minVersion === 'string' ? compareVersions(spec.minVersion, version) : null;
+    if (have === null || have < 0) out.push(`This interface uses ${used.join(', ')}, which need OneBase ${version}. Add "minVersion": "${version}" to the spec.`);
+  }
 }
 
 const isHistoryList = (b) => b.type === 'list' && !b.scope && (b.rule || (b.limit || 0) >= 20);
@@ -102,9 +116,14 @@ function lintFilters(spec, screens, out) {
         out.push(`Screen "${s.id}" has a filter on "${f.slot}" but no stats, chart or list for that slot. Add one or remove the filter.`);
       }
     }
+    for (const f of bs.filter((b) => b.type === 'search')) {
+      if (!bs.some((b) => ['stats', 'chart', 'list', 'collection'].includes(b.type) && b.slot === f.slot)) {
+        out.push(`Screen "${s.id}" has a search on "${f.slot}" but no stats, chart, list or collection for that slot. Add one or remove the search.`);
+      }
+    }
     bs.forEach((b, i) => {
       if (b.type !== 'list') return;
-      if (si > 0 && isHistoryList(b) && filterable(spec, b.slot) && !filters.some((f) => f.slot === b.slot)) {
+      if (si > 0 && isHistoryList(b) && filterable(spec, b.slot) && !filters.some((f) => f.slot === b.slot) && !b.reorder && !bs.some((x) => x.type === 'search' && x.slot === b.slot)) {
         out.push(`Screen "${s.id}", block ${i + 1}: the history list has no filter. Add a "filter" block for slot "${b.slot}" (a text column for chips, or a date column with periods).`);
       }
       if (writable.has(b.slot) && (b.scope || isHistoryList(b)) && !b.edit) {

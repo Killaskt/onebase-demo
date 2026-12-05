@@ -42,7 +42,7 @@ test('reload resumes the open interface on the same screen', async ({ page }) =>
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
 
   await page.locator('[data-act="tab"][data-tab="market"]').click();
-  await page.locator('.market-row', { hasText: 'Training Log' }).locator('[data-act="get"]').click();
+  await page.locator('[data-act="get"][data-key="training"]').click();
   const sheet = page.locator('.sheet');
   // Training Log needs two tables (sessions and their sets): create both.
   const selects = sheet.locator('select[data-change="bind-table"]');

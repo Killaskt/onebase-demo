@@ -33,7 +33,7 @@ describe('scriptedNew', () => {
     assert.ok(screensOf(out.spec).length >= 3);
     assert.equal(out.spec.blocks, undefined);
     assert.deepEqual(out.spec.needs.map((n) => n.slot), ['workouts', 'exercises', 'sets']);
-    assert.equal(out.spec.minVersion, '0.4.1');
+    assert.equal(out.spec.minVersion, '0.5.0');
     assert.equal(out.spec.needs[1].flow.screen, null);
     assert.ok(allBlocks(out.spec).some((x) => x.block.type === 'collection'), 'exercise cards');
     assert.equal(out.spec.needs[0].flow.screen, 'active');

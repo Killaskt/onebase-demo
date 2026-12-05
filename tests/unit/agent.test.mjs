@@ -2,7 +2,7 @@
 // No network: every test replaces globalThis.fetch.
 import { test, describe, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { getKey, setKey, askModel, getModel, setModel, MODELS } from '../../js/agent.js';
+import { getKey, setKey, askModel, getModel, setModel, MODELS, FREE_MODEL } from '../../js/agent.js';
 import { validateSpec } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
 import { trainingLog } from '../../js/seed.js';
@@ -608,6 +608,17 @@ describe('free AI through the OneBase server', () => {
     assert.equal(b.kind, 'new'); assert.equal(b.effort, 'medium');
     assert.ok(b.system.includes('OneBase'));
     assert.ok(out.spec);
+  });
+
+  test('free building is always Sonnet, even if Opus was picked with a key earlier', async () => {
+    localStorage.setItem('onebase.model', 'claude-opus-5-5');
+    try {
+      mockFetch(() => sseOf(fenced(SPEC)));
+      await ask();
+      assert.equal(calls[0].url, ENDPOINT);
+      assert.equal(calls[0].body.model, FREE_MODEL);
+      assert.equal(FREE_MODEL, 'claude-sonnet-5-5');
+    } finally { localStorage.removeItem('onebase.model'); }
   });
 
   test('edits use kind edit and effort low; repair calls keep the kind', async () => {

@@ -475,9 +475,11 @@ function draftCard(v) {
   </div>`;
 }
 
-// Which model the next message uses. Shown only when a live model answers (own key or free server).
+// Which model the next message uses. With your own key: any of MODELS. Free building: Sonnet only.
 function modelPicker() {
-  if (!(getKey() || serverAvailable())) return '';
+  if (!getKey()) {
+    return serverAvailable() ? '<p class="model-pick">Model: Sonnet (free). Add your own key in the key settings to use Opus or Haiku.</p>' : '';
+  }
   const cur = getModel();
   return `<label class="model-pick"><span>Model</span><select data-change="model" aria-label="Model for the next message">${MODELS.map((m) => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.label)} (${esc(m.note)})</option>`).join('')}</select></label>`;
 }

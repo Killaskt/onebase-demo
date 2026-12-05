@@ -37,29 +37,29 @@ const addSet = (f, exId) => runNodeAction(f, `active.${COLL}/t/1`, String(exId))
 const doneEx = (f, exId) => runNodeAction(f, `active.${COLL}/t/2`, String(exId));
 
 describe('versions', () => {
-  test('VERSION is 0.4.2 and minVersion compares numerically', () => {
-    assert.equal(VERSION, '0.4.2');
+  test('VERSION is 0.4.3 and minVersion compares numerically', () => {
+    assert.equal(VERSION, '0.4.3');
     assert.equal(WORKOUT_1B.minVersion, '0.4.1');
     assert.equal(compareVersions('0.4.1', '0.4.0'), 1);
     assert.equal(compareVersions('0.4.10', '0.4.9'), 1);
     assert.equal(versionOk('0.4.1'), true);
     assert.equal(versionOk('0.4.0'), true);
-    assert.equal(versionOk('0.4.2'), true);
-    assert.equal(versionOk('0.4.3'), false);
+    assert.equal(versionOk('0.4.3'), true);
+    assert.equal(versionOk('0.4.4'), false);
     assert.equal(versionOk(undefined), true);
   });
   test('a spec asking for a newer OneBase is refused; 0.4.1 and a missing minVersion are accepted', () => {
     assert.deepEqual(validateSpec(WORKOUT_1B), []);
     const none = clone(WORKOUT_1B); delete none.minVersion;
     assert.deepEqual(validateSpec(none), []);
-    const newer = clone(WORKOUT_1B); newer.minVersion = '0.4.3';
-    has(validateSpec(newer), /needs OneBase 0\.4\.3 or newer/);
+    const newer = clone(WORKOUT_1B); newer.minVersion = '0.4.4';
+    has(validateSpec(newer), /needs OneBase 0\.4\.4 or newer/);
     assert.equal(openProblem(newer).kind, 'newer');
     assert.equal(openProblem(WORKOUT_1B), null);
   });
-  test('sw.js caches onebase-0.4.2', async () => {
+  test('sw.js caches onebase-0.4.3', async () => {
     const { readFileSync } = await import('node:fs');
-    assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.4\.2'/);
+    assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.4\.3'/);
   });
 });
 

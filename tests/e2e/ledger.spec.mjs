@@ -26,7 +26,7 @@ async function openHome(page) {
 
 async function installTraining(page) {
   await page.locator('[data-act="tab"][data-tab="market"]').click();
-  await page.locator('.market-row', { hasText: 'Training Log' }).locator('[data-act="get"]').click();
+  await page.locator('[data-act="get"][data-key="training"]').click();
   const sheet = page.locator('.sheet');
   const selects = sheet.locator('select[data-change="bind-table"]');
   for (let i = 0; i < await selects.count(); i++) await selects.nth(i).selectOption('__new__');

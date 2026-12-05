@@ -47,7 +47,7 @@ export function lintSpec(spec) {
     if (prim > 1) out.push(`Screen "${s.id}" has ${prim} primary buttons. Keep one; make the others secondary or link.`);
     if (bs.length > MAX_BLOCKS) out.push(`Screen "${s.id}" has ${bs.length} blocks. Keep it to ${MAX_BLOCKS} or fewer; move detail to another screen.`);
     bs.forEach((b, i) => {
-      if (b.type === 'list' && !b.sort) out.push(`Screen "${s.id}", block ${i + 1}: the list has no sort.`);
+      if (b.type === 'list' && !b.sort && !b.reorder) out.push(`Screen "${s.id}", block ${i + 1}: the list has no sort.`);
     });
   }
   for (const n of spec.needs) {
@@ -123,7 +123,7 @@ function lintFilters(spec, screens, out) {
     }
     bs.forEach((b, i) => {
       if (b.type !== 'list') return;
-      if (si > 0 && isHistoryList(b) && filterable(spec, b.slot) && !filters.some((f) => f.slot === b.slot)) {
+      if (si > 0 && isHistoryList(b) && filterable(spec, b.slot) && !filters.some((f) => f.slot === b.slot) && !b.reorder && !bs.some((x) => x.type === 'search' && x.slot === b.slot)) {
         out.push(`Screen "${s.id}", block ${i + 1}: the history list has no filter. Add a "filter" block for slot "${b.slot}" (a text column for chips, or a date column with periods).`);
       }
       if (writable.has(b.slot) && (b.scope || isHistoryList(b)) && !b.edit) {

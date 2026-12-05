@@ -887,3 +887,48 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .calc-cap { font-family: var(--sans, inherit); font-size: 11px; line-height: 14px; font-weight: 500; color: var(--faint); letter-spacing: 0.02em; }
 .calc-unit { font-size: 0.8em; color: var(--muted); }
 .tcard-value .calc-wrap { align-items: flex-end; }
+
+/* ---------- 0.5 section C: reorder, search, share ----------
+   A reorderable row has a 44 px grab handle on the left (the only place with touch-action: none, so the rest of the list
+   still scrolls). While dragging, the row lifts (shadow, a little bigger) and the rows around it slide to open a gap.
+   Move up / Move down are visually hidden until they take keyboard focus. */
+.rrow { display: flex; align-items: stretch; position: relative; background: var(--card); }
+.card.reorder .rrow + .rrow::before { content: ""; position: absolute; top: 0; left: 44px; right: 0; height: 0.5px; background: var(--line); }
+.rbody { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.rbody > .row { flex: 1; }
+.rbody > .row.item { padding-left: 2px; }
+.rbody > .row::before { content: none !important; }
+.rhandle { flex: none; width: 44px; min-height: 44px; display: grid; place-items: center; color: var(--faint); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.rrow.dragging .rhandle { color: var(--ink); cursor: grabbing; }
+.coll.reorder > .rrow { background: none; }
+.coll.reorder > .rrow > .rbody > .tcard { flex: 1; }
+.coll.reorder > .rrow > .rhandle { align-self: flex-start; min-height: 52px; width: 36px; margin-right: 2px; }
+.rrow.rshift { transition: transform 170ms var(--ease-out); }
+.rrow.settling { transition: transform 140ms var(--ease-out); }
+.rrow.dragging { z-index: 6; background: var(--card); border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--line-strong), var(--float); transition: none; will-change: transform; }
+.coll.reorder > .rrow.dragging { background: var(--paper); }
+.rrow.dragging.settling { transition: transform 140ms var(--ease-out); }
+.card.reorder:has(.dragging), .coll.reorder:has(.dragging) { overflow: visible; }
+html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+.rmoves { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rmoves:focus-within { width: auto; height: auto; overflow: visible; clip-path: none; right: 8px; top: 50%; transform: translateY(-50%); display: flex; gap: 4px; padding: 3px; border-radius: var(--r-pill); background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), var(--float); z-index: 4; }
+.rmove { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--ink); }
+.rmove:active { background: var(--fill); }
+.rmove:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+.rmove:disabled { opacity: 0.35; }
+
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 4px; }
+.block-head .block-title { margin: 0 0 0 2px; }
+.share-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; margin: -6px -8px -6px 0; border-radius: var(--r-pill); color: var(--ink); font-size: 14px; font-weight: 600; }
+.share-btn:active { background: var(--fill); }
+.share-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+.searchbox { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 4px 0 14px; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--faint); }
+.searchbox:focus-within { box-shadow: inset 0 0 0 2px var(--ink); }
+.searchbox svg { flex: none; }
+.search-input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 16px; color: var(--text); padding: 12px 0; -webkit-appearance: none; appearance: none; }
+.search-input::placeholder { color: var(--faint); }
+.search-input::-webkit-search-cancel-button, .search-input::-webkit-search-decoration { display: none; -webkit-appearance: none; }
+.search-clear { flex: none; width: 44px; height: 44px; display: grid; place-items: center; color: var(--faint); border-radius: 50%; }
+.search-clear[hidden] { display: none; }
+.search-clear:active { background: var(--fill); }

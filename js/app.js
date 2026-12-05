@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText } from './render.js';
 import { timerView } from './timers.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
@@ -333,7 +333,8 @@ function marketScreen() {
       : `<button class="get" data-act="get" data-key="${c.key}">Get</button>`;
     return `<div class="row market-row">${appIcon(s)}
       <span class="item-main"><span class="item-title">${esc(s.name)}</span><span class="item-sub">${esc(s.description)}</span>
-      ${c.spec ? `<span class="item-needs">${c.generated ? 'Built by the agent from one short prompt · ' : ''}${esc(needsLine(c.spec))}</span>` : ''}</span>${btn}</div>`;
+      ${c.spec ? `<span class="item-needs">${c.generated ? 'Built by the agent from one short prompt · ' : ''}${esc(needsLine(c.spec))}</span>` : ''}
+      ${c.run ? `<span class="item-needs item-run">Test run ${esc(c.run.date)} · v${esc(c.run.version)} · prompt: “${esc(String((c.chat && c.chat[0] && c.chat[0].text) || '').slice(0, 90))}${((c.chat && c.chat[0] && c.chat[0].text) || '').length > 90 ? '…' : ''}”</span>` : ''}</span>${btn}</div>`;
   }).join('');
   return `<main class="scroll">
     <h1 class="large-title">Marketplace</h1>
@@ -595,7 +596,7 @@ function ifaceScreen() {
     : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top, !!tabs);
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, tag: true });
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
   return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${tabs || ''}${edgeTab()}`;
 }
@@ -1865,6 +1866,40 @@ const actions = {
     else finishFlowButton(s.slot, true);
   },
   // ---- row controls and actions of cards and lines (section 6). Each write re-renders: saving no longer does. ----
+  // ---- lists (phase 2a section C) ----
+  // Move up / Move down (keyboard and screen readers; the grab handle drags with a pointer instead).
+  'row-move'(el) {
+    const row = el.closest('.rrow');
+    if (!row) return;
+    const dir = Number(el.dataset.dir) < 0 ? -1 : 1;
+    const sibs = [...row.parentElement.children].filter((c) => c.classList.contains('rrow'));
+    const i = sibs.indexOf(row);
+    const other = sibs[i + dir];
+    if (!other) return;
+    commitMove(el.dataset.coll, el.dataset.rid, dir < 0 ? { before: other.dataset.rid } : { after: other.dataset.rid }, dir);
+  },
+  // Share a list as plain text: the share sheet when there is one, else the clipboard.
+  'list-share'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    let r;
+    try {
+      const iface = getIface(v.id);
+      r = shareListText(iface, el.dataset.block, { row: topOf(screenStack(iface)).row, filters: v.filters });
+    } catch (err) { toast(err.message); render(); return; }
+    if (!r.count) { toast('Nothing to share'); render(); return; }
+    shareText(r);
+  },
+  'search-clear'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    const input = $app.querySelector(`[data-search="${CSS.escape(el.dataset.block)}"]`);
+    clearTimeout(searchTimer);
+    (v.filters ||= {})[el.dataset.block] = '';
+    if (input) { input.value = ''; input.focus({ preventScroll: true }); }
+    el.hidden = true;
+    refreshSearched(el.dataset.block);
+  },
   'row-toggle'(el) { rowControl(el, (iface) => toggleRowCol(iface, el.dataset.node, el.dataset.rows)); },
   'row-step'(el) { rowControl(el, (iface) => stepRowCol(iface, el.dataset.node, el.dataset.rows, Number(el.dataset.dir))); },
   'row-action'(el) {
@@ -1926,6 +1961,161 @@ const actions = {
     render();
   },
 };
+
+// ---------- lists: reorder, search, share (phase 2a section C) ----------
+
+// Write a move, redraw once, and give the same Move button focus back (a keyboard user keeps their place).
+function commitMove(addr, rid, where, dir = 0) {
+  const v = state.view;
+  if (!v || v.type !== 'iface' || state.sheet) return;
+  try { moveRow(getIface(v.id), addr, rid, where); } catch (err) { toast(err.message); }
+  render();
+  if (!dir) return;
+  const row = [...$app.querySelectorAll('.rrow')].find((r) => r.dataset.rid === String(rid) && r.dataset.rcoll === addr);
+  const btns = row ? [...row.querySelectorAll('.rmove')] : [];
+  const pick = btns.find((b) => Number(b.dataset.dir) === dir && !b.disabled) || btns.find((b) => !b.disabled);
+  if (pick) pick.focus();
+}
+
+// Pointer drag of a grab handle. Only the handle has touch-action: none, so the rest of the list still scrolls. The
+// row lifts and follows the pointer with a transform; the rows around it slide to open a gap; nothing is re-rendered
+// until the drop, which writes once.
+let drag = null;
+function dragLayout() {
+  const d = drag;
+  const dy = (d.y - d.y0) + (d.sc.scrollTop - d.sc0);
+  d.row.style.transform = `translateY(${dy}px) scale(1.02)`;
+  const centre = d.tops[d.from] + d.hs[d.from] / 2 + dy;
+  let to = 0;
+  d.rows.forEach((r, i) => { if (i !== d.from && d.tops[i] + d.hs[i] / 2 < centre) to++; });
+  d.to = to;
+  d.rows.forEach((r, i) => {
+    if (i === d.from) return;
+    const off = i < d.from && i >= to ? d.shift : i > d.from && i <= to ? -d.shift : 0;
+    r.style.transform = off ? `translateY(${off}px)` : '';
+  });
+}
+function dragScrollLoop() {
+  const d = drag;
+  if (!d) return;
+  const r = d.sc.getBoundingClientRect();
+  const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
+  const edge = 70;
+  let v = 0;
+  if (d.y < top + edge) v = -Math.ceil(((top + edge - d.y) / edge) * 16);
+  else if (d.y > bottom - edge) v = Math.ceil(((d.y - (bottom - edge)) / edge) * 16);
+  if (v) { const before = d.sc.scrollTop; d.sc.scrollTop = before + v; if (d.sc.scrollTop !== before) dragLayout(); }
+  d.raf = requestAnimationFrame(dragScrollLoop);
+}
+function dragClean(d) {
+  cancelAnimationFrame(d.raf);
+  document.documentElement.classList.remove('is-reordering');
+  d.rows.forEach((r) => { r.classList.remove('dragging', 'rshift', 'settling'); r.style.transform = ''; });
+  try { d.handle.releasePointerCapture(d.pid); } catch { /* already released */ }
+}
+function dragEnd(e, cancel) {
+  const d = drag;
+  if (!d || (e && e.pointerId !== d.pid)) return;
+  drag = null;
+  d.handle.removeEventListener('pointermove', dragMove);
+  d.handle.removeEventListener('pointerup', dragUp);
+  d.handle.removeEventListener('pointercancel', dragCancel);
+  d.handle.removeEventListener('lostpointercapture', dragCancel);
+  cancelAnimationFrame(d.raf);
+  const moved = !cancel && d.to !== d.from;
+  if (!moved) {
+    // Settle back into place.
+    d.rows.forEach((r) => { r.classList.add('settling'); r.style.transform = ''; });
+    setTimeout(() => dragClean(d), 160);
+    return;
+  }
+  // Settle into the gap, then write once and redraw.
+  const land = d.to > d.from ? d.tops[d.to] + d.hs[d.to] - d.hs[d.from] : d.tops[d.to];
+  d.row.classList.add('settling');
+  d.row.style.transform = `translateY(${land - d.tops[d.from]}px)`;
+  const order = d.rows.slice();
+  order.splice(d.to, 0, order.splice(d.from, 1)[0]);
+  const where = d.to < order.length - 1 ? { before: order[d.to + 1].dataset.rid } : { after: order[d.to - 1].dataset.rid };
+  const addr = d.row.dataset.rcoll, rid = d.row.dataset.rid;
+  setTimeout(() => { dragClean(d); commitMove(addr, rid, where, 0); }, 140);
+}
+function dragMove(e) {
+  if (!drag || e.pointerId !== drag.pid) return;
+  drag.y = e.clientY;
+  dragLayout();
+}
+const dragUp = (e) => dragEnd(e, false);
+const dragCancel = (e) => dragEnd(e, true);
+$app.addEventListener('pointerdown', (e) => {
+  const handle = e.target.closest && e.target.closest('[data-handle]');
+  if (!handle || drag || (e.pointerType === 'mouse' && e.button !== 0) || state.sheet) return;
+  const row = handle.closest('.rrow');
+  if (!row) return;
+  const rows = [...row.parentElement.children].filter((c) => c.classList.contains('rrow'));
+  const sc = row.closest('.scroll') || document.scrollingElement;
+  const scBox = sc.getBoundingClientRect ? sc.getBoundingClientRect() : { top: 0 };
+  const rects = rows.map((r) => r.getBoundingClientRect());
+  const from = rows.indexOf(row);
+  const gap = from < rows.length - 1 ? rects[from + 1].top - rects[from].bottom : from > 0 ? rects[from].top - rects[from - 1].bottom : 0;
+  e.preventDefault();
+  drag = {
+    pid: e.pointerId, handle, row, rows, from, to: from, sc, sc0: sc.scrollTop, y0: e.clientY, y: e.clientY,
+    tops: rects.map((r) => r.top - scBox.top + sc.scrollTop), hs: rects.map((r) => r.height), shift: rects[from].height + Math.max(gap, 0), raf: 0,
+  };
+  try { handle.setPointerCapture(e.pointerId); } catch { /* the pointer is gone */ }
+  handle.addEventListener('pointermove', dragMove);
+  handle.addEventListener('pointerup', dragUp);
+  handle.addEventListener('pointercancel', dragCancel);
+  handle.addEventListener('lostpointercapture', dragCancel);
+  document.documentElement.classList.add('is-reordering');
+  rows.forEach((r) => r.classList.add(r === row ? 'dragging' : 'rshift'));
+  dragLayout();
+  drag.raf = requestAnimationFrame(dragScrollLoop);
+});
+$app.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('[data-handle]')) e.preventDefault(); });
+
+// Search: typing redraws only the blocks the search filters (lists, collections, stats, charts of its slot), in place,
+// so the box keeps focus and caret. The text lives in the view like a filter choice.
+let searchTimer = null;
+function refreshSearched(ref) {
+  const v = state.view;
+  if (!v || v.type !== 'iface' || state.block) return;
+  const iface = getIface(v.id);
+  const sb = blockAt(iface.spec, ref);
+  if (!sb || sb.type !== 'search') return;
+  const top = topOf(screenStack(iface));
+  const screen = screenById(iface.spec, top.id);
+  if (!screen) return;
+  const only = new Set();
+  (screen.blocks || []).forEach((b, i) => { if (b && b.slot === sb.slot && ['list', 'collection', 'stats', 'chart'].includes(b.type)) only.add(`${screen.id}.${i}`); });
+  if (!only.size) return;
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, only, tag: true });
+  for (const [bref, html] of Object.entries(parts.blocks)) {
+    const el = $app.querySelector(`[data-bref="${CSS.escape(bref)}"]`);
+    if (el) el.outerHTML = html;
+  }
+  syncTimers();
+}
+function onSearchInput(el) {
+  const v = state.view;
+  if (!v || v.type !== 'iface') return;
+  (v.filters ||= {})[el.dataset.search] = el.value;
+  const clear = el.parentElement && el.parentElement.querySelector('.search-clear');
+  if (clear) clear.hidden = el.value === '';
+  clearTimeout(searchTimer);
+  const ref = el.dataset.search;
+  searchTimer = setTimeout(() => refreshSearched(ref), 150);
+}
+
+// Share a list's text: navigator.share where there is one (a secure page), else copy it.
+async function shareText({ text, title }) {
+  if (typeof navigator.share === 'function' && window.isSecureContext) {
+    try { await navigator.share({ title, text }); return; } catch (err) {
+      if (err && err.name === 'AbortError') return; // the person closed the share sheet
+    }
+  }
+  copyText(text);
+}
 
 // A toggle or stepper: write, then redraw and give the same control focus back (a keyboard user keeps their place).
 function rowControl(el, write) {
@@ -2140,6 +2330,7 @@ $app.addEventListener('change', (e) => {
 
 $app.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.dataset && el.dataset.search) { onSearchInput(el); return; }
   if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = el.value; }
   if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   if (el.matches('textarea[name="msg"]')) {
@@ -2163,6 +2354,7 @@ const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 // Enter sends on a desktop keyboard; on touch devices it is a newline and the button sends.
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
+  if (e.key === 'Enter' && el.dataset && el.dataset.search) { e.preventDefault(); el.blur(); return; } // "search" on a phone keyboard closes it
   // Radio groups (choice, rating): arrow keys move the choice, like native radios.
   if (el.matches && el.matches('[role="radio"][data-act="radio-pick"]') && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
     const items = [...el.closest('[data-radios]').querySelectorAll('[role="radio"]')];

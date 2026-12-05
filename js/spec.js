@@ -56,6 +56,9 @@ export const FEATURES_0_5 = [
   { name: 'calc values', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (['title', 'subtitle', 'value', 'badge'].some((k) => isCalcObj(n[k])) || (n.type === 'stats' && Array.isArray(n.items) && n.items.some((i) => i && i.calc !== undefined)) || (n.type === 'progress' && isCalcObj(n.value))) r = true; }); return r; } },
   { name: 'timers', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'timer') r = true; }); return r; } },
   { name: 'progress bars', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'progress') r = true; }); return r; } },
+  { name: 'reorder', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if ((n.type === 'list' || n.type === 'collection') && n.reorder != null) r = true; }); return r; } },
+  { name: 'search blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'search') r = true; }); return r; } },
+  { name: 'share as text', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'list' && n.share != null) r = true; }); return r; } },
 ];
 function needColumns(spec) { return (spec && Array.isArray(spec.needs) ? spec.needs : []).flatMap((n) => (n && Array.isArray(n.columns) ? n.columns : [])).filter((c) => c && typeof c === 'object'); }
 function formFields(spec) {
@@ -125,6 +128,8 @@ export const MAX_BLOCKS_PER_SCREEN = 8;
 // Slice 4 (0.4.0) section 6: collections, templates (card, line), row controls and actions.
 // Only screen-level blocks count toward MAX_BLOCKS_PER_SCREEN; these caps cover everything nested.
 export const SCREEN_NODE_TYPES = [...BLOCK_TYPES, 'collection', 'card', 'action', 'timer', 'progress'];
+// Phase 2a (0.5.0) section C adds the `search` block. It is kept out of the lists above so their old error messages stay the same.
+
 // Phase 2a (0.5.0) section B: calc values, timers, progress bars.
 export const CALCS = ['count', 'sum', 'avg', 'min', 'max', 'latest', 'volume', 'product', 'diff', 'elapsed', 'streak', 'days_since'];
 export const ROLLUP_CALCS = ['count', 'sum', 'avg', 'min', 'max', 'latest', 'volume'];
@@ -265,6 +270,87 @@ export function relatedRefPairs(spec, slot) {
     const via = (needOf(spec, b.to).columns || []).find((c) => c && c.kind === 'ref' && c.to === a.to);
     if (via) out.push({ a: a.key, b: b.key, via: via.key });
   }
+  return out;
+}
+
+// ---- Phase 2a (0.5.0) section C: reorder, search, share as text. Pure helpers (the renderer and the tests share them). ----
+export const SHARE_DATE_FORMATS = ['YYYY-MM-DD', 'D MMM', 'D MMM YYYY', 'ddd D MMM', 'dddd D MMMM'];
+export const SHARE_LINE_MAX = 200;
+export const SHARE_TITLE_MAX = 60;
+export const SEARCH_COLS_MAX = 4;
+export const SEARCH_PLACEHOLDER_MAX = 60;
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// The `{key}` placeholders of a share line, in order.
+export const sharePlaceholders = (line) => [...String(line).matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]);
+// A stored 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM' in one of the closed share formats; the raw text when it isn't a date.
+export function formatShareDate(v, fmt = 'D MMM') {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
+  if (!m) return String(v);
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return String(v);
+  const mon = MONTH_NAMES[mo - 1], day = DAY_NAMES[dt.getDay()];
+  switch (fmt) {
+    case 'YYYY-MM-DD': return `${m[1]}-${m[2]}-${m[3]}`;
+    case 'D MMM YYYY': return `${d} ${mon.slice(0, 3)} ${y}`;
+    case 'ddd D MMM': return `${day.slice(0, 3)} ${d} ${mon.slice(0, 3)}`;
+    case 'dddd D MMMM': return `${day} ${d} ${mon}`;
+    default: return `${d} ${mon.slice(0, 3)}`;
+  }
+}
+// One line of share text: every {key} becomes cell(key) (an empty value becomes nothing) and runs of spaces collapse.
+export function shareLine(line, cell) {
+  return String(line).replace(/\{([^{}]*)\}/g, (_, k) => { const v = cell(k); return v === null || v === undefined ? '' : String(v); }).replace(/[ \t]+/g, ' ').trim();
+}
+// The text to share: a title line (when there is one), then one line per row. `cell(row, key)` formats a value.
+export function shareText(share, rows, cell) {
+  const lines = rows.map((r) => shareLine(share.line, (k) => cell(r, k)));
+  return [share.title ? String(share.title) : null, ...lines].filter((x) => x !== null).join('\n');
+}
+// LIKE needs % _ and \ escaped (the query says ESCAPE '\'); the value is always bound, never spliced.
+export const escapeLike = (s) => String(s).replace(/[\\%_]/g, '\\$&');
+export const likePattern = (text) => `%${escapeLike(text)}%`;
+// Reorder: `ids` is the current order of every row in the scope. Returns the new order after moving `id` to sit
+// before `before` or after `after` (ids of rows in the same list), or null when nothing would change or the ids are unknown.
+export function moveIds(ids, id, { before, after } = {}) {
+  const list = ids.map(Number);
+  const from = list.indexOf(Number(id));
+  if (from < 0) return null;
+  const rest = list.filter((x) => x !== Number(id));
+  let at;
+  if (before != null) { at = rest.indexOf(Number(before)); if (at < 0) return null; }
+  else if (after != null) { at = rest.indexOf(Number(after)); if (at < 0) return null; at += 1; }
+  else return null;
+  rest.splice(at, 0, Number(id));
+  return rest.every((x, i) => x === list[i]) ? null : rest;
+}
+// Move the row at index `from` to index `to` (both in 0..n-1): the new order of ids.
+export function reorderIds(ids, from, to) {
+  const out = ids.slice();
+  if (!(from >= 0 && from < out.length && to >= 0 && to < out.length)) return out;
+  const [x] = out.splice(from, 1);
+  out.splice(to, 0, x);
+  return out;
+}
+// Positions are rewritten contiguously: 1..n in the new order.
+export const positionPairs = (ids) => ids.map((id, i) => ({ id, position: i + 1 }));
+// Every list or collection with `reorder`: { slot, col, ref, node, screenId, enclosing }. `ref` is the ref column that scopes the order
+// (the same parent), or null when the order spans the whole slot.
+export function reorderTargets(spec) {
+  const out = [];
+  const go = (n, screenId, enclosing, depth) => {
+    if (!n || typeof n !== 'object' || depth > 16) return;
+    if ((n.type === 'list' || n.type === 'collection') && typeof n.reorder === 'string') {
+      const sc = n.scope ? scopeOf(spec, n, screenId, enclosing) : null;
+      out.push({ slot: n.slot, col: n.reorder, ref: sc && sc.ref ? sc.ref : null, node: n, screenId, enclosing });
+    }
+    const enc = n.type === 'collection' ? n.slot : enclosing;
+    if (n.template) go(n.template, screenId, enc, depth + 1);
+    if (n.groupTemplate) go(n.groupTemplate, screenId, enc, depth + 1);
+    if (Array.isArray(n.children)) for (const c of n.children) go(c, screenId, enc, depth + 1);
+  };
+  for (const sc of screensOf(spec)) for (const b of (sc && sc.blocks) || []) go(b, sc && sc.id, null, 0);
   return out;
 }
 // What a scoped block follows. null when the scope can't be resolved.
@@ -605,6 +691,16 @@ export function validateSpec(spec) {
       else if (typeof w.value !== 'string') errs.push(`${at}: when value must be text.`);
     }
   };
+  // reorder (0.5.0): a number column of the slot holds the order; the slot needs write access.
+  const checkReorder = (n, s, at) => {
+    const c = typeof n.reorder === 'string' ? s.cols[n.reorder] : null;
+    if (!c) errs.push(`${at}: reorder "${n.reorder}" is not a column of slot "${n.slot}".`);
+    else if (c.kind !== 'number') errs.push(`${at}: reorder column "${n.reorder}" must be a number column, it is ${c.kind}.`);
+    if (!canWrite(s.need.access)) errs.push(`${at}: reorder needs write access on slot "${n.slot}".`);
+    if (n.sort != null) errs.push(`${at}: reorder replaces sort (rows sort by "${n.reorder}"); remove sort.`);
+    if (n.groupBy != null) errs.push(`${at}: reorder doesn't combine with groupBy.`);
+    if (n.rule != null && n.rule !== false) errs.push(`${at}: reorder doesn't combine with a ranking rule.`);
+  };
   const checkNode = (n, at, env) => {
     if (!n || typeof n !== 'object' || Array.isArray(n)) { errs.push(`${at}: must be an object with a type.`); return; }
     if (env.level > 16) { errs.push(`${at}: nested too deeply.`); return; }
@@ -638,6 +734,7 @@ export function validateSpec(spec) {
         }
       }
       if (n.limit != null && !(Number.isInteger(n.limit) && n.limit > 0 && n.limit <= COLLECTION_MAX_LIMIT)) errs.push(`${at}: limit must be 1-${COLLECTION_MAX_LIMIT}.`);
+      if (n.reorder != null) checkReorder(n, s, at);
       if (n.empty != null && !(typeof n.empty === 'string' && n.empty.length <= 120)) errs.push(`${at}: empty must be short text.`);
       let gcol = null;
       if (n.groupBy != null) {
@@ -801,7 +898,7 @@ export function validateSpec(spec) {
   const checkBlock = (b, at, screenId) => {
     if (b && ['line', 'toggle', 'stepper'].includes(b.type)) { errs.push(`${at}: ${b.type} only works inside a card or a collection template.`); return; }
     if (b && ['collection', 'card', 'action', 'timer', 'progress'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
-    if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}.`); return; }
+    if (!b || !(BLOCK_TYPES.includes(b.type) || b.type === 'search')) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}, search.`); return; }
     if (b.when != null) errs.push(`${at}: when needs an enclosing row (it works inside card and collection templates, and on form fields).`);
     if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
     if (b.open != null && b.type !== 'list') errs.push(`${at}: open only applies to a list.`);
@@ -843,6 +940,15 @@ export function validateSpec(spec) {
         else if (!b.periods.every((p) => FILTER_PERIODS.includes(p))) errs.push(`${at}: periods must be from ${FILTER_PERIODS.join(', ')}.`);
         else if (new Set(b.periods).size !== b.periods.length) errs.push(`${at}: periods must not repeat.`);
       }
+      return;
+    }
+    if (b.type === 'search') {
+      if (!Array.isArray(b.cols) || b.cols.length < 1 || b.cols.length > SEARCH_COLS_MAX) errs.push(`${at}: search cols must list 1 to ${SEARCH_COLS_MAX} text columns.`);
+      else {
+        if (new Set(b.cols).size !== b.cols.length) errs.push(`${at}: search cols must not repeat.`);
+        for (const k of b.cols) col(k, ['text'], 'search column', ['choice']);
+      }
+      if (b.placeholder != null && !(typeof b.placeholder === 'string' && b.placeholder.length <= SEARCH_PLACEHOLDER_MAX)) errs.push(`${at}: placeholder must be short text (${SEARCH_PLACEHOLDER_MAX} characters at most).`);
       return;
     }
     checkWhereRange(b, at, col);
@@ -933,6 +1039,27 @@ export function validateSpec(spec) {
         else errs.push(`${at}: list "open" goes to unknown screen "${b.open}".`);
       }
       if (b.limit != null && !(Number.isInteger(b.limit) && b.limit > 0 && b.limit <= 200)) errs.push(`${at}: limit must be 1-200.`);
+      if (b.reorder != null) checkReorder(b, s, at);
+      if (b.share != null) {
+        const sh = b.share;
+        if (!sh || typeof sh !== 'object' || Array.isArray(sh)) errs.push(`${at}: share needs line (and optionally date and title).`);
+        else {
+          if (!isStr(sh.line)) errs.push(`${at}: share needs a line such as "{date} · {minutes} min".`);
+          else if (sh.line.length > SHARE_LINE_MAX) errs.push(`${at}: share line is longer than ${SHARE_LINE_MAX} characters.`);
+          else {
+            const ph = sharePlaceholders(sh.line);
+            if (!ph.length) errs.push(`${at}: share line needs at least one {column} placeholder.`);
+            for (const k of ph) {
+              const pc = s.cols[k];
+              if (!pc) errs.push(`${at}: share line placeholder {${k}} is not a column of slot "${b.slot}".`);
+              else if (pc.kind === 'ref') errs.push(`${at}: share line placeholder {${k}} is a ref column; it holds an id, not text.`);
+            }
+            if (/[{}]/.test(sh.line.replace(/\{[^{}]*\}/g, ''))) errs.push(`${at}: share line has a stray { or }.`);
+          }
+          if (sh.date != null && !SHARE_DATE_FORMATS.includes(sh.date)) errs.push(`${at}: share date must be one of ${SHARE_DATE_FORMATS.join(', ')}.`);
+          if (sh.title != null && !(typeof sh.title === 'string' && sh.title.length <= SHARE_TITLE_MAX)) errs.push(`${at}: share title must be short text (${SHARE_TITLE_MAX} characters at most).`);
+        }
+      }
     }
   };
 
@@ -965,6 +1092,7 @@ export function validateSpec(spec) {
       sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`, sc.id));
       if (sc.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`${label}: at most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
       if (sc.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
+      if (sc.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
     });
     for (const id of screenIds) {
       if (id !== spec.screens[0].id && !targets.has(id)) errs.push(`Screen "${id}" can't be reached: add a button or form "then" that goes to it.`);
@@ -973,6 +1101,7 @@ export function validateSpec(spec) {
     spec.blocks.forEach((b, i) => checkBlock(b, `Block ${i + 1}`, 'home'));
     if (spec.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`At most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
     if (spec.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
+    if (spec.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
   }
   return errs;
 }

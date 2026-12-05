@@ -116,6 +116,11 @@ function lintFilters(spec, screens, out) {
         out.push(`Screen "${s.id}" has a filter on "${f.slot}" but no stats, chart or list for that slot. Add one or remove the filter.`);
       }
     }
+    for (const f of bs.filter((b) => b.type === 'search')) {
+      if (!bs.some((b) => ['stats', 'chart', 'list', 'collection'].includes(b.type) && b.slot === f.slot)) {
+        out.push(`Screen "${s.id}" has a search on "${f.slot}" but no stats, chart, list or collection for that slot. Add one or remove the search.`);
+      }
+    }
     bs.forEach((b, i) => {
       if (b.type !== 'list') return;
       if (si > 0 && isHistoryList(b) && filterable(spec, b.slot) && !filters.some((f) => f.slot === b.slot)) {

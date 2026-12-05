@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
@@ -484,6 +484,8 @@ function modelPicker() {
   return `<label class="model-pick"><span>Model</span><select data-change="model" aria-label="Model for the next message">${MODELS.map((m) => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.label)} (${esc(m.note)})</option>`).join('')}</select></label>`;
 }
 
+// A touch screen (coarse pointer): the return key adds a new line and the Send button sends.
+const coarsePointer = () => { try { return matchMedia('(pointer: coarse)').matches; } catch { return false; } };
 function composer(id, chips, placeholder, busy) {
   const draft = state.drafts[id] || '';
   return `<div class="composer-wrap">
@@ -491,7 +493,7 @@ function composer(id, chips, placeholder, busy) {
     ${chips.length ? `<div class="chips">${chips.map((c) => `<button class="chip" data-act="chip" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
     ${modelPicker()}
     <form class="composer" data-form="chat" data-chat="${esc(id)}">
-      <div class="field"><textarea name="msg" rows="1" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="sentences" enterkeyhint="send">${esc(draft)}</textarea>
+      <div class="field"><textarea name="msg" rows="1" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="sentences"${coarsePointer() ? '' : ' enterkeyhint="send"'}>${esc(draft)}</textarea>
       <button class="clear" type="button" data-act="clear-draft" data-keepfocus aria-label="Clear message" ${draft ? '' : 'hidden'}>${ICON.close}</button></div>
       ${busy ? `<button class="send stop" type="button" data-act="stop" data-keepfocus aria-label="Stop">${ICON.stop}</button>`
         : `<button class="send" type="submit" data-keepfocus aria-label="Send" ${draft.trim() ? '' : 'disabled'}>${ICON.send}</button>`}
@@ -1000,18 +1002,7 @@ function editSheet(s) {
       ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
       <div class="sheet-actions"><button class="btn" data-act="cancel-delete">Keep it</button><button class="btn danger" data-act="confirm-delete-row" ${plan && plan.blockedBy ? 'disabled' : ''}>Delete${plan && plan.total ? ` ${plan.total + 1} rows` : ''}</button></div>`;
   }
-  const input = (f) => {
-    const val = esc(s.values && f.key in s.values ? s.values[f.key] : f.value);
-    const name = esc(f.key);
-    if (f.kind === 'date') return `<input type="date" name="${name}" value="${val}">`;
-    if (f.kind === 'datetime') return `<input type="datetime-local" name="${name}" value="${val}">`;
-    if (f.kind === 'number') return `<input type="number" inputmode="decimal" step="any" name="${name}" value="${val}">`;
-    return `<input type="text" name="${name}" value="${val}" autocomplete="off">`;
-  };
-  const fieldRow = (f) => {
-    if (f.kind === 'boolean') return switchRow(f.key, f.label, (s.values && f.key in s.values ? s.values[f.key] : f.value) === '1');
-    return `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input(f)}</label>`;
-  };
+  const fieldRow = (f) => editFieldRow(f, s.values && f.key in s.values ? String(s.values[f.key]) : f.value);
   return `<div class="sheet-head"><div><h2>Edit ${esc(m.label)}</h2><p>Saved to <b>${esc(m.table)}</b>. Leave a field empty to clear it.</p></div></div>
     <form class="card form" id="edit-row-form" data-form="edit-row">${m.fields.map(fieldRow).join('')}</form>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
@@ -1078,9 +1069,11 @@ let forceBottom = false;
 let pendingFocus = null;
 const chatScroller = () => $app.querySelector('.scroll.chat');
 const gap = (el) => el.scrollHeight - el.scrollTop - el.clientHeight;
+// The chat box grows to about 8 lines (22px line height, 8px padding top and bottom), then scrolls.
+const CHAT_MAX_PX = 8 * 22 + 16;
 function autosize(ta) {
   ta.style.height = 'auto';
-  ta.style.height = `${Math.min(ta.scrollHeight, 142)}px`;
+  ta.style.height = `${Math.min(ta.scrollHeight, CHAT_MAX_PX)}px`;
 }
 function syncComposer(form) {
   const ta = form.querySelector('textarea');
@@ -1379,13 +1372,33 @@ const actions = {
   step(el) {
     const input = el.parentElement && el.parentElement.querySelector('input[type="number"]');
     if (!input) return;
-    const step = Number(input.step) > 0 ? Number(input.step) : 1;
+    const step = Number(input.dataset.step) > 0 ? Number(input.dataset.step) : Number(input.step) > 0 ? Number(input.step) : 1;
     const base = input.value === '' ? (input.min !== '' ? Number(input.min) : 0) : Number(input.value);
     let v = (Number.isFinite(base) ? base : 0) + Number(el.dataset.dir) * step;
     if (input.min !== '' && v < Number(input.min)) v = Number(input.min);
     if (input.max !== '' && v > Number(input.max)) v = Number(input.max);
     input.value = String(Math.round(v * 1000) / 1000);
     input.dispatchEvent(new Event('input', { bubbles: true }));
+  },
+  // Choice, rating: pick one button of a radio group (the hidden input holds the value). No re-render, so focus stays.
+  'radio-pick'(el) {
+    const group = el.closest('[data-radios]');
+    const hid = group && group.querySelector('input[type="hidden"]');
+    if (!hid) return;
+    const rating = group.dataset.radios === 'rating';
+    let value = el.dataset.value;
+    // Tapping the chosen star again clears an optional rating.
+    if (rating && el.dataset.clearable === '1' && hid.value === value) value = '';
+    hid.value = value;
+    const items = [...group.querySelectorAll('[role="radio"]')];
+    const at = items.findIndex((b) => b.dataset.value === value);
+    items.forEach((b, i) => {
+      const on = rating ? Number(b.dataset.value) <= Number(value || 0) : i === at;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(rating ? b.dataset.value === value : i === at));
+      b.tabIndex = (rating ? b.dataset.value === value || (value === '' && i === 0) : i === at) ? 0 : -1;
+    });
+    hid.dispatchEvent(new Event('input', { bubbles: true }));
   },
   theme(el) { const t = THEME(); if (t) t.set(el.dataset.pref); render(); },
   open(el) {
@@ -2064,6 +2077,7 @@ $app.addEventListener('change', (e) => {
 
 $app.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = el.value; }
   if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   if (el.matches('textarea[name="msg"]')) {
     state.drafts[el.form.dataset.chat] = el.value;
@@ -2086,6 +2100,18 @@ const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 // Enter sends on a desktop keyboard; on touch devices it is a newline and the button sends.
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
+  // Radio groups (choice, rating): arrow keys move the choice, like native radios.
+  if (el.matches && el.matches('[role="radio"][data-act="radio-pick"]') && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+    const items = [...el.closest('[data-radios]').querySelectorAll('[role="radio"]')];
+    const i = items.indexOf(el);
+    const next = e.key === 'Home' ? items[0] : e.key === 'End' ? items[items.length - 1] : items[(i + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+    e.preventDefault();
+    next.focus();
+    // Moving onto a star that is already the value would clear it; arrows never clear.
+    if (next.getAttribute('aria-checked') !== 'true') actions['radio-pick'](next);
+    else next.focus();
+    return;
+  }
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229 || !el.matches || !el.matches('textarea[name="msg"]')) return;
   if (matchMedia('(pointer: coarse)').matches) return;
   e.preventDefault();

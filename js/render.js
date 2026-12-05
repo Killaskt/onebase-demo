@@ -1,6 +1,6 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
 import { query, run, qi, batch } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -34,9 +34,19 @@ function fmtNum(v, format, decimals) {
 }
 // A boolean shows as a check mark, or nothing.
 const isTrue = (v) => v === true || v === 1 || v === '1' || (typeof v === 'string' && v.toLowerCase() === 'true');
+// ★★★☆☆ for a number column with format "stars" (the column's max, 3 to 10, sets how many; default 5).
+export function fmtStars(v, total) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  const t = Number.isInteger(total) && total >= 3 && total <= 10 ? total : 5;
+  const on = Math.max(0, Math.min(t, Math.round(n)));
+  return '★'.repeat(on) + '☆'.repeat(t - on);
+}
 function fmt(v, meta, opts = {}) {
   if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
+  if (meta && meta.kind === 'duration') { const d = fmtDuration(v); return d === '' ? String(v) : d; }
+  if (meta && meta.kind === 'number' && meta.format === 'stars') return fmtStars(v, meta.max);
   if (meta && meta.kind === 'date') return fmtDate(v);
   if (meta && meta.kind === 'datetime') return fmtDateTime(v);
   if (meta && meta.kind === 'number') return fmtNum(v, meta.format, opts.decimals);
@@ -296,6 +306,104 @@ export function switchRow(name, label, on) {
     <button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" data-act="bool-toggle"><i></i></button></div>`;
 }
 
+// ---- field controls (phase 2a): shared by forms and the edit sheet ----
+const SVG_STEP_MINUS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg>';
+const SVG_STEP_PLUS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+
+// The settings of one field, from its form field (or the first form field for the column, in the edit sheet) and its column.
+export function fieldDesc(f, meta, optionalDefault = false) {
+  const fl = f || {};
+  return {
+    key: meta.key, label: fl.label || colLabel(meta), kind: meta.kind, whole: meta.whole === true,
+    optional: f ? fl.optional === true : optionalDefault,
+    options: meta.kind === 'choice' ? meta.options : (Array.isArray(fl.options) && fl.options.length ? fl.options : null),
+    control: meta.kind === 'number' && FIELD_CONTROLS.includes(fl.control) ? fl.control : null,
+    min: fl.min, max: fl.max, step: fl.step, placeholder: fl.placeholder, suggest: fl.suggest === true, dflt: meta.default,
+  };
+}
+const roundN = (n) => Math.round(Number(n) * 1e6) / 1e6;
+// A number input. Whole numbers use the numeric keypad and step 1; others the decimal keypad and any step.
+// `lenient` (the edit sheet): a field step is only the stepper's increment (data-step), never a rule a stored value must fit,
+// so an old value that is off the step grid can still be saved.
+function numberInput(d, value, { id = '', cls = '', req = '', lenient = false } = {}) {
+  const attrs = ['min', 'max'].filter((k) => d[k] != null).map((k) => `${k}="${esc(d[k])}"`).join(' ');
+  const step = d.step != null && !lenient ? esc(d.step) : d.whole ? '1' : 'any';
+  const dataStep = lenient && d.step != null ? ` data-step="${esc(d.step)}"` : '';
+  const ph = d.placeholder || (d.optional ? 'Optional' : '');
+  return `<input ${id ? `id="${esc(id)}" ` : ''}${cls ? `class="${cls}" ` : ''}type="number" inputmode="${d.whole ? 'numeric' : 'decimal'}" name="${esc(d.key)}"${value !== '' && value != null ? ` value="${esc(value)}"` : ''} ${attrs} step="${step}"${dataStep} placeholder="${esc(ph)}" ${req}>`;
+}
+// The - / input / + stepper of the log sheet. The buttons are data-act="step" (see app.js).
+function stepperRow(d, input, id) {
+  const label = esc(d.label);
+  const step = d.step != null && Number(d.step) > 0 ? Number(d.step) : 1;
+  return `<div class="row field step-field"><label class="field-label" for="${esc(id)}"><span class="cap">${label}</span><span class="field-sub">± ${esc(fmtStep(step))}</span></label>
+          <div class="stepper"><button type="button" class="step" data-act="step" data-dir="-1" aria-label="${label} down by ${esc(fmtStep(step))}">${SVG_STEP_MINUS}</button>${input}<button type="button" class="step" data-act="step" data-dir="1" aria-label="${label} up by ${esc(fmtStep(step))}">${SVG_STEP_PLUS}</button></div></div>`;
+}
+// A radio group: hidden input (the value), then one button per item. Tap or arrow keys (app.js) pick one.
+function radioGroup(d, id, kind, cls, itemsHtml, value) {
+  return `<div class="row field choice-field"><span class="field-label" id="${esc(id)}-l">${esc(d.label)}</span>
+    <div class="${cls}" role="radiogroup" aria-labelledby="${esc(id)}-l" data-radios="${kind}"><input type="hidden" name="${esc(d.key)}" value="${esc(value)}">${itemsHtml}</div></div>`;
+}
+// Choice column: a segmented control (up to 4 short options) or wrapping chips. Optional fields get a None item.
+export function choiceRow(d, value, id) {
+  const opts = d.options || [];
+  let sel = String(value ?? '');
+  if (!d.optional && sel === '') sel = opts[0] ?? '';
+  const items = [...(d.optional ? [{ v: '', t: 'None', none: true }] : []), ...opts.map((o) => ({ v: o, t: o }))];
+  const at = items.findIndex((i) => i.v === sel);
+  const seg = useSegmented(opts);
+  const html = items.map((i, n) => {
+    const on = n === at;
+    const tab = on || (at < 0 && n === 0) ? 0 : -1;
+    return `<button type="button" role="radio" class="${seg ? 'seg-btn' : 'fchip'}${on ? ' on' : ''}${i.none ? ' none' : ''}" aria-checked="${on}" tabindex="${tab}" data-act="radio-pick" data-value="${esc(i.v)}">${esc(i.t)}</button>`;
+  }).join('');
+  return radioGroup(d, id, 'choice', seg ? 'seg choice' : 'choice choice-chips', html, sel);
+}
+// Rating: 1 to max stars (a number column). Tap a star to set; tap the same one again to clear (optional fields only).
+export function ratingRow(d, value, id) {
+  const max = ratingMax(d);
+  const n = Number(value);
+  const cur = Number.isInteger(n) && n >= 1 && n <= max ? n : 0;
+  const html = Array.from({ length: max }, (_, k) => k + 1).map((i) => `<button type="button" role="radio" class="star${i <= cur ? ' on' : ''}" aria-checked="${i === cur}" aria-label="${i} ${i === 1 ? 'star' : 'stars'}" tabindex="${i === cur || (cur === 0 && i === 1) ? 0 : -1}" data-act="radio-pick" data-value="${i}"${d.optional ? ' data-clearable="1"' : ''}>★</button>`).join('');
+  return radioGroup(d, id, 'rating', 'rating', html, cur ? String(cur) : '');
+}
+// Slider: a range input with its value beside it. Starts at the column default, else the middle of the range.
+export function sliderRow(d, value, id) {
+  const min = Number(d.min), max = Number(d.max);
+  const step = d.step != null && Number(d.step) > 0 ? Number(d.step) : 1;
+  let cur = value === '' || value == null ? NaN : Number(value);
+  if (!Number.isFinite(cur)) cur = typeof d.dflt === 'number' ? d.dflt : Math.min(max, min + Math.round((max - min) / 2 / step) * step);
+  cur = roundN(Math.max(min, Math.min(max, cur)));
+  return `<div class="row field slider-field"><label class="field-label" for="${esc(id)}">${esc(d.label)}</label>
+    <div class="slider"><input id="${esc(id)}" type="range" name="${esc(d.key)}" min="${esc(min)}" max="${esc(max)}" step="${esc(step)}" value="${esc(cur)}"><output class="slider-val mono" for="${esc(id)}">${esc(cur)}</output></div></div>`;
+}
+// Duration: typed as m:ss, h:mm:ss or minutes. Text keyboard (a numeric keypad has no colon); the placeholder is the hint.
+function durationRow(d, value, req = '') {
+  return `<label class="row field"><span class="field-label">${esc(d.label)}</span><input type="text" name="${esc(d.key)}" value="${esc(value)}" placeholder="${esc(d.placeholder || 'min or m:ss')}" autocomplete="off" autocapitalize="off" ${req}></label>`;
+}
+// One field of the edit sheet, from editFields(). Uses the same controls as the forms.
+export function editFieldRow(f, value) {
+  const id = `ef-${f.key}`;
+  const d = f;
+  if (f.kind === 'boolean') return switchRow(f.key, f.label, value === '1');
+  if (f.kind === 'choice') return choiceRow(d, value, id);
+  if (f.kind === 'number' && f.control === 'rating') return ratingRow(d, value, id);
+  if (f.kind === 'number' && f.control === 'slider') return sliderRow(d, value, id);
+  if (f.kind === 'duration') return durationRow(d, value);
+  let input;
+  if (Array.isArray(f.options) && f.options.length) {
+    const list = f.options.map(String);
+    const all = value !== '' && !list.includes(value) ? [value, ...list] : list;
+    input = `<select name="${esc(f.key)}">${f.optional || value === '' ? '<option value=""></option>' : ''}${all.map((o) => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  } else if (f.kind === 'date') input = `<input type="date" name="${esc(f.key)}" value="${esc(value)}">`;
+  else if (f.kind === 'datetime') input = `<input type="datetime-local" name="${esc(f.key)}" value="${esc(value)}">`;
+  else if (f.kind === 'number') {
+    if (f.control === 'stepper') return stepperRow(d, numberInput({ ...d, optional: false, placeholder: f.placeholder || '0' }, value, { id, cls: 'step-input', lenient: true }), id);
+    input = numberInput({ ...d, optional: false, placeholder: f.placeholder }, value, { lenient: true });
+  } else input = `<input type="text" name="${esc(f.key)}" value="${esc(value)}"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''} autocomplete="off">`;
+  return `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input}</label>`;
+}
+
 function formBlock(b, ref, h, ctx) {
   const dl = ref.replace(/\./g, '-');
   if (b.scope) {
@@ -323,6 +431,8 @@ function formBlock(b, ref, h, ctx) {
   const startVal = (f) => {
     const m = h.meta(b.slot, f.col);
     if (m.kind === 'boolean') return '0';
+    if (m.kind === 'choice') { const p = logSheet ? prev(f) : ''; return m.options.includes(p) ? p : f.optional === true ? '' : String(m.options[0]); }
+    if (m.kind === 'duration') return logSheet && prev(f) !== '' ? fmtDuration(prev(f)) : '';
     if (Array.isArray(f.options) && f.options.length) return String(f.options[0]);
     if (m.kind === 'date') return new Date().toLocaleDateString('en-CA');
     if (m.kind === 'datetime') return nowIso();
@@ -341,10 +451,14 @@ function formBlock(b, ref, h, ctx) {
     const label = esc(f.label || colLabel(meta));
     const name = esc(f.col);
     const req = f.optional === true ? '' : 'required';
+    const d = fieldDesc(f, meta);
+    const id = `f-${dl}-${name}`;
     let input;
     if (meta.kind === 'boolean') {
       return switchRow(f.col, f.label || colLabel(meta), false);
     }
+    if (meta.kind === 'choice') return choiceRow(d, startVal(f), id);
+    if (meta.kind === 'duration') return durationRow(d, startVal(f), req);
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
@@ -352,16 +466,17 @@ function formBlock(b, ref, h, ctx) {
     } else if (meta.kind === 'datetime') {
       input = `<input type="datetime-local" name="${name}" value="${nowIso()}" ${req}>`;
     } else if (meta.kind === 'number') {
-      const attrs = ['min', 'max', 'step'].filter((k) => f[k] != null).map((k) => `${k}="${esc(f[k])}"`).join(' ');
-      const value = logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? ` value="${esc(prev(f))}"` : '';
-      input = `<input type="number" inputmode="decimal" name="${name}"${value} ${attrs} ${f.step == null ? 'step="any"' : ''} placeholder="${esc(f.placeholder || (f.optional === true ? 'Optional' : ''))}" ${req}>`;
-      if (logSheet) {
-        const id = `f-${dl}-${name}`;
-        const step = f.step != null && Number(f.step) > 0 ? Number(f.step) : 1;
-        input = input.replace('<input ', `<input id="${id}" class="step-input" `);
-        return `<div class="row field step-field"><label class="field-label" for="${id}"><span class="cap">${label}</span><span class="field-sub">± ${esc(fmtStep(step))}</span></label>
-          <div class="stepper"><button type="button" class="step" data-act="step" data-dir="-1" aria-label="${label} down by ${esc(fmtStep(step))}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg></button>${input}<button type="button" class="step" data-act="step" data-dir="1" aria-label="${label} up by ${esc(fmtStep(step))}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div></div>`;
+      const pv = logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? prev(f) : '';
+      if (d.control === 'rating') return ratingRow(d, pv, id);
+      if (d.control === 'slider') return sliderRow(d, pv, id);
+      if (logSheet) return stepperRow(d, numberInput(d, pv, { id, cls: 'step-input', req }), id);
+      if (d.control === 'stepper') {
+        // Outside the log sheet the input must be visibly a field: show "0" as a hint, and prefill the column default,
+        // else (required field) the min.
+        const pre = typeof d.dflt === 'number' ? d.dflt : !d.optional && d.min != null ? d.min : '';
+        return stepperRow(d, numberInput({ ...d, placeholder: d.placeholder || '0' }, pre, { id, cls: 'step-input', req }), id);
       }
+      input = numberInput(d, pv, { req });
     } else {
       let list = '';
       if (f.suggest) {
@@ -847,6 +962,7 @@ export function stepRowCol(iface, addr, rowIds, dir) {
   if (node.min != null && v < node.min) v = Number(node.min);
   if (node.max != null && v > node.max) v = Number(node.max);
   v = Math.round(v * 1000) / 1000;
+  if (h.meta(row.slot, node.col).whole === true) v = Math.round(v);
   if (Number.isFinite(num) && v === num) return { table: b.table, value: v, changed: false };
   run(`UPDATE ${h.T(row.slot)} SET ${h.C(row.slot, node.col)} = ? WHERE rowid = ?`, [v, row.id]);
   return { table: b.table, value: v, changed: true };
@@ -856,7 +972,7 @@ const lcfirst = (s) => String(s).charAt(0).toLowerCase() + String(s).slice(1);
 function coerceLiteral(meta, v) {
   if (v === null || v === undefined) return null;
   if (meta.kind === 'boolean') return isTrue(v) ? 1 : 0;
-  if (meta.kind === 'number') return Number(v);
+  if (meta.kind === 'number') return meta.whole === true ? Math.round(Number(v)) : Number(v);
   return v;
 }
 
@@ -1042,6 +1158,30 @@ export function renderBlocks(iface, opts = {}) {
   return renderScreen(iface, homeScreenId(iface.spec), opts);
 }
 
+// Text typed or picked in a field -> the value to store, for its column kind. `f` holds the field settings (control, min, max).
+// Throws an Error with a message fit to show.
+function typedValue(v, meta, f, label) {
+  if (meta.kind === 'number') {
+    let n = Number(v);
+    if (!Number.isFinite(n)) throw new Error(`${label} must be a number.`);
+    if (meta.whole === true) n = Math.round(n);
+    const c = f && f.control;
+    if (c === 'rating') { const max = ratingMax(f); if (!Number.isInteger(n) || n < 1 || n > max) throw new Error(`${label} must be from 1 to ${max}.`); }
+    if (c === 'slider' && (n < Number(f.min) || n > Number(f.max))) throw new Error(`${label} must be from ${f.min} to ${f.max}.`);
+    return n;
+  }
+  if (meta.kind === 'duration') {
+    const n = parseDuration(v);
+    if (n === null) throw new Error(`${label} must look like mm:ss, h:mm:ss or a number of minutes.`);
+    return n;
+  }
+  if (meta.kind === 'choice') {
+    if (!Array.isArray(meta.options) || !meta.options.includes(v)) throw new Error(`${label} must be one of: ${(meta.options || []).join(', ')}.`);
+    return v;
+  }
+  return v;
+}
+
 // Insert a row from a form block (addressed by ref). Returns the table written to and where to go next.
 // ctx.row is the id of the row the screen was opened for (scope "row"); ctx.screen is the screen id of the form.
 export function submitForm(iface, ref, formData, ctx = {}) {
@@ -1072,10 +1212,7 @@ export function submitForm(iface, ref, formData, ctx = {}) {
       cols.push(h.C(b.slot, f.col)); vals.push(null); // optional and left empty
       continue;
     }
-    if (meta.kind === 'number') {
-      v = Number(v);
-      if (!Number.isFinite(v)) throw new Error(`${f.label || colLabel(meta)} must be a number.`);
-    }
+    v = typedValue(v, meta, f, f.label || colLabel(meta));
     cols.push(h.C(b.slot, f.col));
     vals.push(v);
   }
@@ -1104,7 +1241,11 @@ export function editFields(iface, slot, id) {
     if (c.kind === 'boolean') value = isTrue(raw) ? '1' : '0';
     else if (c.kind === 'date') value = value.slice(0, 10);
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
-    return { key: c.key, label: c.label || colLabel(c), kind: c.kind, value };
+    else if (c.kind === 'duration') value = fmtDuration(raw);
+    // The first form field for this column on any screen decides how it is edited (options, control, min, max, step...).
+    const ff = fieldSettings(iface.spec, slot, c.key);
+    const d = fieldDesc(ff, c, true);
+    return { ...d, label: ff && ff.label ? ff.label : c.label || colLabel(c), value };
   });
   return { slot, id: Number(id), table: h.table(slot), label: slotLabel(iface, slot), fields };
 }
@@ -1113,7 +1254,8 @@ export function editFields(iface, slot, id) {
 export function updateRow(iface, slot, id, formData) {
   const h = helpers(iface);
   writable(iface, slot);
-  if (!validId(id) || !query(`SELECT 1 AS x FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)]).length) throw new Error('That row no longer exists.');
+  const old = validId(id) ? query(`SELECT * FROM ${h.T(slot)} WHERE rowid = ?`, [Number(id)])[0] : null;
+  if (!old) throw new Error('That row no longer exists.');
   const sets = [];
   const vals = [];
   for (const c of h.need(slot).columns) {
@@ -1121,10 +1263,10 @@ export function updateRow(iface, slot, id, formData) {
     let v = String(formData.get(c.key) ?? '').trim();
     if (c.kind === 'boolean') v = isTrue(v) ? 1 : 0;
     else if (v === '') v = null;
-    else if (c.kind === 'number') {
-      v = Number(v);
-      if (!Number.isFinite(v)) throw new Error(`${c.label || colLabel(c)} must be a number.`);
-    }
+    else if (c.kind === 'choice' && Array.isArray(c.options) && !c.options.includes(v)) {
+      // A value that was already stored (before the options changed) can stay; anything new must be an option.
+      if (!(old && String(old[iface.bindings[slot].columns[c.key]]) === v)) v = typedValue(v, c, null, c.label || colLabel(c));
+    } else v = typedValue(v, c, fieldSettings(iface.spec, slot, c.key), c.label || colLabel(c));
     sets.push(`${h.C(slot, c.key)} = ?`);
     vals.push(v);
   }

@@ -1,6 +1,6 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, canWrite, canDelete } from './spec.js';
+import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5 } from './spec.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -58,9 +58,23 @@ export function lintSpec(spec) {
     }
   }
   lintCards(spec, screens, nodes, out);
+  lintMinVersion(spec, out);
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
   return out;
+}
+
+// A spec that uses a feature from a newer OneBase should say so with minVersion, so an older app shows
+// "needs a newer OneBase" instead of failing. Each release lists its features in spec.js (FEATURES_0_5, ...);
+// add the next release's list to this table.
+const FEATURES_BY_VERSION = [['0.5.0', FEATURES_0_5]];
+function lintMinVersion(spec, out) {
+  for (const [version, features] of FEATURES_BY_VERSION) {
+    const used = features.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
+    if (!used.length) continue;
+    const have = typeof spec.minVersion === 'string' ? compareVersions(spec.minVersion, version) : null;
+    if (have === null || have < 0) out.push(`This interface uses ${used.join(', ')}, which need OneBase ${version}. Add "minVersion": "${version}" to the spec.`);
+  }
 }
 
 const isHistoryList = (b) => b.type === 'list' && !b.scope && (b.rule || (b.limit || 0) >= 20);

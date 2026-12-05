@@ -376,7 +376,7 @@ html[data-tight] .chips { display: none; }
 .field { position: relative; flex: 1; min-width: 0; display: flex; }
 .composer textarea {
   flex: 1; min-width: 0; display: block; margin: 0; resize: none; outline: none;
-  min-height: 38px; max-height: 142px; padding: 8px 36px 8px 14px; border-radius: 19px;
+  min-height: 38px; max-height: 192px; padding: 8px 36px 8px 14px; border-radius: 19px;
   border: 0.5px solid var(--line); background: var(--card); color: var(--text);
   font-size: 16px; line-height: 22px; overflow-y: auto; -webkit-appearance: none; appearance: none;
   user-select: text; -webkit-user-select: text;
@@ -820,3 +820,45 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 /* Model picker above the chat box */
 .model-pick { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #888); margin: 0 4px 6px; }
 .model-pick select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 8px; padding: 2px 6px; }
+
+/* ---- Phase 2a (0.5.0): form controls. Choice (segmented / chips), rating, slider, stepper in normal forms. ---- */
+.field-label .field-sub { display: block; }
+.choice-field { align-items: center; flex-wrap: wrap; }
+.choice-field .field-label { width: 92px; }
+.choice-field .choice, .choice-field .rating { flex: 1; min-width: 0; }
+.choice-field .seg { align-items: stretch; }
+.choice-field .seg-btn { min-height: 44px; }
+.choice-field .seg-btn.none { flex: 0 0 auto; padding: 6px 10px; color: var(--faint); }
+.choice-field .seg-btn.none.on { color: var(--ink); }
+.choice-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.choice-chips .fchip { min-height: 44px; display: inline-flex; align-items: center; font-size: 15px; }
+.choice-chips .fchip.none { color: var(--faint); }
+.choice-chips .fchip.none.on { color: var(--on-ink); }
+.rating { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0; }
+.star { width: 44px; height: 44px; display: grid; place-items: center; font-size: 28px; line-height: 1; color: var(--line-strong); touch-action: manipulation; background: none; }
+.star.on { color: var(--ink); }
+.star:focus-visible, .choice-field .seg-btn:focus-visible, .choice-chips .fchip:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.slider-field { align-items: center; }
+.slider-field .field-label { width: 92px; }
+.slider { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.field .slider input[type="range"] { flex: 1; min-width: 0; padding: 0; min-height: 44px; accent-color: var(--ink); text-align: left; }
+.slider-val { flex: none; min-width: 3ch; text-align: right; font-size: 16px; color: var(--ink); }
+.form:not(.log-form) .step-field .field-label { display: flex; flex-direction: column; gap: 1px; }
+.form:not(.log-form) .step-field .field-label .cap { color: var(--ink-2); }
+.form:not(.log-form) .stepper { gap: 6px; }
+.form:not(.log-form) .stepper .step { width: 44px; height: 44px; }
+.form:not(.log-form) .stepper input.step-input { font-size: 22px; line-height: 32px; }
+.sheet.edit .step-field .field-label { display: flex; flex-direction: column; gap: 1px; }
+.sheet.edit .stepper { gap: 6px; }
+.sheet.edit .stepper .step { width: 44px; height: 44px; }
+.sheet.edit .stepper input.step-input { font-size: 22px; line-height: 32px; }
+/* Choice and rating controls take the full row under their label so five stars and segments never wrap or clip. */
+.choice-field .field-label { width: 100%; }
+.choice-field .choice, .choice-field .rating { flex: 1 1 100%; }
+.choice-chips, .rating { justify-content: flex-start; }
+.choice-field { padding-top: 10px; padding-bottom: 10px; }
+
+/* A stepper in a normal form or the edit sheet: the input is visibly a field (the docked log sheet keeps its bare look). */
+.form:not(.log-form) .stepper input.step-input, .sheet.edit .stepper input.step-input {
+  flex: 1; min-width: 64px; height: 44px; padding: 0 6px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-md); text-align: center;
+}

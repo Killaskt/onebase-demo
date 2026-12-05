@@ -56,8 +56,8 @@ an `<input type="range">` with the current value shown beside it. Default value:
 else the middle of the range rounded to step.
 
 ### A7. Column kind `duration`
-Stored as INTEGER seconds. Input accepts `m:ss`, `h:mm:ss`, or a plain number of minutes ("90" = 90 min)
-with `inputmode="numeric"`; shows a hint "mm:ss". Display everywhere (lists, cards, stats, charts axis
+Stored as INTEGER seconds. Input accepts `m:ss`, `h:mm:ss`, or a plain number of minutes ("90" = 90 min).
+It uses the default text keyboard (a numeric keypad has no colon key), with the placeholder "min or m:ss". Display everywhere (lists, cards, stats, charts axis
 labels, `$last`) formats as `m:ss` under an hour, `h:mm:ss` from an hour. Aggregates (sum/avg/min/max) work
 on the seconds. Binding accepts a number/INTEGER column.
 

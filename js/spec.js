@@ -3,7 +3,70 @@
 import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
 
-export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean'];
+export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration'];
+// Phase 2a (0.5.0) section A: form field controls, choice limits, durations.
+export const MIN_VERSION_2A = '0.5.0';
+export const FIELD_CONTROLS = ['stepper', 'rating', 'slider'];
+export const CHOICE_MIN = 2;
+export const CHOICE_MAX = 12;
+export const CHOICE_MAX_LEN = 40;
+export const SEGMENT_MAX_OPTIONS = 4;
+export const SEGMENT_MAX_LEN = 12;
+export const RATING_DEFAULT_MAX = 5;
+// A column kind that behaves like text (choice) or like a number (duration, in seconds) for queries and conditions.
+export const isTextish = (kind) => kind === 'text' || kind === 'choice';
+export const isNumeric = (kind) => kind === 'number' || kind === 'duration';
+// A choice column is drawn as a segmented control (true) or as wrapping chips (false).
+export const useSegmented = (options) => Array.isArray(options) && options.length <= SEGMENT_MAX_OPTIONS && options.every((o) => [...String(o)].length <= SEGMENT_MAX_LEN);
+// The most stars a rating field shows: its `max` (3 to 10), else 5.
+export const ratingMax = (f) => (f && Number.isInteger(f.max) && f.max >= 3 && f.max <= 10 ? f.max : RATING_DEFAULT_MAX);
+
+// ---- durations: stored as whole seconds, typed as m:ss, h:mm:ss or plain minutes ----
+// "1:30" -> 90, "1:02:03" -> 3723, "90" -> 5400 (minutes). null when it can't be read.
+export function parseDuration(text) {
+  const t = String(text ?? '').trim();
+  if (!t) return null;
+  if (/^\d+(\.\d+)?$/.test(t)) { const n = Math.round(Number(t) * 60); return Number.isSafeInteger(n) ? n : null; }
+  let m = /^(\d{1,6}):([0-5]\d)$/.exec(t);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  m = /^(\d{1,5}):([0-5]\d):([0-5]\d)$/.exec(t);
+  if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  return null;
+}
+// 90 -> "1:30", 3723 -> "1:02:03". Not a number: ''.
+export function fmtDuration(seconds) {
+  if (seconds === null || seconds === undefined || seconds === '') return '';
+  const n = Math.round(Number(seconds));
+  if (!Number.isFinite(n)) return '';
+  const sign = n < 0 ? '-' : '';
+  const a = Math.abs(n);
+  const h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60), sec = a % 60;
+  const p = (x) => String(x).padStart(2, '0');
+  return h > 0 ? `${sign}${h}:${p(m)}:${p(sec)}` : `${sign}${m}:${p(sec)}`;
+}
+
+// ---- spec features that need OneBase 0.5.0 (lint adds a soft note when minVersion is missing) ----
+// Each predicate takes a validated spec and says whether it uses that feature. Later sections add theirs here.
+export const FEATURES_0_5 = [
+  { name: 'whole numbers', uses: (spec) => needColumns(spec).some((c) => c.whole === true) },
+  { name: 'choice columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'choice') },
+  { name: 'duration columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'duration') },
+  { name: 'star formatting', uses: (spec) => needColumns(spec).some((c) => c.format === 'stars') },
+  { name: 'field controls', uses: (spec) => formFields(spec).some((f) => f && FIELD_CONTROLS.includes(f.control)) },
+];
+function needColumns(spec) { return (spec && Array.isArray(spec.needs) ? spec.needs : []).flatMap((n) => (n && Array.isArray(n.columns) ? n.columns : [])).filter((c) => c && typeof c === 'object'); }
+function formFields(spec) {
+  const out = [];
+  for (const s of screensOf(spec)) for (const b of s.blocks || []) if (b && b.type === 'form' && Array.isArray(b.fields)) out.push(...b.fields);
+  return out;
+}
+// The first form field (on any screen) that edits `key` of `slot`: the edit sheet uses its settings. null when none.
+export function fieldSettings(spec, slot, key) {
+  for (const s of screensOf(spec)) for (const b of s.blocks || []) {
+    if (b && b.type === 'form' && b.slot === slot && Array.isArray(b.fields)) { const f = b.fields.find((x) => x && x.col === key); if (f) return f; }
+  }
+  return null;
+}
 // Need access levels. 'write' adds and changes rows; 'delete' adds, changes and deletes (it includes write).
 export const ACCESS_LEVELS = ['read', 'write', 'delete'];
 const ACCESS_RANK = { read: 0, write: 1, delete: 2 };
@@ -207,6 +270,8 @@ export function scopeOf(spec, b, screenId, enclosing = null) {
 export function kindsFit(want, have) {
   if (want === have) return true;
   if (DATE_KINDS.includes(want) && DATE_KINDS.includes(have)) return true;
+  if (want === 'choice') return have === 'text'; // a choice is stored as plain text
+  if (want === 'duration') return have === 'number'; // a duration is stored as whole seconds
   return want === 'ref' && have === 'number'; // a boolean fits only a boolean column
 }
 
@@ -241,12 +306,25 @@ export function validateSpec(spec) {
     for (const c of n.columns) {
       if (!c || !validIdent(c.key)) { errs.push(`Slot "${n.slot}": each column needs a key.`); continue; }
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
-      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean or ref.`);
+      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean, choice, duration or ref.`);
+      if (c.whole != null && typeof c.whole !== 'boolean') errs.push(`Slot "${n.slot}", column "${c.key}": whole must be true or false.`);
+      else if (c.whole === true && c.kind !== 'number') errs.push(`Slot "${n.slot}", column "${c.key}": whole only applies to a number column.`);
+      if (c.kind === 'choice') {
+        const o = c.options;
+        if (!Array.isArray(o) || o.length < CHOICE_MIN || o.length > CHOICE_MAX) errs.push(`Slot "${n.slot}", column "${c.key}": a choice column needs ${CHOICE_MIN} to ${CHOICE_MAX} options.`);
+        else if (!o.every((x) => typeof x === 'string' && x.trim().length > 0 && [...x].length <= CHOICE_MAX_LEN)) errs.push(`Slot "${n.slot}", column "${c.key}": each choice option must be text of 1 to ${CHOICE_MAX_LEN} characters.`);
+        else if (new Set(o).size !== o.length) errs.push(`Slot "${n.slot}", column "${c.key}": choice options must be unique.`);
+      }
+      if (c.format === 'stars') {
+        if (c.kind !== 'number') errs.push(`Slot "${n.slot}", column "${c.key}": format "stars" needs a number column.`);
+        if (c.max != null && !(Number.isInteger(c.max) && c.max >= 3 && c.max <= 10)) errs.push(`Slot "${n.slot}", column "${c.key}": max must be a whole number from 3 to 10 (the number of stars).`);
+      }
       if (c.optional != null && typeof c.optional !== 'boolean') errs.push(`Slot "${n.slot}", column "${c.key}": optional must be true or false.`);
       // default: a plain value used when "$last" has nothing to copy (0.4.1). Number, text or boolean (0/1) only.
       if (c.default !== undefined) {
-        const okDefault = c.kind === 'number' ? typeof c.default === 'number' && Number.isFinite(c.default)
+        const okDefault = c.kind === 'number' || c.kind === 'duration' ? typeof c.default === 'number' && Number.isFinite(c.default)
           : c.kind === 'text' ? typeof c.default === 'string' && c.default.length <= 200
+          : c.kind === 'choice' ? Array.isArray(c.options) && c.options.includes(c.default)
           : c.kind === 'boolean' ? c.default === 0 || c.default === 1
           : false;
         if (!okDefault) errs.push(`Slot "${n.slot}", column "${c.key}": default must be a plain ${c.kind === 'boolean' ? '0 or 1' : c.kind} value (number, text or boolean columns only).`);
@@ -308,10 +386,11 @@ export function validateSpec(spec) {
     errs.push(`${at}: ${what} goes to unknown screen "${to}".`);
   };
 
-  const colFn = (s, slot, at) => (key, kinds, what) => {
+  // `also`: kinds that are accepted without being named in the message (0.5.0 kinds that act like a listed one).
+  const colFn = (s, slot, at) => (key, kinds, what, also = []) => {
     const c = s.cols[key];
     if (!c) { errs.push(`${at}: ${what} "${key}" is not a column of slot "${slot}".`); return null; }
-    if (kinds && !kinds.includes(c.kind)) errs.push(`${at}: ${what} "${key}" must be ${kinds.join(' or ')}.`);
+    if (kinds && !kinds.includes(c.kind) && !also.includes(c.kind)) errs.push(`${at}: ${what} "${key}" must be ${kinds.join(' or ')}.`);
     return c;
   };
   // where and range: shared by lists, stats, charts and collections.
@@ -332,8 +411,8 @@ export function validateSpec(spec) {
             if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: where value for boolean column "${w.col}" must be 0 or 1.`);
             continue;
           }
-          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && wc.kind === 'text') errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
-          if (wc.kind === 'number' && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for number column "${w.col}" must be a number.`);
+          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && isTextish(wc.kind)) errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
+          if (isNumeric(wc.kind) && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for ${wc.kind} column "${w.col}" must be a number.`);
           if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
           if (DATE_KINDS.includes(wc.kind) && numVal) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
         }
@@ -380,7 +459,7 @@ export function validateSpec(spec) {
     if (tok) {
       if (v === '$group') {
         if (!env.group) errs.push(`${at}: "${key}": $group only works inside a groupTemplate.`);
-        else if (env.group.col.kind === 'ref' || c.kind !== 'text') errs.push(`${at}: "${key}": $group (a ${env.group.col.kind} value) only fits a text column.`);
+        else if (env.group.col.kind === 'ref' || !isTextish(c.kind)) errs.push(`${at}: "${key}": $group (a ${env.group.col.kind} value) only fits a text column.`);
         return;
       }
       const lm = /^\$last\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
@@ -403,7 +482,8 @@ export function validateSpec(spec) {
     }
     if (v === null) return;
     const bad = (what) => errs.push(`${at}: "${key}" must be ${what}.`);
-    if (c.kind === 'number') { if (!(typeof v === 'number' && Number.isFinite(v))) bad('a number'); }
+    if (isNumeric(c.kind)) { if (!(typeof v === 'number' && Number.isFinite(v))) bad('a number'); }
+    else if (c.kind === 'choice') { if (!(typeof v === 'string' && Array.isArray(c.options) && c.options.includes(v))) bad(`one of its options (${(c.options || []).join(', ')})`); }
     else if (c.kind === 'boolean') { if (!(v === 0 || v === 1 || v === true || v === false)) bad('0 or 1'); }
     else if (c.kind === 'date') { if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) bad('a date like 2026-11-28 or $now'); }
     else if (c.kind === 'datetime') { if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(v))) bad('a datetime or $now'); }
@@ -444,7 +524,7 @@ export function validateSpec(spec) {
     if (w.op === 'eq') {
       if (c.kind === 'ref') errs.push(`${at}: when "eq" doesn't apply to ref column "${w.col}".`);
       else if (c.kind === 'boolean') { if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: when value for boolean column "${w.col}" must be 0 or 1.`); }
-      else if (c.kind === 'number') { if (!(typeof w.value === 'number' && Number.isFinite(w.value))) errs.push(`${at}: when value for number column "${w.col}" must be a number.`); }
+      else if (isNumeric(c.kind)) { if (!(typeof w.value === 'number' && Number.isFinite(w.value))) errs.push(`${at}: when value for number column "${w.col}" must be a number.`); }
       else if (typeof w.value !== 'string') errs.push(`${at}: when value must be text.`);
     }
   };
@@ -486,7 +566,7 @@ export function validateSpec(spec) {
       if (n.groupBy != null) {
         gcol = typeof n.groupBy === 'string' ? s.cols[n.groupBy] : null;
         if (!gcol) errs.push(`${at}: groupBy "${n.groupBy}" is not a column of slot "${n.slot}".`);
-        else if (!['text', 'ref'].includes(gcol.kind)) errs.push(`${at}: groupBy column "${n.groupBy}" must be a text or ref column.`);
+        else if (!['text', 'choice', 'ref'].includes(gcol.kind)) errs.push(`${at}: groupBy column "${n.groupBy}" must be a text or ref column.`);
       }
       if (n.groupTemplate != null) {
         if (n.groupBy == null) errs.push(`${at}: groupTemplate needs groupBy.`);
@@ -635,7 +715,7 @@ export function validateSpec(spec) {
       }
     }
     if (b.type === 'filter') {
-      const fc = col(b.col, ['text', 'date', 'datetime'], 'filter column');
+      const fc = col(b.col, ['text', 'date', 'datetime'], 'filter column', ['choice']);
       if (b.periods != null) {
         if (fc && !DATE_KINDS.includes(fc.kind)) errs.push(`${at}: periods only apply to a date or datetime filter column.`);
         else if (!Array.isArray(b.periods) || b.periods.length < 2 || b.periods.length > 5) errs.push(`${at}: periods must list 2 to 5 periods.`);
@@ -645,6 +725,24 @@ export function validateSpec(spec) {
       return;
     }
     checkWhereRange(b, at, col);
+    // A field `control` (0.5.0): stepper, rating or slider, all on a number column.
+    const checkControl = (f, fc, at) => {
+      const where = `${at}: field "${f.col}"`;
+      if (!FIELD_CONTROLS.includes(f.control)) { errs.push(`${where}: control must be one of ${FIELD_CONTROLS.join(', ')}.`); return; }
+      if (!fc) return;
+      if (fc.kind !== 'number') { errs.push(`${where}: a ${f.control} needs a number column, "${f.col}" is ${fc.kind}.`); return; }
+      if (Array.isArray(f.options) && f.options.length) errs.push(`${where}: a ${f.control} can't also have options.`);
+      const num = (v) => typeof v === 'number' && Number.isFinite(v);
+      for (const k of ['min', 'max']) if (f[k] != null && !num(f[k])) errs.push(`${where}: ${k} must be a number.`);
+      if (f.step != null && !(num(f.step) && f.step > 0)) errs.push(`${where}: step must be a number above 0.`);
+      if (num(f.min) && num(f.max) && f.min > f.max) errs.push(`${where}: min is above max.`);
+      if (fc.whole === true && f.step != null && num(f.step) && !Number.isInteger(f.step)) errs.push(`${where}: step must be a whole number for a whole-number column.`);
+      if (f.control === 'rating' && f.max != null && !(Number.isInteger(f.max) && f.max >= 3 && f.max <= 10)) errs.push(`${where}: a rating's max must be a whole number from 3 to 10.`);
+      if (f.control === 'slider') {
+        if (!num(f.min) || !num(f.max)) errs.push(`${where}: a slider needs min and max.`);
+        else if (f.min === f.max) errs.push(`${where}: a slider's min and max must differ.`);
+      }
+    };
     if (b.type === 'form') {
       if (!canWrite(s.need.access)) errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
@@ -654,6 +752,8 @@ export function validateSpec(spec) {
         const fc = col(f.col, null, 'field');
         if (fc && fc.kind === 'ref') errs.push(`${at}: field "${f.col}" is a ref column; it is filled in by scope, never typed.`);
         if (f.options && !Array.isArray(f.options)) errs.push(`${at}: options must be a list.`);
+        if (fc && fc.kind === 'choice' && f.options != null) errs.push(`${at}: field "${f.col}" is a choice column; its options belong on the column, not on the field.`);
+        if (f.control != null) checkControl(f, fc, at);
         if (f.optional != null && typeof f.optional !== 'boolean') errs.push(`${at}: field "optional" must be true or false.`);
         if (f.when != null) {
           const w = f.when;
@@ -672,7 +772,7 @@ export function validateSpec(spec) {
       if (!Array.isArray(b.items) || !b.items.length) { errs.push(`${at}: stats needs items.`); return; }
       for (const it of b.items) {
         if (!it || !AGGS.includes(it.agg)) { errs.push(`${at}: agg must be one of ${AGGS.join(', ')}.`); continue; }
-        if (it.agg !== 'count') col(it.col, ['number'], 'stat column');
+        if (it.agg !== 'count') col(it.col, ['number'], 'stat column', ['duration']);
       }
     }
     if (b.type === 'chart') {
@@ -680,13 +780,13 @@ export function validateSpec(spec) {
       if (b.agg && !AGGS.includes(b.agg)) errs.push(`${at}: agg must be one of ${AGGS.join(', ')}.`);
       // The renderer plots y-less charts only as grouped counts; otherwise y is required.
       const yOptional = !!b.groupBy && b.agg === 'count';
-      if (b.y) col(b.y, ['number'], 'y');
+      if (b.y) col(b.y, ['number'], 'y', ['duration']);
       else if (!yOptional) errs.push(`${at}: chart needs a y number column.`);
-      const xc = col(b.x, ['date', 'datetime', 'text'], 'x');
+      const xc = col(b.x, ['date', 'datetime', 'text'], 'x', ['choice']);
       if (b.groupBy && !['value', 'month'].includes(b.groupBy)) errs.push(`${at}: groupBy must be "value" or "month".`);
       if (b.groupBy === 'month' && xc && !DATE_KINDS.includes(xc.kind)) errs.push(`${at}: groupBy month needs a date x column.`);
       if (b.groupBy && !b.agg) errs.push(`${at}: a grouped chart needs agg.`);
-      if (xc && xc.kind === 'text' && !b.groupBy) errs.push(`${at}: a text x column needs groupBy "value".`);
+      if (xc && isTextish(xc.kind) && !b.groupBy) errs.push(`${at}: a text x column needs groupBy "value".`);
     }
     if (b.type === 'list') {
       if (!b.cols || typeof b.cols !== 'object') { errs.push(`${at}: list needs cols.`); return; }

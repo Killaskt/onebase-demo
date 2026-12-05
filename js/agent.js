@@ -88,7 +88,7 @@ where: up to 3 conditions [{"col","op":"eq"|"ne"|"gt"|"gte"|"lt"|"lte","value"}]
 scope: "open" makes a form/list/stats/collection follow the open flow of the ref's target slot (a form fills the ref in); "row" follows the row a screen was opened for with list "open": on the list's own slot that row, on a child slot (with a ref to it) its children. The slot needs a ref column.
 Cards (set "minVersion":"0.4.1" when you use any of this or a child flow; prefer them to flat lists for anything with parts):
 - {"type":"collection","slot","scope"?:"open"|"row"|"parent","sort","where"?,"range"?,"limit"?:1-50,"empty"?:text,"groupBy"?:column,"groupTemplate"?:card,"template":card|line}  repeats the template per row; scope "parent", inside a template, is the enclosing row's children via the slot's ref. groupBy adds a header per value of a text or ref column; "$group" (in a groupTemplate action's set) is that value.
-- {"type":"card","title"?,"subtitle"?,"value"?,"badge"?,"layout"?:"column"|"row","children":[up to 6 of collection, card, line, toggle, stepper, action]}  a container, also usable alone on a screen. {"type":"line","title"?,"subtitle"?,"value"?,"children":[up to 3 toggle, stepper or action]}  one compact row. Templates nest 3 deep; 60 nodes per screen.
+- {"type":"card","title"?,"subtitle"?,"value"?,"badge"?,"layout"?:"column"|"row","children":[up to 6 of collection, card, line, toggle, stepper, action]}  a container, also usable alone on a screen. {"type":"line","title"?,"subtitle"?,"value"?,"children":[up to 3 toggle, stepper or action]}  one compact row; the limit counts children hidden by when, so for different controls per kind (strength: weight and reps; cardio: minutes and distance) make the template a card holding one line per kind, each line with its own when. Templates nest 3 deep; 60 nodes per screen.
 - {"type":"toggle","col"} flips a boolean of the enclosing row; {"type":"stepper","col","step"?,"min"?,"max"?,"label"?} is -/+ on a number. Both need "write".
 - {"type":"action","label","op":"insert"|"start"|"finish"|"stamp"|"delete","target":slot|"row","set"?:{col:value},"cols"?:[datetimeCols],"style"?,"confirm"?,"when"?}  insert adds a row to slot target from set; start adds a child-flow row (start now, ref the open parent); finish ends the enclosing row (target "row") or a flow slot; stamp writes now into cols; delete of "row" deletes the enclosing row and its children (confirmed, with undo).
 - tokens: title/subtitle/value/badge take "$row.col". In set a ref column takes only "$parent" (the enclosing row), "$open" (that slot's open flow row) or "$row"; other columns take a literal, "$now", "$row.col" or "$last.col" (same column of the newest row of that slot under the same parent, else newest anywhere, else empty; never for refs). Set both refs of a two-ref row.
@@ -379,7 +379,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
     if (hard.length) {
       // A spec that only had soft problems is still better than a failed repair.
       if (!firstHard.length && first.spec) return done(first);
-      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [] };
+      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [], errors: hard, failedSpec: out.spec || null };
     }
     if (!out.brief && first.brief) out.brief = first.brief;
     if (!out.next && first.next) out.next = first.next;

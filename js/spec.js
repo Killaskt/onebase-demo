@@ -506,7 +506,7 @@ export function validateSpec(spec) {
       if (n.children != null && !Array.isArray(n.children)) { errs.push(`${at}: children must be a list.`); return; }
       const kids = n.children || [];
       const max = t === 'card' ? MAX_CARD_CHILDREN : MAX_LINE_CHILDREN;
-      if (kids.length > max) errs.push(`${at}: a ${t} holds at most ${max} children${t === 'line' ? ' (controls and actions only)' : ''}.`);
+      if (kids.length > max) errs.push(`${at}: a ${t} holds at most ${max} children${t === 'line' ? ' (controls and actions only), counting ones hidden by when. For different controls per kind, make the template a card holding one line per kind, each line with its own when' : ''}.`);
       kids.forEach((c, i) => {
         const cat = `${at} › child ${i + 1}`;
         if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type)) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}".`); return; }

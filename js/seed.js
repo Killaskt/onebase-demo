@@ -110,8 +110,8 @@ export const trainingLog = {
   name: 'Training Log',
   icon: '🏋️',
   color: '#2b8a3e',
-  description: 'Log workouts as exercise cards with sets.',
-  minVersion: '0.4.1',
+  description: 'Log workouts as exercise cards with sets, rest timers and volume.',
+  minVersion: '0.5.0',
   needs: [
     { slot: 'workouts', label: 'Workouts', access: 'delete',
       flow: { start: 'started_at', end: 'ended_at', screen: 'active' },
@@ -127,13 +127,14 @@ export const trainingLog = {
         { key: 'name', kind: 'text' },
         { key: 'started_at', kind: 'datetime' },
         { key: 'done_at', kind: 'datetime' },
+        { key: 'rest_at', kind: 'datetime' },
       ] },
     { slot: 'sets', label: 'Sets', access: 'delete',
       columns: [
         { key: 'workout', kind: 'ref', to: 'workouts' },
         { key: 'exercise', kind: 'ref', to: 'exercises' },
         { key: 'weight', kind: 'number', default: 20 },
-        { key: 'reps', kind: 'number', default: 8 },
+        { key: 'reps', kind: 'number', whole: true, default: 8 },
         { key: 'done', kind: 'boolean' },
         { key: 'at', kind: 'datetime' },
       ] },
@@ -150,9 +151,12 @@ export const trainingLog = {
       { type: 'list', slot: 'workouts', title: 'Recent workouts', cols: { title: 'started_at', subtitle: 'notes' }, sort: { col: 'started_at', dir: 'desc' }, limit: 3, open: 'workout_detail' },
     ] },
     { id: 'active', title: 'Workout', blocks: [
+      { type: 'timer', from: 'started_at', label: 'Workout' },
       { type: 'stats', slot: 'sets', scope: 'open', items: [{ label: 'Sets', agg: 'count' }, { label: 'Top weight', agg: 'max', col: 'weight' }] },
       { type: 'collection', slot: 'exercises', scope: 'open', title: 'Exercises', sort: { col: 'started_at', dir: 'asc' },
-        template: { type: 'card', title: '$row.name', badge: '$row.done_at', children: [
+        template: { type: 'card', title: '$row.name', badge: '$row.done_at',
+          subtitle: { calc: 'count', of: 'sets', where: [{ col: 'done', op: 'eq', value: 1 }], label: 'sets done' },
+          value: { calc: 'volume', of: 'sets', a: 'weight', b: 'reps', label: 'volume' }, children: [
           { type: 'collection', slot: 'sets', scope: 'parent', sort: { col: 'at', dir: 'asc' }, empty: 'No sets yet',
             template: { type: 'line', children: [
               { type: 'stepper', col: 'weight', label: 'weight', step: 2.5, min: 0, max: 999 },
@@ -161,6 +165,8 @@ export const trainingLog = {
             ] } },
           { type: 'action', label: '+ Set', op: 'insert', target: 'sets', style: 'secondary',
             set: { workout: '$open', exercise: '$parent', weight: '$last.weight', reps: '$last.reps', done: 0, at: '$now' }, when: { col: 'done_at', op: 'empty' } },
+          { type: 'action', label: 'Rest', op: 'stamp', target: 'row', cols: ['rest_at'], style: 'secondary', when: { col: 'done_at', op: 'empty' } },
+          { type: 'timer', from: 'rest_at', seconds: 90, label: 'Rest', when: { col: 'done_at', op: 'empty' } },
           { type: 'action', label: 'Done', op: 'finish', target: 'row', style: 'secondary', when: { col: 'done_at', op: 'empty' } },
           { type: 'action', label: 'Remove', op: 'delete', target: 'row', style: 'link' },
         ] } },

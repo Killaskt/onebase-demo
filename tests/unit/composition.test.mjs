@@ -36,7 +36,7 @@ describe('backward compatibility', () => {
   test('the Training Log (seed, prompt example, scripted workout) validates and lints clean', () => {
     assert.deepEqual(validateSpec(trainingLog), []);
     assert.deepEqual(lintSpec(trainingLog), []);
-    assert.equal(trainingLog.minVersion, '0.4.1');
+    assert.equal(trainingLog.minVersion, '0.5.0');
   });
   test('the 0.4.0 Workout Cards preview still validates', () => assert.deepEqual(validateSpec(workoutCards), []));
   test('every gallery spec still validates', () => {

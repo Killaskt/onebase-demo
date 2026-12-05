@@ -161,3 +161,94 @@ at most 60 nodes per screen, counting every node at every depth.
   it, reload, and the data matches.
 - All existing tests are updated or removed as the reset allows, and everything passes.
 - Screenshots of an exercise card and of the delete confirm, light and dark, at 390×844.
+
+---
+
+# Phase 1b (agent-facing): build contract
+
+Phase 1a shipped as 0.4.0 (PR #10). Phase 1b ships as **0.4.1**, and it must be backward
+compatible with 0.4.0: every spec that validates on 0.4.0 still validates and renders the same.
+Specs that use the new 1b fields set `"minVersion": "0.4.1"`.
+
+## 9. Nested child flow
+
+- A child slot can declare its own `flow` (`start`, `end`, `screen: null`) when it has a `ref`
+  to a slot that also has a flow. Example: `exercises` with `flow: { start: "started_at",
+  end: "done_at", screen: null }` and `workout` ref → `workouts`.
+- An open child is a row whose `end` is NULL and whose ref points at the open parent. Any
+  number of children can be open at once.
+- `action` ops on a child flow:
+  - `start` with `target: "<child slot>"` inserts a child row with `start` set to `$now`, the
+    ref set to the open parent, plus any `set` values.
+  - `finish` with `target: "row"` sets the child's `end`.
+- Only the top-level flow drives the Resume bar and app resume.
+- Finishing the parent while children are still open asks "N exercises are still open. Finish
+  them too?". Yes finishes them as well (sets `end`); Cancel finishes nothing.
+
+## 10. Two refs on one row
+
+- A slot may have two refs. For example `sets` has `workout` → `workouts` and `exercise` →
+  `exercises`, where `exercises.workout` → `workouts`. Then session-level stats and lists keep
+  `scope: "open"` through `workout`, and cards nest sets through `exercise`.
+- When an `action insert` fills both refs, the renderer checks at write time that
+  `exercise.workout` equals the `workout` being written. If not, the write is refused with a
+  message. The validator checks statically that both ref columns are in `set`, or are filled by
+  scope.
+
+## 11. Tokens `$last` and `$group`
+
+- `$last.col` is the given column of the newest row of the target slot with the same parent
+  (same ref value as the row being inserted). If there is none, it falls back to the newest row
+  of that slot across all parents, then to NULL. A ref column never takes a value from `$last`.
+- `$group` is the value of the enclosing `groupBy` group.
+
+## 12. `groupBy` on `collection`
+
+- `"groupBy": "col"` (a text column, or a ref) renders one header per distinct value. The
+  template repeats inside each group, with the same SQL rules: parameterised and one query.
+- Optional `"groupTemplate"`: a `card` with up to 6 children that wraps each group. Inside it,
+  `$group` is available, so an action can insert a row into that group
+  (`set: { exercise_name: "$group" }`).
+
+## 13. Minimal `when`
+
+- On any node, or on a form field: `"when": { "col": "done_at", "op": "empty" | "notEmpty" }`
+  or `{ "col": "kind", "op": "eq", "value": "strength" }`. `col` is a column of the enclosing
+  row (`$row`). On a form field it is another field's current value.
+- The node is not rendered when the condition is false.
+
+## 14. Agent, catalog, recipes and examples
+
+- `SYSTEM` in `js/agent.js` teaches the 1a and 1b vocabulary compactly, as one short paragraph
+  and a tiny example per piece.
+- Change the worked example (`trainingLog`) to the card style. The no-key scripted workout and
+  the Marketplace Training Log are the same object, so they change with it.
+- Recipes load only the relevant extra examples (workout: cards, child flow, `$last`).
+- Lint:
+  - A logging app with an open flow should show its children as a collection on the flow screen.
+  - A child flow should have a finish or stamp control.
+  - A write collection should have an insert action or a form.
+  - No two primary actions on one card.
+  - Delete paths need `delete` access.
+- Every prompt change gives a new prompt hash. Record it in the PR description and add it to
+  `ops_config.allowed_prompt_hashes` at deploy time (the server is still off).
+- Rebuild the gallery (`js/gallery.js`) after the real-model check, from its output.
+
+## 15. Tests for 1b
+
+- Composition fixtures in `tests/fixtures/composition/` (workout, packing, reading), built from
+  1a+1b pieces. They must pass `validateSpec` and render without errors in e2e.
+- Unit tests:
+  - child flows: open, finish, finishing the parent with open children;
+  - the two-ref agreement check;
+  - `$last` fallbacks;
+  - `groupBy` SQL;
+  - `when`;
+  - lint rules.
+- Backward compatibility: every spec in `js/seed.js` and in `js/gallery.js`, plus the 0.4.0
+  Workout Cards spec, still validates.
+- E2E: the workout fixture end to end. Start workout, start two exercises, + Set copies the
+  last set (`$last`), finish one exercise (its Done hides via `when`), finish the workout with
+  one still open, answer "Finish them too", reload, and check the database.
+- The 4-prompt real-model check (fresh workout, verbatim v4 edit, packing, one old prompt) runs
+  once after merge, when the key is available. It is opt-in and never in CI.

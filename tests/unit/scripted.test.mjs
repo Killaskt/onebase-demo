@@ -32,7 +32,10 @@ describe('scriptedNew', () => {
     const out = scriptedNew('Build me a workout tracker');
     assert.ok(screensOf(out.spec).length >= 3);
     assert.equal(out.spec.blocks, undefined);
-    assert.deepEqual(out.spec.needs.map((n) => n.slot), ['sessions', 'sets']);
+    assert.deepEqual(out.spec.needs.map((n) => n.slot), ['workouts', 'exercises', 'sets']);
+    assert.equal(out.spec.minVersion, '0.4.1');
+    assert.equal(out.spec.needs[1].flow.screen, null);
+    assert.ok(allBlocks(out.spec).some((x) => x.block.type === 'collection'), 'exercise cards');
     assert.equal(out.spec.needs[0].flow.screen, 'active');
     assert.deepEqual(lintSpec(out.spec), []);
     assert.deepEqual(validateSpec(out.spec), []);
@@ -85,7 +88,7 @@ describe('scriptedSuggestions and scriptedEdit', () => {
     const out = scriptedEdit('what does it do', spec).reply;
     assert.match(out, /Training Log has 5 screens: /);
     for (const s of spec.screens) assert.ok(out.includes(s.title), s.title);
-    assert.match(out, /read and write access to "sessions"/);
+    assert.match(out, /read, write and delete access to "workouts"/);
   });
   test('the chart-by edit on a multi-screen spec lands on the home screen', () => {
     const spec = SCRIPTED_NEW.find((x) => x.spec.name === 'Mileage Tracker').spec;

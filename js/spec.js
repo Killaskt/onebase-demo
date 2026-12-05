@@ -59,7 +59,10 @@ export const MAX_BLOCKS_PER_SCREEN = 8;
 // Slice 4 (0.4.0) section 6: collections, templates (card, line), row controls and actions.
 // Only screen-level blocks count toward MAX_BLOCKS_PER_SCREEN; these caps cover everything nested.
 export const SCREEN_NODE_TYPES = [...BLOCK_TYPES, 'collection', 'card', 'action'];
-export const ACTION_OPS = ['insert', 'delete', 'stamp', 'finish'];
+export const ACTION_OPS = ['insert', 'delete', 'stamp', 'finish', 'start'];
+// Slice 4 (0.4.1) phase 1b: tokens $last.col and $group, groupBy on collections, minimal `when`.
+export const WHEN_OPS = ['empty', 'notEmpty', 'eq'];
+export const MIN_VERSION_1B = '0.4.1';
 export const CARD_LAYOUTS = ['column', 'row'];
 export const COLLECTION_SCOPES = ['open', 'row', 'parent'];
 export const SET_REF_TOKENS = ['$parent', '$open', '$row'];
@@ -76,22 +79,42 @@ export function countNodes(node, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 16) return 1;
   let n = 1;
   if (node.template) n += countNodes(node.template, depth + 1);
+  if (node.groupTemplate) n += countNodes(node.groupTemplate, depth + 1);
   if (Array.isArray(node.children)) for (const c of node.children) n += countNodes(c, depth + 1);
   return n;
 }
-// Address of a nested node: "<screen>.<block>" then "/t" into a collection's template or "/<i>" into a child.
-// Returns the node and the slots of the rows enclosing it (one per collection passed through), or null.
+// Address of a nested node: "<screen>.<block>" then "/t" into a collection's template, "/g" into its groupTemplate
+// or "/<i>" into a child. Returns the node and the slots of the rows enclosing it (one per collection passed
+// through "/t"), plus `group`: the collection whose groupTemplate the address passes through, or null.
 export function nodeAt(spec, addr) {
   const [head, ...rest] = String(addr).split('/');
   let node = blockAt(spec, head);
   if (!node) return null;
   const slots = [];
+  let group = null;
   for (const seg of rest) {
     if (node.type === 'collection' && seg === 't' && node.template) { slots.push(node.slot); node = node.template; }
+    else if (node.type === 'collection' && seg === 'g' && node.groupTemplate && node.groupBy) { group = node; node = node.groupTemplate; }
     else if ((node.type === 'card' || node.type === 'line') && /^\d+$/.test(seg) && Array.isArray(node.children) && node.children[Number(seg)]) node = node.children[Number(seg)];
     else return null;
   }
-  return { node, slots };
+  return { node, slots, group };
+}
+
+// ---- section 13: the minimal `when` ({ col, op: empty | notEmpty | eq, value }) ----
+const isEmptyVal = (v) => v === null || v === undefined || v === '';
+// Does `when` hold for the value `v` of its column? `kind` is the column's kind (number, boolean and text compare by value).
+export function whenHolds(when, v, kind) {
+  if (!when || typeof when !== 'object') return true;
+  if (when.op === 'empty') return isEmptyVal(v);
+  if (when.op === 'notEmpty') return !isEmptyVal(v);
+  if (when.op === 'eq') {
+    if (isEmptyVal(v)) return false;
+    if (kind === 'boolean') { const t = v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true'; return t === (when.value === 1 || when.value === true || when.value === '1'); }
+    if (kind === 'number') return Number(v) === Number(when.value);
+    return String(v) === String(when.value);
+  }
+  return true;
 }
 
 // ---- screens (shared contract: validator, renderer, app shell and agent all use these) ----
@@ -122,11 +145,34 @@ export function tabsOf(spec) {
 }
 
 // ---- flows, refs and scope (slice 2) ----
+// A child flow has `screen: null`: it lives inside a parent flow (the slot has a ref to a slot with a flow).
+export const isChildFlow = (need) => !!(need && need.flow && typeof need.flow === 'object' && need.flow.screen == null);
 export const needOf = (spec, slot) => (spec && Array.isArray(spec.needs) ? spec.needs.find((n) => n && n.slot === slot) : null) || null;
 // Slots whose lists open the given screen for a tapped row.
 export function rowSlotsOf(spec, screenId) {
   const out = [];
   for (const { block } of allBlocks(spec)) if (block && block.type === 'list' && block.open === screenId && !out.includes(block.slot)) out.push(block.slot);
+  return out;
+}
+// The ref column through which a child flow slot hangs under its parent flow (the one into a top-level flow if there are two).
+export function flowParentRef(spec, slot) {
+  const need = needOf(spec, slot);
+  if (!need || !Array.isArray(need.columns)) return null;
+  const refs = need.columns.filter((c) => c && c.kind === 'ref' && c.to && needOf(spec, c.to) && needOf(spec, c.to).flow);
+  return refs.find((c) => !isChildFlow(needOf(spec, c.to))) || refs[0] || null;
+}
+// Section 10: pairs of ref columns of one slot where b's target holds a ref (`via`) to a's target: [{ a, b, via }].
+// (sets: workout -> workouts and exercise -> exercises, with exercises.workout -> workouts.)
+export function relatedRefPairs(spec, slot) {
+  const need = needOf(spec, slot);
+  if (!need || !Array.isArray(need.columns)) return [];
+  const refs = need.columns.filter((c) => c && c.kind === 'ref' && c.to && needOf(spec, c.to));
+  const out = [];
+  for (const a of refs) for (const b of refs) {
+    if (a === b) continue;
+    const via = (needOf(spec, b.to).columns || []).find((c) => c && c.kind === 'ref' && c.to === a.to);
+    if (via) out.push({ a: a.key, b: b.key, via: via.key });
+  }
   return out;
 }
 // What a scoped block follows. null when the scope can't be resolved.
@@ -144,7 +190,9 @@ export function scopeOf(spec, b, screenId, enclosing = null) {
     return r ? { mode: 'parent', ref: r.key, parent: enclosing } : null;
   }
   if (b.scope === 'open') {
-    const r = refs.find((c) => { const t = needOf(spec, c.to); return t && t.flow; });
+    // Two refs (section 10): prefer the one into a top-level flow, so "open" follows the workout, not an exercise.
+    const flowRefs = refs.filter((c) => { const t = needOf(spec, c.to); return t && t.flow; });
+    const r = flowRefs.find((c) => !isChildFlow(needOf(spec, c.to))) || flowRefs[0];
     return r ? { mode: 'open', ref: r.key, parent: r.to } : null;
   }
   if (b.scope === 'row') {
@@ -195,6 +243,14 @@ export function validateSpec(spec) {
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
       if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean or ref.`);
       if (c.optional != null && typeof c.optional !== 'boolean') errs.push(`Slot "${n.slot}", column "${c.key}": optional must be true or false.`);
+      // default: a plain value used when "$last" has nothing to copy (0.4.1). Number, text or boolean (0/1) only.
+      if (c.default !== undefined) {
+        const okDefault = c.kind === 'number' ? typeof c.default === 'number' && Number.isFinite(c.default)
+          : c.kind === 'text' ? typeof c.default === 'string' && c.default.length <= 200
+          : c.kind === 'boolean' ? c.default === 0 || c.default === 1
+          : false;
+        if (!okDefault) errs.push(`Slot "${n.slot}", column "${c.key}": default must be a plain ${c.kind === 'boolean' ? '0 or 1' : c.kind} value (number, text or boolean columns only).`);
+      }
       // SQLite column names are case-insensitive, so "miles" and "Miles" collide.
       const lower = c.key.toLowerCase();
       if (seenKeys.has(lower)) errs.push(`Slot "${n.slot}": duplicate column "${c.key}".`);
@@ -238,7 +294,11 @@ export function validateSpec(spec) {
       else if (c.kind !== 'datetime') errs.push(`${at}.${k} "${f[k]}" must be a datetime column.`);
     }
     if (f.start && f.start === f.end) errs.push(`${at}.start and end must be different columns.`);
-    if (typeof f.screen === 'string' && screenIds.has(f.screen)) targets.add(f.screen);
+    if (f.screen == null) {
+      // Section 9: a child flow has no screen of its own; it needs a ref to a slot that has a flow.
+      const parentFlow = Object.values(sl.cols).some((c) => c.kind === 'ref' && slots[c.to] && slots[c.to].need.flow);
+      if (!parentFlow) errs.push(`${at}.screen goes to unknown screen "${f.screen}" (only a child flow, whose slot has a ref to a slot with a flow, may have screen null).`);
+    } else if (typeof f.screen === 'string' && screenIds.has(f.screen)) targets.add(f.screen);
     else errs.push(`${at}.screen goes to unknown screen "${f.screen}".`);
   }
   const target = (at, what, to) => {
@@ -297,6 +357,7 @@ export function validateSpec(spec) {
     if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
     if (!isTokenLike(v)) return;
     if (v === '$now') return;
+    if (v === '$group') { if (!env.group) errs.push(`${at}: ${what} "$group" only works inside a groupTemplate.`); return; }
     const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
     if (!m) { errs.push(`${at}: ${what} "${v}" isn't a known token (use $row.column or $now).`); return; }
     const rs = env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
@@ -306,9 +367,10 @@ export function validateSpec(spec) {
     else if (c.kind === 'ref') errs.push(`${at}: ${what} "${v}" is a ref column; show a text or number column instead.`);
   };
   // One value of an action's `set`, for column `c` of the target slot.
-  const checkSetValue = (at, key, c, v, env) => {
+  const checkSetValue = (at, key, c, v, env, ts) => {
     const tok = isTokenLike(v);
     if (c.kind === 'ref') {
+      if (v === '$group' && env.group && env.group.col.kind === 'ref' && env.group.col.to === c.to) return;
       if (!tok || !SET_REF_TOKENS.includes(v)) { errs.push(`${at}: ref column "${key}" accepts only ${SET_REF_TOKENS.join(', ')}, never a literal.`); return; }
       if (v === '$parent' && !env.rows.includes(c.to)) errs.push(`${at}: "${key}": $parent needs an enclosing row of slot "${c.to}" (put the action inside a collection of "${c.to}").`);
       if (v === '$row' && env.rows[env.rows.length - 1] !== c.to) errs.push(`${at}: "${key}": $row must be a row of slot "${c.to}".`);
@@ -316,6 +378,20 @@ export function validateSpec(spec) {
       return;
     }
     if (tok) {
+      if (v === '$group') {
+        if (!env.group) errs.push(`${at}: "${key}": $group only works inside a groupTemplate.`);
+        else if (env.group.col.kind === 'ref' || c.kind !== 'text') errs.push(`${at}: "${key}": $group (a ${env.group.col.kind} value) only fits a text column.`);
+        return;
+      }
+      const lm = /^\$last\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
+      if (lm || v === '$last') {
+        const lc = lm && ts ? ts.cols[lm[1]] : null;
+        if (!lm) errs.push(`${at}: "${key}": $last needs a column, like $last.weight.`);
+        else if (!lc) errs.push(`${at}: "${key}": "${lm[1]}" is not a column of slot "${ts ? ts.need.slot : '?'}" ($last reads the same slot you insert into).`);
+        else if (lc.kind === 'ref') errs.push(`${at}: "${key}": $last never reads a ref column ("${lm[1]}").`);
+        else if (!(lc.kind === c.kind || (DATE_KINDS.includes(c.kind) && DATE_KINDS.includes(lc.kind)))) errs.push(`${at}: "${key}": "${v}" is not the same kind of value as "${key}".`);
+        return;
+      }
       if (v === '$now') { if (!DATE_KINDS.includes(c.kind)) errs.push(`${at}: "${key}": $now only fits a date or datetime column.`); return; }
       const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
       const rs = m && env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
@@ -337,10 +413,47 @@ export function validateSpec(spec) {
     if (!env.rows.length) { errs.push(`${at}: ${what} needs an enclosing row: put it inside a collection template.`); return null; }
     return slots[env.rows[env.rows.length - 1]] || null;
   };
+  // Section 10: two refs on one row where one target points at the other ("sets": workout -> workouts, exercise -> exercises, and
+  // exercises.workout -> workouts). From minVersion 0.4.1 an action that inserts such a row must fill both. (A spec without
+  // minVersion 0.4.1 keeps its 0.4.0 meaning; the renderer still refuses a write whose two refs disagree.)
+  const needs1b = spec.minVersion != null && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_1B) >= 0;
+  const relatedRefs = (s) => {
+    const refs = Object.values(s.cols).filter((c) => c.kind === 'ref' && slots[c.to]);
+    const out = [];
+    for (const a of refs) for (const b of refs) {
+      if (a === b) continue;
+      if (Object.values(slots[b.to].cols).some((c) => c.kind === 'ref' && c.to === a.to)) out.push({ a: a.key, b: b.key });
+    }
+    return out;
+  };
+  const checkRefPairs = (at, s, keys) => {
+    if (!needs1b) return;
+    for (const p of relatedRefs(s)) {
+      for (const k of [p.a, p.b]) if (!keys.includes(k)) errs.push(`${at}: slot "${s.need.slot}" has two related refs ("${p.a}" and "${p.b}"); set both (${k} is missing).`);
+    }
+  };
+  // Section 13: when = { col, op: empty | notEmpty | eq, value } on a column of the enclosing row.
+  const checkWhen = (w, at, env) => {
+    if (w == null) return;
+    if (typeof w !== 'object' || Array.isArray(w)) { errs.push(`${at}: when needs col and op.`); return; }
+    if (!WHEN_OPS.includes(w.op)) errs.push(`${at}: when op must be one of ${WHEN_OPS.join(', ')}.`);
+    const rs = env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
+    if (!rs) { errs.push(`${at}: when needs an enclosing row: put it inside a collection template.`); return; }
+    const c = rs.cols[w.col];
+    if (!c) { errs.push(`${at}: when column "${w.col}" is not a column of slot "${rs.need.slot}".`); return; }
+    if (w.op === 'eq') {
+      if (c.kind === 'ref') errs.push(`${at}: when "eq" doesn't apply to ref column "${w.col}".`);
+      else if (c.kind === 'boolean') { if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: when value for boolean column "${w.col}" must be 0 or 1.`); }
+      else if (c.kind === 'number') { if (!(typeof w.value === 'number' && Number.isFinite(w.value))) errs.push(`${at}: when value for number column "${w.col}" must be a number.`); }
+      else if (typeof w.value !== 'string') errs.push(`${at}: when value must be text.`);
+    }
+  };
   const checkNode = (n, at, env) => {
     if (!n || typeof n !== 'object' || Array.isArray(n)) { errs.push(`${at}: must be an object with a type.`); return; }
     if (env.level > 16) { errs.push(`${at}: nested too deeply.`); return; }
     const t = n.type;
+    checkWhen(n.when, at, env);
+    if (t !== 'collection' && (n.groupBy != null || n.groupTemplate != null)) errs.push(`${at}: groupBy and groupTemplate only apply to a collection.`);
     if (t === 'collection') {
       const s = slots[n.slot];
       if (!s) { errs.push(`${at}: collection has unknown slot "${n.slot}".`); return; }
@@ -369,8 +482,19 @@ export function validateSpec(spec) {
       }
       if (n.limit != null && !(Number.isInteger(n.limit) && n.limit > 0 && n.limit <= COLLECTION_MAX_LIMIT)) errs.push(`${at}: limit must be 1-${COLLECTION_MAX_LIMIT}.`);
       if (n.empty != null && !(typeof n.empty === 'string' && n.empty.length <= 120)) errs.push(`${at}: empty must be short text.`);
+      let gcol = null;
+      if (n.groupBy != null) {
+        gcol = typeof n.groupBy === 'string' ? s.cols[n.groupBy] : null;
+        if (!gcol) errs.push(`${at}: groupBy "${n.groupBy}" is not a column of slot "${n.slot}".`);
+        else if (!['text', 'ref'].includes(gcol.kind)) errs.push(`${at}: groupBy column "${n.groupBy}" must be a text or ref column.`);
+      }
+      if (n.groupTemplate != null) {
+        if (n.groupBy == null) errs.push(`${at}: groupTemplate needs groupBy.`);
+        else if (!n.groupTemplate || typeof n.groupTemplate !== 'object' || n.groupTemplate.type !== 'card') errs.push(`${at}: groupTemplate must be a card.`);
+      }
       if (!n.template || typeof n.template !== 'object' || !['card', 'line'].includes(n.template.type)) { errs.push(`${at}: a collection needs a template that is a card or a line.`); return; }
       checkNode(n.template, `${at} › template`, { ...env, rows: [...env.rows, n.slot], level: env.level + 1 });
+      if (gcol && n.groupTemplate && n.groupTemplate.type === 'card') checkNode(n.groupTemplate, `${at} › groupTemplate`, { ...env, group: { slot: n.slot, col: gcol }, level: env.level + 1 });
       return;
     }
     if (t === 'card' || t === 'line') {
@@ -419,8 +543,25 @@ export function validateSpec(spec) {
         if (n.set != null && (typeof n.set !== 'object' || Array.isArray(n.set))) { errs.push(`${at}: set must be an object of column values.`); return; }
         for (const [k, v] of Object.entries(n.set || {})) {
           if (!s.cols[k]) errs.push(`${at}: set "${k}" is not a column of slot "${n.target}".`);
-          else checkSetValue(at, k, s.cols[k], v, env);
+          else checkSetValue(at, k, s.cols[k], v, env, s);
         }
+        checkRefPairs(at, s, Object.keys(n.set || {}));
+        return;
+      }
+      if (n.op === 'start') {
+        const s = typeof n.target === 'string' ? slots[n.target] : null;
+        if (!s) { errs.push(`${at}: start target "${n.target}" is not a slot of this interface.`); return; }
+        const f = s.need.flow;
+        if (!f || f.screen != null) { errs.push(`${at}: start needs a child flow slot (a flow with screen null); "${n.target}" is not one. Use a button to start a top-level flow.`); return; }
+        if (!canWrite(s.need.access)) errs.push(`${at}: start needs write access on slot "${n.target}".`);
+        const parentRef = Object.values(s.cols).find((c) => c.kind === 'ref' && slots[c.to] && slots[c.to].need.flow);
+        if (n.set != null && (typeof n.set !== 'object' || Array.isArray(n.set))) { errs.push(`${at}: set must be an object of column values.`); return; }
+        for (const [k, v] of Object.entries(n.set || {})) {
+          if (!s.cols[k]) errs.push(`${at}: set "${k}" is not a column of slot "${n.target}".`);
+          else if (k === f.start || k === f.end || (parentRef && k === parentRef.key)) errs.push(`${at}: start fills "${k}" itself; leave it out of set.`);
+          else checkSetValue(at, k, s.cols[k], v, env, s);
+        }
+        checkRefPairs(at, s, [...Object.keys(n.set || {}), ...(parentRef ? [parentRef.key] : [])]);
         return;
       }
       if (n.op === 'finish' && n.target !== 'row') {
@@ -428,6 +569,7 @@ export function validateSpec(spec) {
         if (!fs) errs.push(`${at}: finish target must be "row" or a slot with a flow, "${n.target}" is unknown.`);
         else {
           if (!fs.need.flow) errs.push(`${at}: slot "${n.target}" has no flow to finish.`);
+          else if (fs.need.flow.screen == null) errs.push(`${at}: "${n.target}" is a child flow; finish it with target "row" inside its card.`);
           if (!canWrite(fs.need.access)) errs.push(`${at}: finish needs write access on slot "${n.target}".`);
         }
         return;
@@ -459,6 +601,7 @@ export function validateSpec(spec) {
     if (b && ['line', 'toggle', 'stepper'].includes(b.type)) { errs.push(`${at}: ${b.type} only works inside a card or a collection template.`); return; }
     if (b && ['collection', 'card', 'action'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
     if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}.`); return; }
+    if (b.when != null) errs.push(`${at}: when needs an enclosing row (it works inside card and collection templates, and on form fields).`);
     if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
     if (b.open != null && b.type !== 'list') errs.push(`${at}: open only applies to a list.`);
     if (b.edit != null && b.type !== 'list') errs.push(`${at}: edit only applies to a list.`);
@@ -473,6 +616,7 @@ export function validateSpec(spec) {
         if (!fs) errs.push(`${at}: button action needs a slot with a flow, "${b.slot}" is unknown.`);
         else {
           if (!fs.need.flow) errs.push(`${at}: slot "${b.slot}" has no flow to ${b.action}.`);
+          else if (fs.need.flow.screen == null) errs.push(`${at}: slot "${b.slot}" is a child flow; use an action (start / finish) instead of a button.`);
           if (!canWrite(fs.need.access)) errs.push(`${at}: a button action needs write access on slot "${b.slot}".`);
         }
       } else target(at, 'button "to"', b.to);
@@ -511,6 +655,17 @@ export function validateSpec(spec) {
         if (fc && fc.kind === 'ref') errs.push(`${at}: field "${f.col}" is a ref column; it is filled in by scope, never typed.`);
         if (f.options && !Array.isArray(f.options)) errs.push(`${at}: options must be a list.`);
         if (f.optional != null && typeof f.optional !== 'boolean') errs.push(`${at}: field "optional" must be true or false.`);
+        if (f.when != null) {
+          const w = f.when;
+          if (typeof w !== 'object' || Array.isArray(w)) errs.push(`${at}: field "${f.col}": when needs col and op.`);
+          else {
+            if (!WHEN_OPS.includes(w.op)) errs.push(`${at}: field "${f.col}": when op must be one of ${WHEN_OPS.join(', ')}.`);
+            const other = b.fields.find((x) => x && x !== f && x.col === w.col);
+            if (w.col === f.col) errs.push(`${at}: field "${f.col}": when can't look at itself.`);
+            else if (!other) errs.push(`${at}: field "${f.col}": when column "${w.col}" must be another field of this form.`);
+            else if (w.op === 'eq' && !(typeof w.value === 'string' || (typeof w.value === 'number' && Number.isFinite(w.value)))) errs.push(`${at}: field "${f.col}": when value must be text or a number.`);
+          }
+        }
       }
     }
     if (b.type === 'stats') {

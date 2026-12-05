@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { getKey, setKey, askModel } from '../../js/agent.js';
 import { validateSpec } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
+import { trainingLog } from '../../js/seed.js';
 
 const KEY_STORE = 'onebase.apiKey';
 const FAKE = 'sk-ant-test-0000';
@@ -102,8 +103,18 @@ describe('system prompt', () => {
     const sys = calls[0].body.system;
     for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>', 'link buttons on home']) assert.ok(sys.includes(word), word);
     assert.match(sys, /3 or more top-level destinations/);
-    assert.ok(sys.length < 11800, `system prompt is ${sys.length} chars`);
+    assert.ok(sys.length < 15200, `system prompt is ${sys.length} chars`);
     assert.doesNotMatch(sys, /tab bars? (is|are) not|cannot (filter|edit)/i);
+  });
+  test('teaches the 1a and 1b card vocabulary and the session design rule', async () => {
+    mockFetch(textReply('Sure.'));
+    await ask();
+    const sys = calls[0].body.system;
+    for (const word of ['"collection"', '"card"', '"line"', '"toggle"', '"stepper"', '"action"', '"boolean"', '"delete"', '$row', '$parent', '$open', '$now', '$last', '$group', '"groupBy"', '"groupTemplate"', '"when"', '"minVersion"', 'child', 'two refs']) assert.ok(sys.includes(word), word);
+    assert.match(sys, /hidden by when once finished/);
+    assert.match(sys, /No flat list plus form where cards fit/);
+    assert.match(sys, /what is stopping it/);
+    assert.doesNotMatch(sys, /Things with parts get parent and child slots\.\s*Never say/);
   });
   test('its worked example is a valid spec', async () => {
     mockFetch(textReply('Sure.'));
@@ -114,11 +125,15 @@ describe('system prompt', () => {
 });
 
 describe('system prompt example', () => {
-  test('is the sessions-based Training Log and lints clean', async () => {
+  test('is the card-style Training Log and lints clean', async () => {
     mockFetch(textReply('Sure.'));
     await ask();
     const m = /```json\n([\s\S]*?)\n```/.exec(calls[0].body.system);
-    assert.deepEqual(lintSpec(JSON.parse(m[1])), []);
+    const spec = JSON.parse(m[1]);
+    assert.deepEqual(lintSpec(spec), []);
+    assert.deepEqual(spec, JSON.parse(JSON.stringify(trainingLog)));
+    assert.equal(spec.minVersion, '0.4.1');
+    assert.deepEqual(spec.needs.map((n) => n.slot), ['workouts', 'exercises', 'sets']);
   });
 });
 

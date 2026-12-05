@@ -795,3 +795,24 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .stepper.compact .step-unit { font-family: inherit; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); margin-top: 1px; }
 .tline .item-main:empty { display: none; }
 .tline:has(.item-main:empty) .tline-ctl { margin-left: auto; }
+
+/* ---- 0.4.1 (phase 1b): finished cards, groups, form fields with `when` ---- */
+[data-when][hidden] { display: none !important; }
+/* A card whose badge is set is settled: a finished exercise. Calmer surface, a check before its time, quieter body. */
+.tcard.has-badge { background: color-mix(in srgb, var(--ok) 5%, var(--sunk)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 18%, var(--line)); }
+.tcard.has-badge .tcard-title { color: var(--ink-2); }
+.tcard.has-badge .tbadge::before { content: "✓ "; }
+.tcard.has-badge .tcard-head { padding-bottom: 8px; min-height: 44px; }
+.tcard.has-badge .tcard-body > .coll.nested { opacity: 0.8; }
+.tcard.has-badge .tacts { border-top: 0; padding-top: 0; }
+.tgroup { display: flex; flex-direction: column; gap: 6px; }
+.tgroup-h { margin: 0 0 0 2px; color: var(--muted); }
+.tgroup-rows { display: flex; flex-direction: column; }
+.tgroup-rows.rows-card { gap: 10px; }
+.tgroup-rows.rows-line { background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+.tcard > .tgroup-rows.rows-line { background: none; box-shadow: none; border-radius: 0; border-top: 0.5px solid var(--line); }
+.tcard > .tgroup-rows.rows-card { padding: 0 14px 12px; }
+/* A line with only controls spreads them across the width: left edge on the card's text, the check on the right edge. */
+.tline:has(.item-main:empty) .tline-ctl { margin-left: 0; flex: 1; justify-content: space-between; }
+/* A row-layout card already pads its body; its action row must not pad twice. */
+.tcard.layout-row > .tcard-body > .tacts { padding-left: 0; padding-right: 0; padding-bottom: 0; border-top: 0; }

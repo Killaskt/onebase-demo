@@ -1,24 +1,31 @@
 // Opt-in evaluation: generate each vague prompt with the real model, validate and lint it,
 // save the spec and print a scorecard. Costs a few cents per prompt.
 //   ANTHROPIC_API_KEY=sk-ant-... npm run eval
-// Skipped without a key, and never runs when CI is set.
+//   EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/run.mjs --subset   (through the free server; no local key)
+// Skipped without a key or EVAL_SERVER, and never runs when CI is set.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setKey, askModel } from '../../js/agent.js';
 import { validateSpec, screensOf, allBlocks } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
-import { PROMPTS } from './prompts.mjs';
+import { PROMPTS, SUBSET } from './prompts.mjs';
+import { AI_SERVER } from '../../js/ai-config.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out'), log = console.log } = {}) {
   mkdirSync(outDir, { recursive: true });
   const rows = [];
-  for (const { slug, prompt } of prompts) {
+  const specs = {};
+  for (const { slug, prompt, edit, base } of prompts) {
     const row = { slug, prompt, screens: 0, flow: false, ref: false, lint: 0, valid: false, tabs: false, filter: false, range: false, edit: false, gaps: 0, note: '' };
     try {
-      const out = await askModel({ chat: [{ role: 'user', text: prompt }], schema: [] });
+      // An edit prompt changes the spec built by its base prompt.
+      const currentSpec = edit ? specs[base] : undefined;
+      if (edit && !currentSpec) throw new Error(`no spec from ${base} to edit`);
+      const out = await askModel({ chat: [{ role: 'user', text: prompt }], schema: [], ...(currentSpec ? { currentSpec } : {}) });
+      if (out.spec) specs[slug] = out.spec;
       row.gaps = (out.gaps || []).length;
       if (!out.spec) row.note = out.reply.slice(0, 80);
       else {
@@ -54,9 +61,17 @@ export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.env.CI) console.log('eval: CI is set, skipping.');
-  else if (!process.env.ANTHROPIC_API_KEY) console.log('eval: ANTHROPIC_API_KEY is not set, skipping.');
+  else if (process.env.EVAL_SERVER) {
+    // Through the free server, as the app would call it: no local key, the app's origin header.
+    globalThis.__obAiConfig = { endpoint: AI_SERVER.endpoint };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url, init = {}) => (String(url) === AI_SERVER.endpoint
+      ? realFetch(url, { ...init, headers: { ...(init.headers || {}), origin: 'https://killaskt.github.io' } })
+      : realFetch(url, init));
+    await runEval(process.argv.includes('--subset') ? { prompts: SUBSET } : {});
+  } else if (!process.env.ANTHROPIC_API_KEY) console.log('eval: ANTHROPIC_API_KEY is not set, skipping.');
   else {
     setKey(process.env.ANTHROPIC_API_KEY);
-    await runEval();
+    await runEval(process.argv.includes('--subset') ? { prompts: SUBSET } : {});
   }
 }

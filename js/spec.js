@@ -53,6 +53,9 @@ export const FEATURES_0_5 = [
   { name: 'duration columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'duration') },
   { name: 'star formatting', uses: (spec) => needColumns(spec).some((c) => c.format === 'stars') },
   { name: 'field controls', uses: (spec) => formFields(spec).some((f) => f && FIELD_CONTROLS.includes(f.control)) },
+  { name: 'calc values', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (['title', 'subtitle', 'value', 'badge'].some((k) => isCalcObj(n[k])) || (n.type === 'stats' && Array.isArray(n.items) && n.items.some((i) => i && i.calc !== undefined)) || (n.type === 'progress' && isCalcObj(n.value))) r = true; }); return r; } },
+  { name: 'timers', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'timer') r = true; }); return r; } },
+  { name: 'progress bars', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'progress') r = true; }); return r; } },
 ];
 function needColumns(spec) { return (spec && Array.isArray(spec.needs) ? spec.needs : []).flatMap((n) => (n && Array.isArray(n.columns) ? n.columns : [])).filter((c) => c && typeof c === 'object'); }
 function formFields(spec) {
@@ -121,7 +124,33 @@ export const MAX_SCREENS = 8;
 export const MAX_BLOCKS_PER_SCREEN = 8;
 // Slice 4 (0.4.0) section 6: collections, templates (card, line), row controls and actions.
 // Only screen-level blocks count toward MAX_BLOCKS_PER_SCREEN; these caps cover everything nested.
-export const SCREEN_NODE_TYPES = [...BLOCK_TYPES, 'collection', 'card', 'action'];
+export const SCREEN_NODE_TYPES = [...BLOCK_TYPES, 'collection', 'card', 'action', 'timer', 'progress'];
+// Phase 2a (0.5.0) section B: calc values, timers, progress bars.
+export const CALCS = ['count', 'sum', 'avg', 'min', 'max', 'latest', 'volume', 'product', 'diff', 'elapsed', 'streak', 'days_since'];
+export const ROLLUP_CALCS = ['count', 'sum', 'avg', 'min', 'max', 'latest', 'volume'];
+export const ROW_CALCS = ['product', 'diff', 'elapsed'];
+export const DAY_CALCS = ['streak', 'days_since'];
+export const TIMER_MAX_SECONDS = 86400;
+export const TIMER_LABEL_MAX = 40;
+export const CALC_LABEL_MAX = 16;
+export const CALC_UNIT_MAX = 8;
+// Every node of a spec (blocks, templates, group templates, children), depth first.
+export function walkNodes(spec, fn) {
+  const go = (n, depth) => {
+    if (!n || typeof n !== 'object' || depth > 16) return;
+    fn(n);
+    if (n.template) go(n.template, depth + 1);
+    if (n.groupTemplate) go(n.groupTemplate, depth + 1);
+    if (Array.isArray(n.children)) for (const c of n.children) go(c, depth + 1);
+  };
+  for (const sc of screensOf(spec)) for (const b of (sc && sc.blocks) || []) go(b, 0);
+}
+const isCalcObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && v.calc !== undefined;
+// The ref columns of slot `of` that point at `enclosing`. A rollup calc needs exactly one.
+export function refsTo(spec, of, enclosing) {
+  const need = needOf(spec, of);
+  return need && Array.isArray(need.columns) ? need.columns.filter((c) => c && c.kind === 'ref' && c.to === enclosing) : [];
+}
 export const ACTION_OPS = ['insert', 'delete', 'stamp', 'finish', 'start'];
 // Slice 4 (0.4.1) phase 1b: tokens $last.col and $group, groupBy on collections, minimal `when`.
 export const WHEN_OPS = ['empty', 'notEmpty', 'eq'];
@@ -430,8 +459,56 @@ export function validateSpec(spec) {
   // ---- section 6: collections, templates, row controls and actions ----
   // env: { screenId, rows: [slots of the enclosing rows, outermost first], tdepth: templates around this node, level }
   const CHILD_TYPES = { card: ['collection', 'card', 'line', 'toggle', 'stepper', 'action'], line: ['toggle', 'stepper', 'action'] };
+  const CHILD_ALSO = { card: ['timer', 'progress'], line: ['timer'] }; // 0.5.0 (kept out of the message list so older wording still matches)
+  // A calc value (0.5.0 section B1): rollups over child rows, row derives, streak and days_since.
+  const checkCalc = (c, what, at, env, o = {}) => {
+    const w = `${at}: ${what} calc`;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) { errs.push(`${w} must be an object.`); return; }
+    if (!CALCS.includes(c.calc)) { errs.push(`${w} must be one of ${CALCS.join(', ')}.`); return; }
+    if (o.stats && !DAY_CALCS.includes(c.calc)) { errs.push(`${at}: a stats item calc must be streak or days_since (use agg for the rest).`); return; }
+    if (!o.stats && c.label != null && !(typeof c.label === 'string' && c.label.length >= 1 && [...c.label].length <= CALC_LABEL_MAX)) errs.push(`${w}: label must be text of 1 to ${CALC_LABEL_MAX} characters.`);
+    if (c.unit != null && !(typeof c.unit === 'string' && c.unit.length >= 1 && [...c.unit].length <= CALC_UNIT_MAX)) errs.push(`${w}: unit must be text of 1 to ${CALC_UNIT_MAX} characters.`);
+    let nested = false;
+    for (const k of ['of', 'col', 'a', 'b', 'from', 'to']) {
+      if (c[k] == null) continue;
+      if (typeof c[k] === 'object') { errs.push(`${w}: a calc can't be nested inside a calc ("${k}").`); nested = true; }
+      else if (typeof c[k] !== 'string') { errs.push(`${w}: "${k}" must be a column or slot name.`); nested = true; }
+    }
+    if (nested) return;
+    const NUM = ['number']; const NUM_ALSO = ['duration'];
+    if (ROW_CALCS.includes(c.calc)) {
+      const rs = env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
+      if (!rs) { errs.push(`${w} "${c.calc}" needs an enclosing row: put it inside a collection template.`); return; }
+      const col = colFn(rs, rs.need.slot, w);
+      if (c.calc === 'elapsed') {
+        col(c.from, DATE_KINDS, 'from');
+        if (c.to != null) col(c.to, DATE_KINDS, 'to');
+      } else {
+        col(c.a, NUM, 'a', NUM_ALSO);
+        col(c.b, NUM, 'b', NUM_ALSO);
+      }
+      return;
+    }
+    const os = typeof c.of === 'string' ? slots[c.of] : null;
+    if (!os) { errs.push(`${w} "${c.calc}": "of" must name a slot of this interface (got "${c.of}").`); return; }
+    const col = colFn(os, c.of, w);
+    if (DAY_CALCS.includes(c.calc)) col(c.col, DATE_KINDS, 'col');
+    else {
+      if (c.calc === 'volume') { col(c.a, NUM, 'a', NUM_ALSO); col(c.b, NUM, 'b', NUM_ALSO); }
+      else if (c.calc === 'latest') { const lc = col(c.col, null, 'col'); if (lc && lc.kind === 'ref') errs.push(`${w}: "latest" can't read ref column "${c.col}".`); }
+      else if (c.calc !== 'count') col(c.col, NUM, 'col', NUM_ALSO);
+      // A rollup inside a row reads that row's children: exactly one ref column of `of` points at the enclosing slot.
+      if (env.rows.length) {
+        const enc = env.rows[env.rows.length - 1];
+        const n = Object.values(os.cols).filter((x) => x.kind === 'ref' && x.to === enc).length;
+        if (n !== 1) errs.push(`${w} "${c.calc}": slot "${c.of}" needs exactly one ref column pointing at the enclosing row's slot "${enc}" (it has ${n}).`);
+      }
+    }
+    checkWhereRange({ where: c.where, range: c.range }, w, col);
+  };
   const checkText = (v, what, at, env) => {
     if (v == null) return;
+    if (isCalcObj(v)) { checkCalc(v, what, at, env); return; }
     if (typeof v !== 'string') { errs.push(`${at}: ${what} must be text or a token.`); return; }
     if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
     if (!isTokenLike(v)) return;
@@ -589,9 +666,53 @@ export function validateSpec(spec) {
       if (kids.length > max) errs.push(`${at}: a ${t} holds at most ${max} children${t === 'line' ? ' (controls and actions only), counting ones hidden by when. For different controls per kind, make the template a card holding one line per kind, each line with its own when' : ''}.`);
       kids.forEach((c, i) => {
         const cat = `${at} › child ${i + 1}`;
-        if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type)) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}".`); return; }
+        if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type) && !CHILD_ALSO[t].includes(c.type)) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}" (also ${CHILD_ALSO[t].join(', ')}).`); return; }
         checkNode(c, cat, { ...env, tdepth: env.tdepth + 1, level: env.level + 1 });
       });
+      return;
+    }
+    if (t === 'timer' || t === 'progress') {
+      // The row it reads: the enclosing template row, else (a timer on a flow screen) the open flow row.
+      const flowRow = () => {
+        if (env.rows.length) return slots[env.rows[env.rows.length - 1]] || null;
+        if (n.slot != null) {
+          const ns = typeof n.slot === 'string' ? slots[n.slot] : null;
+          if (!ns) errs.push(`${at}: ${t} slot "${n.slot}" is not a slot of this interface.`);
+          else if (!ns.need.flow) errs.push(`${at}: ${t} slot "${n.slot}" has no flow.`);
+          return ns && ns.need.flow ? ns : null;
+        }
+        const hit = Object.values(slots).find((x) => x.need.flow && x.need.flow.screen === env.screenId);
+        if (!hit) errs.push(`${at}: a ${t} outside a collection template needs the open flow row: put it on the screen of a flow, or name its flow slot with "slot".`);
+        return hit || null;
+      };
+      if (n.label != null && !(typeof n.label === 'string' && n.label.length <= TIMER_LABEL_MAX)) errs.push(`${at}: label must be short text (${TIMER_LABEL_MAX} characters at most).`);
+      if (t === 'timer') {
+        const rs = flowRow();
+        if (n.from == null || typeof n.from !== 'string') errs.push(`${at}: a timer needs "from": a datetime column.`);
+        else if (rs) {
+          const c = rs.cols[n.from];
+          if (!c) errs.push(`${at}: timer from "${n.from}" is not a column of slot "${rs.need.slot}".`);
+          else if (c.kind !== 'datetime') errs.push(`${at}: timer from "${n.from}" must be a datetime column.`);
+        }
+        if (n.seconds != null && !(Number.isInteger(n.seconds) && n.seconds >= 1 && n.seconds <= TIMER_MAX_SECONDS)) errs.push(`${at}: seconds must be a whole number from 1 to ${TIMER_MAX_SECONDS}.`);
+        return;
+      }
+      const rs = env.rows.length ? slots[env.rows[env.rows.length - 1]] : null;
+      const numCol = (key, what) => {
+        const k = typeof key === 'string' ? key.replace(/^\$row\./, '') : key;
+        if (!rs) { errs.push(`${at}: progress ${what} "${key}" is a column and needs an enclosing row (use a calc, or put the progress inside a collection template).`); return; }
+        const c = rs.cols[k];
+        if (!c) errs.push(`${at}: progress ${what} "${key}" is not a column of slot "${rs.need.slot}".`);
+        else if (!isNumeric(c.kind)) errs.push(`${at}: progress ${what} "${key}" must be a number column.`);
+      };
+      if (n.value == null) errs.push(`${at}: progress needs a value (a number column or a calc).`);
+      else if (isCalcObj(n.value)) checkCalc(n.value, 'value', at, env);
+      else if (typeof n.value === 'string') numCol(n.value, 'value');
+      else errs.push(`${at}: progress value must be a column or a calc.`);
+      if (n.goal == null) errs.push(`${at}: progress needs a goal (a number or a number column).`);
+      else if (typeof n.goal === 'number') { if (!(Number.isFinite(n.goal) && n.goal > 0)) errs.push(`${at}: progress goal must be a number above 0.`); }
+      else if (typeof n.goal === 'string') numCol(n.goal, 'goal');
+      else errs.push(`${at}: progress goal must be a number or a column.`);
       return;
     }
     if (t === 'toggle' || t === 'stepper') {
@@ -673,13 +794,13 @@ export function validateSpec(spec) {
       }
       return;
     }
-    errs.push(`${at}: type must be one of collection, card, line, toggle, stepper, action here.`);
+    errs.push(`${at}: type must be one of collection, card, line, toggle, stepper, action, timer, progress here.`);
   };
 
 
   const checkBlock = (b, at, screenId) => {
     if (b && ['line', 'toggle', 'stepper'].includes(b.type)) { errs.push(`${at}: ${b.type} only works inside a card or a collection template.`); return; }
-    if (b && ['collection', 'card', 'action'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
+    if (b && ['collection', 'card', 'action', 'timer', 'progress'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
     if (!b || !BLOCK_TYPES.includes(b.type)) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}.`); return; }
     if (b.when != null) errs.push(`${at}: when needs an enclosing row (it works inside card and collection templates, and on form fields).`);
     if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
@@ -771,6 +892,11 @@ export function validateSpec(spec) {
     if (b.type === 'stats') {
       if (!Array.isArray(b.items) || !b.items.length) { errs.push(`${at}: stats needs items.`); return; }
       for (const it of b.items) {
+        if (it && it.calc !== undefined) {
+          if (it.agg != null) errs.push(`${at}: a stats item has either agg or calc, not both.`);
+          checkCalc(it, 'item', at, { rows: [] }, { stats: true });
+          continue;
+        }
         if (!it || !AGGS.includes(it.agg)) { errs.push(`${at}: agg must be one of ${AGGS.join(', ')}.`); continue; }
         if (it.agg !== 'count') col(it.col, ['number'], 'stat column', ['duration']);
       }

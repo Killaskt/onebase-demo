@@ -862,3 +862,28 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .form:not(.log-form) .stepper input.step-input, .sheet.edit .stepper input.step-input {
   flex: 1; min-width: 64px; height: 44px; padding: 0 6px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-md); text-align: center;
 }
+
+/* ---- phase 2a section B: calc badge, timers, progress bars ---- */
+.tbadge.calc { background: var(--sunk); color: var(--ink); font-size: 12px; }
+.ttimer { display: flex; align-items: baseline; gap: 10px; min-height: 44px; padding: 6px 0; }
+.ttimer-label { font-size: 13px; line-height: 18px; color: var(--muted); font-weight: 500; }
+.ttimer-val { font-size: 28px; line-height: 34px; font-weight: 400; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.ttimer.idle .ttimer-val { color: var(--faint); }
+.ttimer.done .ttimer-val { color: var(--ok); }
+.ttimer.done .ttimer-val::after { content: " ✓"; font-size: 18px; }
+.block > .ttimer { background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line); padding: 10px 14px; }
+.ttimer-live { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.tprog { display: flex; flex-direction: column; gap: 6px; min-height: 44px; justify-content: center; }
+.tprog-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.tprog-label { font-size: 13px; line-height: 18px; color: var(--muted); font-weight: 500; }
+.tprog-text { font-size: 15px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.tprog-track { height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; }
+.tprog-fill { display: block; height: 100%; border-radius: 4px; background: var(--ink); }
+.tprog.met .tprog-fill { background: var(--ok); }
+.block > .tprog { background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line); padding: 12px 14px; }
+@media (prefers-reduced-motion: no-preference) { .tprog-fill { transition: width 0.3s ease; } }
+
+.calc-wrap { display: inline-flex; flex-direction: column; align-items: inherit; }
+.calc-cap { font-family: var(--sans, inherit); font-size: 11px; line-height: 14px; font-weight: 500; color: var(--faint); letter-spacing: 0.02em; }
+.calc-unit { font-size: 0.8em; color: var(--muted); }
+.tcard-value .calc-wrap { align-items: flex-end; }

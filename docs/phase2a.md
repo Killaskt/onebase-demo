@@ -92,6 +92,9 @@ Anywhere a card/line `title`, `subtitle`, `value` or `badge` takes a column or t
   `of` (by `col`, local date). `days_since` = whole days since the newest row's `col` (empty when none).
   Neither needs an enclosing row; both are also allowed as `stats` items: `{ "label": "Streak", "calc":
   "streak", "of": "workouts", "col": "started_at" }`.
+- Any calc object may carry `"label"` (1-16 characters) and `"unit"` (1-8). In title, subtitle and value the result shows as
+  "<number> <unit>" with the label as a small caption under it. A badge shows the number only; with a label it gets
+  `role="img"`, `aria-label="<label>: <n>"` and a `title`. (Stats items keep their own `label` as the caption.)
 - One parameterised query per calc per render of a collection level (batch by parent id, like the
   collection per-parent limit), never one query per row per calc where avoidable.
 - Validation: `of` must be a slot in `needs`; columns must exist and be numbers (dates for elapsed/streak/
@@ -112,6 +115,24 @@ Allowed in cards and lines, and as a screen block.
 `{ "type": "progress", "label": "Weekly goal", "value": <column|calc>, "goal": 3 }` (goal: number literal
 or a column). A bar with "value / goal", capped visually at 100%, `role="progressbar"` with aria values.
 Allowed in cards and as a screen block (where `value` may be a stats-style calc).
+
+### B. As built (0.5.0)
+- `js/timers.js` (new, in `sw.js` FILES) holds the pure timer maths; the renderer draws a timer's first state with it and the
+  app's one 1 s interval updates `[data-timer]` text in place with the same functions. The interval starts after a render that
+  puts a timer on screen and stops itself when none is left. Elapsed calcs without an end (`elapsed` with no `to`, or an empty
+  `to` column) are drawn as live count-up timers.
+- Countdown precision: a `stamp` action on a column that a countdown reads (`timer` with `seconds`) writes `YYYY-MM-DDTHH:MM:SS`
+  (every other stamp stays minute precision), so a rest timer does not lose up to a minute. Count-ups from a flow's start are minute
+  precision (the stored start has no seconds).
+- Buzz-once memory is per page (a re-render of a finished countdown does not buzz again). The wake lock is requested while a
+  countdown runs and the page is visible, released otherwise; errors are ignored.
+- A timer outside a template row reads the open row of the flow slot whose `flow.screen` is the current screen (or the flow slot
+  named by an optional `slot`); with nothing open it draws nothing. Use `when` to hide a timer on a finished row.
+- Calc outside an enclosing row: rollups (count/sum/avg/min/max/latest/volume) then run over the whole slot (with `where`/`range`),
+  which lets a screen-level `progress` use them; streak/days_since never need a row. Inside a row, `of` must have exactly one ref
+  to the enclosing slot. A calc badge is drawn as a plain count (no "settled" check mark or green card).
+- `progress.value` is a column of the enclosing row (`"reps"` or `"$row.reps"`) or a calc; `goal` is a number above 0 or such a column.
+  `aria-valuenow` is capped at the goal; the text shows the real "value / goal".
 
 ## C. Lists
 

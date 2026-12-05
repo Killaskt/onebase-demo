@@ -11,6 +11,7 @@ import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured 
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
 import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol } from './render.js';
+import { timerView } from './timers.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
@@ -1171,7 +1172,69 @@ function render() {
   lastKey = key;
   $app.querySelectorAll('form[data-form]').forEach(syncFormWhen);
   syncUi();
+  syncTimers();
 }
+
+// ---------- timers (phase 2a section B2) ----------
+// One shared 1 s interval updates the text of every [data-timer] on screen in place (never a render()), so what the
+// person is typing is left alone. It starts when a render puts a timer on screen and stops itself when none is left.
+// A countdown asks for a Screen Wake Lock while it runs and the page is visible, and buzzes once when it reaches 0.
+let timerIv = null;
+const firedTimers = new Set(); // "<timer>|<start>" of countdowns that already buzzed (a re-render keeps the memory)
+let wakeSentinel = null, wakeBusy = false, wakeWant = false;
+function setWake(want) {
+  wakeWant = want;
+  try {
+    if (want) {
+      if (wakeSentinel || wakeBusy || !navigator.wakeLock) return;
+      wakeBusy = true;
+      navigator.wakeLock.request('screen').then((sentinel) => {
+        wakeBusy = false;
+        if (!wakeWant) { sentinel.release().catch(() => {}); return; }
+        wakeSentinel = sentinel;
+        sentinel.addEventListener('release', () => { if (wakeSentinel === sentinel) wakeSentinel = null; });
+      }).catch(() => { wakeBusy = false; });
+    } else if (wakeSentinel) {
+      const sentinel = wakeSentinel;
+      wakeSentinel = null;
+      sentinel.release().catch(() => {});
+    }
+  } catch { wakeBusy = false; /* no wake lock here: nothing to do */ }
+}
+function tickTimers() {
+  const els = $app.querySelectorAll('[data-timer]');
+  if (!els.length) { stopTimers(); return; }
+  const now = Date.now();
+  let running = false;
+  els.forEach((el) => {
+    const down = el.dataset.timer === 'down';
+    const view = timerView({ from: el.dataset.from, seconds: down ? Number(el.dataset.seconds) : undefined, nowMs: now });
+    const out = el.querySelector('.ttimer-val') || el;
+    if (out.textContent !== view.text) out.textContent = view.text;
+    if (el.classList.contains('ttimer')) { el.classList.remove('idle', 'run', 'done'); el.classList.add(view.state); }
+    if (!down) return;
+    if (view.state === 'run') running = true;
+    const key = `${el.dataset.tid}|${el.dataset.from}`;
+    if (view.state === 'done') {
+      if (el.dataset.done !== '1') {
+        el.dataset.done = '1';
+        if (!firedTimers.has(key)) { try { navigator.vibrate?.(200); } catch { /* not supported */ } }
+      }
+      firedTimers.add(key);
+    } else delete el.dataset.done;
+  });
+  setWake(running && document.visibilityState === 'visible');
+}
+function stopTimers() {
+  if (timerIv !== null) { clearInterval(timerIv); timerIv = null; }
+  setWake(false);
+}
+function syncTimers() {
+  if (!$app.querySelector('[data-timer]')) { stopTimers(); return; }
+  if (timerIv === null) timerIv = setInterval(tickTimers, 1000);
+  tickTimers();
+}
+document.addEventListener('visibilitychange', () => { if (timerIv !== null) tickTimers(); });
 
 function currentChat() {
   const v = state.view;

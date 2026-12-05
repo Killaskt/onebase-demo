@@ -14,6 +14,7 @@ const FILES = [
   'js/seed.js',
   'js/spec.js',
   'js/render.js',
+  'js/timers.js',
   'js/rows.js',
   'js/agent.js',
   'js/lock.js',

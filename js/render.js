@@ -1,6 +1,7 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
 import { query, run, qi, batch } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS } from './spec.js';
+import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS, ROW_CALCS, DAY_CALCS, refsTo, walkNodes } from './spec.js';
+import { timerView, elapsedSeconds } from './timers.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -511,7 +512,12 @@ function formBlock(b, ref, h, ctx) {
 function statsBlock(b, h, ctx) {
   const cond = scopeCond(b, h, ctx);
   const conds = [...(cond ? [cond] : []), ...extraConds(b, h, ctx)];
+  const calcCache = new Map();
   const items = b.items.map((it) => {
+    if (it.calc !== undefined) {
+      const r = evalCalc(it, h, [], ctx, calcCache);
+      return `<div class="stat"><div class="stat-value">${esc(r && r.text !== '' ? r.text : '—')}</div><div class="stat-label">${esc(it.label || String(it.calc).replace('_', ' '))}</div></div>`;
+    }
     const expr = it.agg === 'count' ? 'COUNT(*)' : `${it.agg.toUpperCase()}(${h.C(b.slot, it.col)})`;
     const v = query(`SELECT ${expr} AS v FROM ${h.T(b.slot)} ${andWhere(conds.map((c) => c.sql))}`, conds.flatMap((c) => c.params))[0].v;
     const meta = it.agg === 'count' ? { kind: 'number' } : h.meta(b.slot, it.col);
@@ -744,8 +750,17 @@ function whenOk(w, rc, h) {
 const groupLabel = (g) => (g.value === null || g.value === undefined || g.value === '' ? 'Other' : g.kind === 'ref' ? `#${g.value}` : String(g.value));
 
 // Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
-function nodeText(v, h, rc, ctx) {
+function nodeText(v, h, rc, ctx, cache, badge = false) {
   if (v == null || v === '') return '';
+  if (isCalcObj(v)) {
+    const r = evalCalc(v, h, rc, ctx, cache || new Map());
+    if (!r || r.text === '') return '';
+    if (badge) return r.text; // badges are tight: the number only (the label goes in aria-label and title)
+    const num = r.live ? `<span class="ttimer-live" role="timer" aria-live="off" aria-label="Elapsed time" data-timer="up" data-from="${esc(r.live.from)}">${esc(r.text)}</span>` : esc(r.text);
+    const unit = v.unit ? ` <span class="calc-unit">${esc(v.unit)}</span>` : '';
+    if (!v.label) return r.live || unit ? new Raw(num + unit) : r.text;
+    return new Raw(`<span class="calc-wrap"><span class="calc-num">${num}${unit}</span><small class="calc-cap">${esc(v.label)}</small></span>`);
+  }
   if (!isTokenLike(v)) return String(v);
   if (v === '$now') return fmtDateTime(nowStamp());
   if (v === '$group') return ctx && ctx.group ? groupLabel(ctx.group) : '';
@@ -755,6 +770,164 @@ function nodeText(v, h, rc, ctx) {
   const val = row.values[m[1]];
   if (val === null || val === undefined || val === '') return '';
   return fmt(val, h.meta(row.slot, m[1]));
+}
+
+// ---- section B1: calc values. Rollups run one parameterised query per calc for all parent rows of a level (cached by
+// calc object and parent id); row derives read the enclosing row; streak and days_since are one query each. ----
+class Raw { constructor(html) { this.html = html; } }
+const ev = (x) => (x instanceof Raw ? x.html : esc(x));
+const isCalcObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && v.calc !== undefined;
+const isBlank = (v) => v === null || v === undefined || v === '';
+const num2 = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const cleanNum = (n) => Math.round(Number(n) * 1e6) / 1e6;
+const SUM_LIKE = ['count', 'sum', 'volume'];
+function calcFmt(v, meta) {
+  if (isBlank(v)) return '';
+  if (meta && meta.kind === 'duration') return fmtDuration(v);
+  if (meta && (meta.kind !== 'number' || meta.format)) return fmt(v, meta);
+  return Number.isFinite(Number(v)) ? num2(v) : String(v);
+}
+function calcConds(c, h, ctx) {
+  const out = [];
+  for (const w of c.where || []) out.push(whereCond(h, c.of, w));
+  if (c.range) { const r = rangeCond(h, c.of, c.range.col, c.range.period, ctx.now || currentNow()); if (r) out.push(r); }
+  return out;
+}
+// ids: parent row ids (rollups inside a row), or null for a rollup over the whole slot. Fills cache.get(c).map.
+function rollupBatch(c, h, ctx, cache, ids, enc) {
+  let ent = cache.get(c);
+  if (!ent) { ent = { have: new Set(), map: new Map() }; cache.set(c, ent); }
+  const want = ids === null ? ['*'] : [...new Set(ids.map(String))].filter((x) => !ent.have.has(x));
+  if (!want.length) return ent.map;
+  for (const x of want) ent.have.add(x);
+  const refs = ids === null ? [] : refsTo(ctx.iface.spec, c.of, enc);
+  if (ids !== null && refs.length !== 1) return ent.map;
+  const T = h.T(c.of);
+  const conds = [];
+  const params = [];
+  let refC = null;
+  if (ids !== null) {
+    refC = h.C(c.of, refs[0].key);
+    conds.push(`${refC} IN (${want.map(() => '?').join(', ')})`);
+    params.push(...want.map(Number));
+  }
+  for (const x of calcConds(c, h, ctx)) { conds.push(x.sql); params.push(...x.params); }
+  const where = andWhere(conds);
+  const put = (p, v) => ent.map.set(p, v === undefined ? null : v);
+  if (c.calc === 'latest') {
+    const dt = h.need(c.of).columns.find((x) => x.kind === 'datetime');
+    const ord = `${dt ? `${h.C(c.of, dt.key)} DESC, ` : ''}rowid DESC`;
+    const val = h.C(c.of, c.col);
+    if (refC) for (const r of cq(`SELECT "p", "v" FROM (SELECT ${refC} AS "p", ${val} AS "v", ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${ord}) AS "n" FROM ${T} ${where}) WHERE "n" = 1`, params)) put(String(r.p), r.v);
+    else { const r = cq(`SELECT ${val} AS "v" FROM ${T} ${where} ORDER BY ${ord} LIMIT 1`, params)[0]; if (r) put('*', r.v); }
+    return ent.map;
+  }
+  const expr = c.calc === 'count' ? 'COUNT(*)' : c.calc === 'volume' ? `SUM(${h.C(c.of, c.a)} * ${h.C(c.of, c.b)})` : `${c.calc.toUpperCase()}(${h.C(c.of, c.col)})`;
+  if (refC) for (const r of cq(`SELECT ${refC} AS "p", ${expr} AS "v" FROM ${T} ${where} GROUP BY ${refC}`, params)) put(String(r.p), r.v);
+  else { const r = cq(`SELECT ${expr} AS "v" FROM ${T} ${where}`, params)[0]; if (r) put('*', r.v); }
+  return ent.map;
+}
+// streak and days_since: the distinct local days (stored timestamps are already local) of `col`, newest first.
+function dayCalc(c, h, ctx, cache) {
+  const ent = cache.get(c);
+  if (ent) return ent.val;
+  const col = h.C(c.of, c.col);
+  const conds = [`${col} IS NOT NULL`, ...calcConds(c, h, ctx).map((x) => x.sql)];
+  const params = calcConds(c, h, ctx).flatMap((x) => x.params);
+  const days = cq(`SELECT DISTINCT substr(${col}, 1, 10) AS "d" FROM ${h.T(c.of)} WHERE ${conds.join(' AND ')} ORDER BY "d" DESC LIMIT 1000`, params).map((r) => String(r.d)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  const now = ctx.now || currentNow();
+  const day = (k) => ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - k));
+  let val = null;
+  if (c.calc === 'streak') {
+    const set = new Set(days);
+    let k = set.has(day(0)) ? 0 : set.has(day(1)) ? 1 : -1;
+    val = 0;
+    if (k >= 0) for (; set.has(day(k)); k++) val++;
+  } else if (days.length) {
+    const u = (d) => { const [y, m, dd] = d.split('-').map(Number); return Date.UTC(y, m - 1, dd); };
+    val = Math.max(0, Math.round((u(ymd(now)) - u(days[0])) / 86400000));
+  }
+  cache.set(c, { val });
+  return val;
+}
+// One calc for the enclosing row chain rc: { raw, text, live? }, or null when it can't be worked out here.
+function evalCalc(c, h, rc, ctx, cache) {
+  const row = rc[rc.length - 1];
+  const now = ctx.now || currentNow();
+  if (ROW_CALCS.includes(c.calc)) {
+    if (!row) return null;
+    const v = row.values;
+    if (c.calc === 'elapsed') {
+      const open = !c.to || isBlank(v[c.to]);
+      const secs = elapsedSeconds(v[c.from], c.to ? v[c.to] : null, now.getTime());
+      return secs === null ? { raw: null, text: '' } : { raw: secs, text: fmtDuration(secs), live: open ? { from: v[c.from] } : null };
+    }
+    if (isBlank(v[c.a]) || isBlank(v[c.b]) || !Number.isFinite(Number(v[c.a])) || !Number.isFinite(Number(v[c.b]))) return { raw: null, text: '' };
+    const raw = cleanNum(c.calc === 'product' ? Number(v[c.a]) * Number(v[c.b]) : Number(v[c.a]) - Number(v[c.b]));
+    return { raw, text: calcFmt(raw, null) };
+  }
+  if (DAY_CALCS.includes(c.calc)) {
+    const raw = dayCalc(c, h, ctx, cache);
+    return { raw, text: raw === null ? '' : calcFmt(raw, null) };
+  }
+  const map = row ? rollupBatch(c, h, ctx, cache, [row.id], row.slot) : rollupBatch(c, h, ctx, cache, null, null);
+  const key = row ? String(row.id) : '*';
+  const raw = map.has(key) ? map.get(key) : SUM_LIKE.includes(c.calc) ? 0 : null;
+  const meta = ['sum', 'avg', 'min', 'max', 'latest'].includes(c.calc) ? h.meta(c.of, c.col) : null;
+  return { raw, text: calcFmt(raw, meta) };
+}
+// The calc objects of a template row (its text fields, and those of card and line children, and progress values).
+function calcsOf(t, out = []) {
+  for (const k of ['title', 'subtitle', 'value', 'badge']) if (isCalcObj(t[k])) out.push(t[k]);
+  for (const c of t.children || []) {
+    if (!c || c.type === 'collection') continue;
+    if (c.type === 'card' || c.type === 'line') calcsOf(c, out);
+    else if (c.type === 'progress') { if (isCalcObj(c.value)) out.push(c.value); }
+  }
+  return out;
+}
+// Run each rollup of a template once for all the rows of its level.
+function batchCalcs(tpl, rows, slot, h, ctx, cache) {
+  if (!rows.length) return;
+  for (const c of calcsOf(tpl)) {
+    if (ROW_CALCS.includes(c.calc) || DAY_CALCS.includes(c.calc)) continue;
+    try { rollupBatch(c, h, ctx, cache, rows.map((r) => r.id), slot); } catch (e) { console.error(e); }
+  }
+}
+
+// ---- section B2/B3: timers and progress bars ----
+// Stamp columns that a countdown reads keep seconds ("2026-12-05T09:00:30"): a countdown must not lose up to a minute.
+const countdownKeys = (spec) => { const s = new Set(); walkNodes(spec, (n) => { if (n.type === 'timer' && Number.isInteger(n.seconds) && n.from) s.add(n.from); }); return s; };
+function timerHtml(n, addr, h, ctx, rc) {
+  const row = rc[rc.length - 1];
+  let from;
+  if (row) from = row.values[n.from];
+  else {
+    const slot = n.slot || (ctx.iface.spec.needs.find((x) => x.flow && x.flow.screen === ctx.screenId) || {}).slot;
+    const open = slot ? openFlow(ctx.iface, slot) : null;
+    if (!open) return '';
+    from = (cq(`SELECT ${h.C(slot, n.from)} AS "v" FROM ${h.T(slot)} WHERE rowid = ?`, [open.id])[0] || {}).v;
+  }
+  const down = Number.isInteger(n.seconds) && n.seconds > 0;
+  const view = timerView({ from, seconds: down ? n.seconds : undefined, nowMs: (ctx.now || currentNow()).getTime() });
+  const rows = rc.map((r) => r.id).join(',');
+  return `<div class="ttimer ${down ? 'down' : 'up'} ${view.state}" role="timer" aria-live="off" aria-label="${esc(`${n.label || 'Timer'} timer`)}" data-timer="${down ? 'down' : 'up'}" data-from="${esc(isBlank(from) ? '' : from)}"${down ? ` data-seconds="${n.seconds}"` : ''} data-tid="${esc(`${addr}|${rows}`)}"${view.state === 'done' ? ' data-done="1"' : ''}>${n.label ? `<span class="ttimer-label">${esc(n.label)}</span>` : ''}<span class="ttimer-val mono">${esc(view.text)}</span></div>`;
+}
+function progressHtml(n, h, rc, ctx, cache) {
+  const row = rc[rc.length - 1];
+  const pick = (k) => { const key = String(k).replace(/^\$row\./, ''); return { v: row ? row.values[key] : undefined, meta: row ? h.meta(row.slot, key) : null }; };
+  let val, vmeta = null, goal, gmeta = null;
+  if (isCalcObj(n.value)) { const r = evalCalc(n.value, h, rc, ctx, cache); val = r ? r.raw : null; }
+  else { const p = pick(n.value); val = p.v; vmeta = p.meta; }
+  if (typeof n.goal === 'number') goal = n.goal;
+  else { const p = pick(n.goal); goal = p.v; gmeta = p.meta; }
+  const v = Number.isFinite(Number(val)) && !isBlank(val) ? Number(val) : 0;
+  const g = Number.isFinite(Number(goal)) && !isBlank(goal) ? Number(goal) : 0;
+  const show = (x, meta) => (meta && meta.kind === 'duration' ? fmtDuration(x) : num2(x));
+  const text = `${show(v, vmeta)} / ${show(g, gmeta || vmeta)}`;
+  const pct = g > 0 ? Math.max(0, Math.min(100, (v / g) * 100)) : 0;
+  const label = n.label || 'Progress';
+  return `<div class="tprog${g > 0 && v >= g ? ' met' : ''}" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${esc(cleanNum(g))}" aria-valuenow="${esc(cleanNum(Math.min(v, g)))}" aria-valuetext="${esc(text)}"><div class="tprog-head"><span class="tprog-label">${esc(label)}</span><span class="tprog-text mono">${esc(text)}</span></div><div class="tprog-track" aria-hidden="true"><span class="tprog-fill" style="width:${pct.toFixed(1)}%"></span></div></div>`;
 }
 
 // -- loading rows: one query per collection level --
@@ -803,7 +976,9 @@ function prefetch(tpl, rows, slot, h, ctx, cache) {
     if (cache.has(c)) continue;
     const m = loadCollection(c, h, ctx, rows.map((r) => r.id), slot);
     cache.set(c, m);
-    prefetch(c.template, [...m.values()].flat(), c.slot, h, ctx, cache);
+    const level = [...m.values()].flat();
+    batchCalcs(c.template, level, c.slot, h, ctx, cache);
+    prefetch(c.template, level, c.slot, h, ctx, cache);
   }
 }
 
@@ -850,7 +1025,9 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
   if (!m) {
     m = loadCollection(n, h, ctx, null, null);
     cache.set(n, m);
-    prefetch(n.template, [...m.values()].flat(), n.slot, h, ctx, cache);
+    const level = [...m.values()].flat();
+    batchCalcs(n.template, level, n.slot, h, ctx, cache);
+    prefetch(n.template, level, n.slot, h, ctx, cache);
   }
   const parent = rc[rc.length - 1];
   const rows = n.scope === 'parent' ? (parent ? m.get(String(parent.id)) : null) || [] : m.get('*') || [];
@@ -885,6 +1062,8 @@ function childHtml(c, addr, h, ctx, rc, cache) {
   if (c.type === 'toggle') return toggleHtml(c, addr, h, rc);
   if (c.type === 'stepper') return stepperHtml(c, addr, h, rc);
   if (c.type === 'action') return actionHtml(c, addr, rc, false, ctx.group || null);
+  if (c.type === 'timer') return timerHtml(c, addr, h, ctx, rc);
+  if (c.type === 'progress') return progressHtml(c, h, rc, ctx, cache);
   if (c.type === 'collection') return collectionHtml(c, addr, h, ctx, rc, cache, true);
   return templateHtml(c, addr, h, ctx, rc, cache);
 }
@@ -893,12 +1072,13 @@ function childHtml(c, addr, h, ctx, rc, cache) {
 // (only a groupTemplate has it); it sits between the head and the children.
 function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   if (!whenOk(t.when, rc, h)) return '';
-  const txt = (v) => nodeText(v, h, rc, ctx);
-  const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? txt(t.badge) : '';
+  const txt = (v) => nodeText(v, h, rc, ctx, cache);
+  const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? nodeText(t.badge, h, rc, ctx, cache, true) : '';
+  const calcBadge = isCalcObj(t.badge); // a counted badge is a number, not the "settled" check mark
   const kids = t.children || [];
   if (t.type === 'line') {
     const ctl = kids.map((c, i) => childHtml(c, `${addr}/${i}`, h, ctx, rc, cache)).join('');
-    return `<div class="tline"><span class="item-main">${title ? `<span class="item-title">${esc(title)}</span>` : ''}${sub ? `<span class="item-sub">${esc(sub)}</span>` : ''}</span>${value ? `<span class="item-value">${esc(value)}</span>` : ''}${ctl ? `<span class="tline-ctl">${ctl}</span>` : ''}</div>`;
+    return `<div class="tline"><span class="item-main">${title ? `<span class="item-title">${ev(title)}</span>` : ''}${sub ? `<span class="item-sub">${ev(sub)}</span>` : ''}</span>${value ? `<span class="item-value">${ev(value)}</span>` : ''}${ctl ? `<span class="tline-ctl">${ctl}</span>` : ''}</div>`;
   }
   // Consecutive actions share one row of buttons.
   const parts = [];
@@ -910,9 +1090,9 @@ function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   });
   const body = parts.map((p) => (p.acts ? `<div class="tacts">${p.html}</div>` : p.html)).join('');
   const head = title || sub || value || badge
-    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${esc(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${esc(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge">${esc(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${esc(value)}</span>` : ''}</header>`
+    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${ev(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${ev(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge${calcBadge ? ' calc' : ''}"${calcBadge && t.badge.label ? ` role="img" aria-label="${esc(`${t.badge.label}: ${badge}`)}" title="${esc(`${t.badge.label}: ${badge}`)}"` : ''}>${ev(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${ev(value)}</span>` : ''}</header>`
     : '';
-  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
+  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge && !calcBadge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
 }
 
 function collectionBlock(b, ref, h, ctx) {
@@ -920,6 +1100,13 @@ function collectionBlock(b, ref, h, ctx) {
 }
 function cardBlock(b, ref, h, ctx) {
   return `<section class="block">${templateHtml(b, ref, h, ctx, [], new Map())}</section>`;
+}
+function timerBlock(b, ref, h, ctx) {
+  const html = timerHtml(b, ref, h, ctx, []);
+  return html ? `<section class="block">${html}</section>` : '';
+}
+function progressBlock(b, h, ctx) {
+  return `<section class="block">${progressHtml(b, h, [], ctx, new Map())}</section>`;
 }
 function actionBlock(b, ref) {
   return `<section class="block">${actionHtml(b, ref, [], true)}</section>`;
@@ -1075,7 +1262,9 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
     const cols = (node.cols || []).filter((k) => b.columns[k]);
     if (!cols.length) throw new Error('Nothing to stamp.');
     const now = nowStamp();
-    run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map(() => now), last.id]);
+    const secs = countdownKeys(iface.spec);
+    const withSeconds = `${now}:${String(currentNow().getSeconds()).padStart(2, '0')}`;
+    run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map((k) => (secs.has(k) ? withSeconds : now)), last.id]);
     return { op: 'stamp', table: b.table };
   }
   if (node.op === 'finish') {
@@ -1139,6 +1328,8 @@ export function renderScreenParts(iface, screenId, opts = {}) {
       else if (b.type === 'collection') out.push(collectionBlock(b, ref, h, ctx));
       else if (b.type === 'card') out.push(cardBlock(b, ref, h, ctx));
       else if (b.type === 'action') out.push(actionBlock(b, ref));
+      else if (b.type === 'timer') out.push(timerBlock(b, ref, h, ctx));
+      else if (b.type === 'progress') out.push(progressBlock(b, h, ctx));
       else if (b.type === 'note') out.push(`<section class="block"><p class="note-block">${esc(b.text)}</p></section>`);
     } catch (e) {
       console.error(e);

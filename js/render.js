@@ -1375,7 +1375,7 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
   const last = rows[rows.length - 1];
   if (node.op === 'delete') {
     if (!last) throw new Error('There is no row to delete here.');
-    return { op: 'delete', slot: last.slot, id: last.id, confirm: node.confirm === true, label: node.label };
+    return { op: 'delete', slot: last.slot, id: last.id, confirm: !!node.confirm, label: node.label };
   }
   if (node.op === 'stamp') {
     if (!last) throw new Error('There is no row to stamp here.');
@@ -1484,7 +1484,7 @@ function calcInputRow(b, ref, inp, raw) {
   if (inp.control === 'slider') {
     const n = Math.max(inp.min, Math.min(inp.max, calcEnv(b, raw)[inp.key] ?? inp.min));
     const step = typeof inp.step === 'number' ? inp.step : 1;
-    return `<div class="row calc-row calc-slider">${label}<div class="slider"><input id="${esc(id)}" type="range" ${bounds} step="${esc(step)}" value="${esc(n)}" ${data}><output class="slider-val mono" for="${esc(id)}">${esc(roundN(n))}</output></div></div>`;
+    return `<div class="row calc-row calc-slider">${label}<div class="slider"><input id="${esc(id)}" type="range" ${bounds} step="${esc(step)}" value="${esc(n)}" ${data}><output class="slider-val mono" for="${esc(id)}" data-prefix="${inp.kind === 'currency' ? '$' : ''}" data-suffix="${inp.kind === 'percent' ? '%' : ''}">${inp.kind === 'currency' ? '$' : ''}${esc(roundN(n))}${inp.kind === 'percent' ? '%' : ''}</output></div></div>`;
   }
   const input = `<input id="${esc(id)}" class="${inp.control === 'stepper' ? 'step-input ' : ''}calc-input" type="number" inputmode="${kind === 'whole' ? 'numeric' : 'decimal'}" step="${kind === 'whole' ? '1' : 'any'}"${inp.control === 'stepper' ? ` ${bounds} data-step="${esc(typeof inp.step === 'number' ? inp.step : 1)}"` : ''} value="${esc(text)}" placeholder="${esc(inp.placeholder || '')}" autocomplete="off" ${data}>`;
   const pre = kind === 'currency' ? '<span class="calc-affix" aria-hidden="true">$</span>' : '';

@@ -1927,7 +1927,7 @@ const actions = {
     const hit = nodeAt(getIface(v.id).spec, el.dataset.node);
     // An action inside a groupTemplate knows its group ($group).
     const extra = el.dataset.group !== undefined ? { group: { value: el.dataset.group, isNull: el.dataset.groupNull === '1' } } : {};
-    if (hit && hit.node.confirm === true && hit.node.op !== 'delete') {
+    if (hit && hit.node.confirm && hit.node.op !== 'delete') {
       state.sheet = { kind: 'act-confirm', node: el.dataset.node, rows: el.dataset.rows, extra, label: hit.node.label, error: null, fresh: true };
       render();
       return;
@@ -2157,7 +2157,7 @@ function onCalcInput(el) {
   const store = calcFor(v.id);
   (store[ref] ||= Object.create(null))[el.dataset.key] = el.value;
   saveCalc(v.id);
-  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = el.value; }
+  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = `${out.dataset.prefix || ''}${el.value}${out.dataset.suffix || ''}`; }
   const iface = getIface(v.id);
   const b = iface && blockAt(iface.spec, ref);
   const box = b && b.type === 'calculator' ? $app.querySelector(`[data-calc-out="${CSS.escape(ref)}"]`) : null;
@@ -2389,7 +2389,7 @@ $app.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset && el.dataset.search) { onSearchInput(el); return; }
   if (el.dataset && el.dataset.calc && el.dataset.key) { onCalcInput(el); return; }
-  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = el.value; }
+  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = `${out.dataset.prefix || ''}${el.value}${out.dataset.suffix || ''}`; }
   if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   if (el.matches('textarea[name="msg"]')) {
     state.drafts[el.form.dataset.chat] = el.value;

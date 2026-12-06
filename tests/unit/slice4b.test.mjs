@@ -150,7 +150,7 @@ describe('validator: action', () => {
     sameKinds(errsOf((sc) => { act(sc)[1].op = 'explode'; }), /action op must be one of insert, delete, stamp, finish/);
     sameKinds(errsOf((sc) => { delete act(sc)[1].label; }), /action needs a short label/);
     sameKinds(errsOf((sc) => { act(sc)[1].style = 'huge'; }), /action style must be one of/);
-    sameKinds(errsOf((sc) => { act(sc)[1].confirm = 'yes'; }), /confirm must be true or false/);
+    sameKinds(errsOf((sc) => { act(sc)[1].confirm = 1; }), /confirm must be true or false/);
   });
   test('insert: target slot, write access, set keys and values', () => {
     sameKinds(errsOf((sc) => { act(sc)[1].target = 'ghosts'; }), /insert target "ghosts" is not a slot/);

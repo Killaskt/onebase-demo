@@ -177,7 +177,12 @@ function lintCards(spec, screens, nodes, out) {
     if (!changes(x.node.template) && !(x.node.groupTemplate && changes(x.node.groupTemplate))) continue;
     const adds = nodes.some((y) => y.screen === x.screen && ((y.node.type === 'form' && y.node.slot === x.node.slot)
       || (isAction(y.node) && (y.node.op === 'insert' || y.node.op === 'start') && y.node.target === x.node.slot)));
-    if (!adds) out.push(`Screen "${x.screen}": the collection of "${x.node.slot}" has controls but no way to add a row. Add an action with op "insert" (or "start") for "${x.node.slot}", or a form.`);
+    // A button (or tab) on this screen that opens a screen with a form for the slot counts too.
+    const formScreens = new Set(nodes.filter((y) => y.node.type === 'form' && y.node.slot === x.node.slot).map((y) => y.screen));
+    const here = screens.find((s) => s.id === x.screen);
+    const viaNav = (here && (here.blocks || []).some((b) => b.type === 'button' && formScreens.has(b.to)))
+      || (x.screen === (screens[0] && screens[0].id) && Array.isArray(spec.tabs) && spec.tabs.some((t) => formScreens.has(t.screen)));
+    if (!adds && !viaNav) out.push(`Screen "${x.screen}": the collection of "${x.node.slot}" has controls but no way to add a row. Add an action with op "insert" (or "start") for "${x.node.slot}", or a form.`);
   }
 
   // 4. No two primary actions on one card.

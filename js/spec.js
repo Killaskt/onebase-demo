@@ -855,7 +855,8 @@ export function validateSpec(spec) {
       if (!isStr(n.label) || n.label.length > 40) errs.push(`${at}: action needs a short label.`);
       if (!ACTION_OPS.includes(n.op)) { errs.push(`${at}: action op must be one of ${ACTION_OPS.join(', ')}.`); return; }
       if (n.style != null && !BUTTON_STYLES.includes(n.style)) errs.push(`${at}: action style must be one of ${BUTTON_STYLES.join(', ')}.`);
-      if (n.confirm != null && typeof n.confirm !== 'boolean') errs.push(`${at}: confirm must be true or false.`);
+      // A short question ("Remove this item?") is read as true: models often write the wording they want.
+      if (n.confirm != null && typeof n.confirm !== 'boolean' && !(isStr(n.confirm) && n.confirm.length <= 80)) errs.push(`${at}: confirm must be true or false.`);
       if (n.op === 'insert') {
         const s = typeof n.target === 'string' ? slots[n.target] : null;
         if (!s) { errs.push(`${at}: insert target "${n.target}" is not a slot of this interface.`); return; }

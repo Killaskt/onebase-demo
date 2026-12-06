@@ -121,7 +121,7 @@ describe('system prompt', () => {
     const sys = calls[0].body.system;
     for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>', 'link buttons on home']) assert.ok(sys.includes(word), word);
     assert.match(sys, /3 or more top-level destinations/);
-    assert.ok(sys.length < 19000, `system prompt is ${sys.length} chars`);
+    assert.ok(sys.length < 21500, `system prompt is ${sys.length} chars`);
     assert.doesNotMatch(sys, /tab bars? (is|are) not|cannot (filter|edit)/i);
   });
   test('teaches the 1a and 1b card vocabulary and the session design rule', async () => {

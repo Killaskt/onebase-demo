@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setKey, askModel } from '../../js/agent.js';
 import { validateSpec, screensOf, allBlocks } from '../../js/spec.js';
-import { lintSpec } from '../../js/lint.js';
+import { lintSpec, shapesOf } from '../../js/lint.js';
 import { PROMPTS, SUBSET } from './prompts.mjs';
 import { AI_SERVER } from '../../js/ai-config.js';
 
@@ -35,7 +35,9 @@ export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out
       else {
         const spec = out.spec;
         const errs = validateSpec(spec);
-        const lint = lintSpec(spec);
+        const shapes = edit ? [] : shapesOf(out.brief);
+        row.shape = shapes ? shapes.join('+') : '?';
+        const lint = lintSpec(spec, { shapes });
         row.valid = errs.length === 0;
         row.screens = screensOf(spec).length;
         row.flow = spec.needs.some((n) => n.flow);
@@ -56,8 +58,8 @@ export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out
     rows.push(row);
   }
   const yn = (b) => (b ? 'yes' : 'no');
-  log(`${'prompt'.padEnd(28)} screens  flow  ref  tabs  filter  range  edit  gaps  lint  valid  note`);
-  for (const r of rows) log(`${r.prompt.slice(0, 28).padEnd(28)} ${String(r.screens).padStart(7)}  ${yn(r.flow).padEnd(4)}  ${yn(r.ref).padEnd(3)}  ${yn(r.tabs).padEnd(4)}  ${yn(r.filter).padEnd(6)}  ${yn(r.range).padEnd(5)}  ${yn(r.edit).padEnd(4)}  ${String(r.gaps).padStart(4)}  ${String(r.lint).padStart(4)}  ${yn(r.valid).padEnd(5)}  ${r.note}`);
+  log(`${'prompt'.padEnd(28)} ${'shape'.padEnd(18)} screens  flow  ref  tabs  filter  range  edit  gaps  lint  valid  note`);
+  for (const r of rows) log(`${r.prompt.slice(0, 28).padEnd(28)} ${String(r.shape || '').padEnd(18)} ${String(r.screens).padStart(7)}  ${yn(r.flow).padEnd(4)}  ${yn(r.ref).padEnd(3)}  ${yn(r.tabs).padEnd(4)}  ${yn(r.filter).padEnd(6)}  ${yn(r.range).padEnd(5)}  ${yn(r.edit).padEnd(4)}  ${String(r.gaps).padStart(4)}  ${String(r.lint).padStart(4)}  ${yn(r.valid).padEnd(5)}  ${r.note}`);
   const ok = rows.filter((r) => r.valid).length;
   log(`\n${ok}/${rows.length} valid, ${rows.filter((r) => r.valid && r.lint === 0).length} lint-clean; tabs in ${rows.filter((r) => r.tabs).length}, filter in ${rows.filter((r) => r.filter).length}, range in ${rows.filter((r) => r.range).length}, edit in ${rows.filter((r) => r.edit).length}, ${rows.reduce((n, r) => n + r.gaps, 0)} gaps reported. Specs saved in ${outDir}`);
   return rows;

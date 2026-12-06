@@ -18,7 +18,17 @@ function walk(node, fn, rows = [], card = null) {
 
 const MAX_BLOCKS = 6;
 
-export function lintSpec(spec) {
+// SHAPES the agent names in its brief ("Shape: calculator"). The home/history/chart rules are only for logs and
+// sessions; without a known shape (tests, imports) they apply as before.
+export const SHAPES = ['calculator', 'checklist', 'collection', 'planner', 'queue', 'log', 'session'];
+export function shapesOf(brief) {
+  const m = /shape\s*:\s*([^.\n(]*)/i.exec(String(brief || ''));
+  if (!m) return null;
+  const found = SHAPES.filter((x) => new RegExp(`\\b${x}`, 'i').test(m[1]));
+  return found.length ? found : null;
+}
+export function lintSpec(spec, { shapes = null } = {}) {
+  const logShape = !shapes || shapes.includes('log') || shapes.includes('session');
   const out = [];
   if (!spec || !Array.isArray(spec.needs)) return out;
   const screens = screensOf(spec);
@@ -29,16 +39,16 @@ export function lintSpec(spec) {
   screens.forEach((s) => (s.blocks || []).forEach((b) => walk(b, (node, rows, card) => nodes.push({ screen: s.id, node, rows, card }))));
   const isPrimary = (b) => b && (b.type === 'button' || b.type === 'action') && b.style === 'primary';
 
-  if (multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
+  if (logShape && multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
     out.push(`The home screen "${screens[0].id}" has no primary button. Add one for the main action (for example Start or Add).`);
   }
-  if (multi && writes) {
+  if (logShape && multi && writes) {
     const history = screens.slice(1).some((s) => (s.blocks || []).some((b) => b.type === 'list' && !b.scope && (b.rule || (b.limit || 0) >= 20)));
     if (!history) out.push('There is no history screen. Add one with a list (rule:true, limit 50) so entries can be found again.');
   }
   const hasTime = spec.needs.some((n) => n.columns.some((c) => c.kind === 'date' || c.kind === 'datetime'));
   const hasNum = spec.needs.some((n) => n.columns.some((c) => c.kind === 'number'));
-  if (multi && hasTime && hasNum && !blocks.some((b) => b.type === 'chart')) {
+  if (logShape && multi && hasTime && hasNum && !blocks.some((b) => b.type === 'chart')) {
     out.push('There is a date and a number but no chart. Add a progress screen with a chart.');
   }
   for (const s of screens) {

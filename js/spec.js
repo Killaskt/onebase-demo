@@ -2,6 +2,7 @@
 // needs are matched against the user's tables.
 import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
+import { parseExpr } from './expr.js';
 
 export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration'];
 // Phase 2a (0.5.0) section A: form field controls, choice limits, durations.
@@ -59,6 +60,10 @@ export const FEATURES_0_5 = [
   { name: 'reorder', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if ((n.type === 'list' || n.type === 'collection') && n.reorder != null) r = true; }); return r; } },
   { name: 'search blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'search') r = true; }); return r; } },
   { name: 'share as text', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'list' && n.share != null) r = true; }); return r; } },
+];
+// Features that need OneBase 0.5.1 (lint: FEATURES_BY_VERSION in js/lint.js lists [version, features] pairs).
+export const FEATURES_0_5_1 = [
+  { name: 'calculator blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'calculator') r = true; }); return r; } },
 ];
 function needColumns(spec) { return (spec && Array.isArray(spec.needs) ? spec.needs : []).flatMap((n) => (n && Array.isArray(n.columns) ? n.columns : [])).filter((c) => c && typeof c === 'object'); }
 function formFields(spec) {
@@ -279,6 +284,22 @@ export const SHARE_LINE_MAX = 200;
 export const SHARE_TITLE_MAX = 60;
 export const SEARCH_COLS_MAX = 4;
 export const SEARCH_PLACEHOLDER_MAX = 60;
+// Phase 2a (0.5.1): the `calculator` screen block (type numbers, see answers). Kept out of BLOCK_TYPES like `search`.
+export const CALC_KEY_RE = /^[a-z][a-z0-9_]{0,23}$/;
+export const CALC_INPUT_KINDS = ['number', 'currency', 'percent', 'whole'];
+export const CALC_CONTROLS = ['field', 'stepper', 'slider'];
+export const CALC_FORMATS = ['number', 'currency', 'percent', 'whole'];
+export const CALC_MAX_INPUTS = 8;
+export const CALC_MAX_OUTPUTS = 8;
+export const CALC_MAX_BIG = 2;
+export const CALC_MAX_PER_SCREEN = 2;
+export const CALC_TITLE_MAX = 40;
+export const CALC_LABEL_LEN = 40;
+export const CALC_PLACEHOLDER_MAX = 30;
+export const CALC_NOTE_MAX = 80;
+export const CALC_SAVE_COLS_MAX = 8;
+// Every input and output key of a calculator block, in order.
+export const calculatorKeys = (b) => [...(b.inputs || []), ...(b.outputs || [])].map((x) => x && x.key).filter((k) => typeof k === 'string');
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 // The `{key}` placeholders of a share line, in order.
@@ -400,7 +421,8 @@ export function validateSpec(spec) {
     if (!isVersion(spec.minVersion)) errs.push('minVersion must look like 0.4.0.');
     else if (compareVersions(spec.minVersion, VERSION) > 0) errs.push(`This interface needs OneBase ${spec.minVersion} or newer (this is ${VERSION}).`);
   }
-  if (!Array.isArray(spec.needs) || spec.needs.length === 0) errs.push('needs must list at least one table slot.');
+  // A spec with no data (a pure calculator) may have an empty needs list; every block that names a slot still has to find it.
+  if (!Array.isArray(spec.needs)) errs.push('needs must be a list of table slots ([] when nothing is stored).');
   const hasBlocks = spec.blocks !== undefined && spec.blocks !== null;
   const hasScreens = spec.screens !== undefined && spec.screens !== null;
   if (hasBlocks && hasScreens) errs.push('Use either blocks or screens, not both.');
@@ -833,7 +855,8 @@ export function validateSpec(spec) {
       if (!isStr(n.label) || n.label.length > 40) errs.push(`${at}: action needs a short label.`);
       if (!ACTION_OPS.includes(n.op)) { errs.push(`${at}: action op must be one of ${ACTION_OPS.join(', ')}.`); return; }
       if (n.style != null && !BUTTON_STYLES.includes(n.style)) errs.push(`${at}: action style must be one of ${BUTTON_STYLES.join(', ')}.`);
-      if (n.confirm != null && typeof n.confirm !== 'boolean') errs.push(`${at}: confirm must be true or false.`);
+      // A short question ("Remove this item?") is read as true: models often write the wording they want.
+      if (n.confirm != null && typeof n.confirm !== 'boolean' && !(isStr(n.confirm) && n.confirm.length <= 80)) errs.push(`${at}: confirm must be true or false.`);
       if (n.op === 'insert') {
         const s = typeof n.target === 'string' ? slots[n.target] : null;
         if (!s) { errs.push(`${at}: insert target "${n.target}" is not a slot of this interface.`); return; }
@@ -895,7 +918,89 @@ export function validateSpec(spec) {
   };
 
 
+  // The calculator block (0.5.1): inputs, outputs made of expressions, an optional save into a slot.
+  const checkCalculator = (b, at) => {
+    const c = `${at}: calculator`;
+    const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+    const shortText = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+    if (b.title != null && !(typeof b.title === 'string' && b.title.length <= CALC_TITLE_MAX)) errs.push(`${c} title must be short text (${CALC_TITLE_MAX} characters at most).`);
+    const keys = new Set();
+    const keyOk = (k, what) => {
+      if (typeof k !== 'string' || !CALC_KEY_RE.test(k)) { errs.push(`${c} ${what}: key must be lowercase letters, digits and underscores, starting with a letter (24 characters at most), like "buy_price".`); return false; }
+      if (keys.has(k)) { errs.push(`${c} ${what}: key "${k}" is used twice; every input and output key must be different.`); return false; }
+      keys.add(k);
+      return true;
+    };
+    if (!Array.isArray(b.inputs) || b.inputs.length < 1 || b.inputs.length > CALC_MAX_INPUTS) errs.push(`${c} needs inputs: a list of 1 to ${CALC_MAX_INPUTS} inputs.`);
+    else b.inputs.forEach((inp, i) => {
+      const w = `input ${i + 1}`;
+      if (!inp || typeof inp !== 'object' || Array.isArray(inp)) { errs.push(`${c} ${w} must be an object with key, label and kind.`); return; }
+      keyOk(inp.key, w);
+      if (!shortText(inp.label, CALC_LABEL_LEN)) errs.push(`${c} ${w} ("${inp.key}") needs a label of ${CALC_LABEL_LEN} characters at most.`);
+      if (inp.kind != null && !CALC_INPUT_KINDS.includes(inp.kind)) errs.push(`${c} ${w} ("${inp.key}"): kind must be one of ${CALC_INPUT_KINDS.join(', ')}.`);
+      for (const k of ['default', 'min', 'max', 'step']) if (inp[k] != null && !isNum(inp[k])) errs.push(`${c} ${w} ("${inp.key}"): ${k} must be a number.`);
+      if (isNum(inp.step) && inp.step <= 0) errs.push(`${c} ${w} ("${inp.key}"): step must be above 0.`);
+      if (isNum(inp.min) && isNum(inp.max) && inp.min > inp.max) errs.push(`${c} ${w} ("${inp.key}"): min must not be above max.`);
+      if (isNum(inp.default) && ((isNum(inp.min) && inp.default < inp.min) || (isNum(inp.max) && inp.default > inp.max))) errs.push(`${c} ${w} ("${inp.key}"): default must be between min and max.`);
+      if (inp.placeholder != null && !(typeof inp.placeholder === 'string' && inp.placeholder.length <= CALC_PLACEHOLDER_MAX)) errs.push(`${c} ${w} ("${inp.key}"): placeholder must be short text (${CALC_PLACEHOLDER_MAX} characters at most).`);
+      if (inp.control != null && !CALC_CONTROLS.includes(inp.control)) errs.push(`${c} ${w} ("${inp.key}"): control must be one of ${CALC_CONTROLS.join(', ')}.`);
+      else if (inp.control === 'slider' && !(isNum(inp.min) && isNum(inp.max))) errs.push(`${c} ${w} ("${inp.key}"): a slider needs min and max.`);
+    });
+    if (!Array.isArray(b.outputs) || b.outputs.length < 1 || b.outputs.length > CALC_MAX_OUTPUTS) errs.push(`${c} needs outputs: a list of 1 to ${CALC_MAX_OUTPUTS} outputs.`);
+    else {
+      const names = new Set(keys); // inputs, then each earlier output
+      let big = 0;
+      b.outputs.forEach((out, i) => {
+        const w = `output ${i + 1}`;
+        if (!out || typeof out !== 'object' || Array.isArray(out)) { errs.push(`${c} ${w} must be an object with label and expr.`); return; }
+        const own = out.key != null ? out.key : null;
+        if (own !== null) keyOk(own, w);
+        if (!shortText(out.label, CALC_LABEL_LEN)) errs.push(`${c} ${w}${own ? ` ("${own}")` : ''} needs a label of ${CALC_LABEL_LEN} characters at most.`);
+        if (out.format != null && !CALC_FORMATS.includes(out.format)) errs.push(`${c} ${w}${own ? ` ("${own}")` : ''}: format must be one of ${CALC_FORMATS.join(', ')}.`);
+        if (out.big != null && typeof out.big !== 'boolean') errs.push(`${c} ${w}: big must be true or false.`);
+        if (out.big === true && ++big > CALC_MAX_BIG) errs.push(`${c}: at most ${CALC_MAX_BIG} outputs can be big.`);
+        if (out.note != null && !(typeof out.note === 'string' && out.note.length <= CALC_NOTE_MAX)) errs.push(`${c} ${w}: note must be short text (${CALC_NOTE_MAX} characters at most).`);
+        if (typeof out.expr !== 'string' || out.expr.trim() === '') errs.push(`${c} ${w}${own ? ` ("${own}")` : ''} needs expr, like "price * qty".`);
+        else {
+          const r = parseExpr(out.expr, names);
+          if (r.error) errs.push(`${c} ${w}${own ? ` ("${own}")` : ''} expr "${out.expr.length > 40 ? `${out.expr.slice(0, 40)}...` : out.expr}": ${r.error}. An expression may use only input keys and the keys of earlier outputs.`);
+        }
+        if (own !== null && typeof own === 'string') names.add(own);
+      });
+    }
+    if (b.save != null) {
+      const sv = b.save;
+      if (!sv || typeof sv !== 'object' || Array.isArray(sv)) { errs.push(`${c} save must be an object with slot, label and cols.`); return; }
+      const s = slots[sv.slot];
+      if (!s) errs.push(`${c} save: unknown slot "${sv.slot}".`);
+      else if (!canWrite(s.need.access)) errs.push(`${c} save: slot "${sv.slot}" needs write access (set its access to "write" in needs).`);
+      if (!shortText(sv.label, CALC_LABEL_LEN)) errs.push(`${c} save needs a label (the button text, ${CALC_LABEL_LEN} characters at most).`);
+      const entries = sv.cols && typeof sv.cols === 'object' && !Array.isArray(sv.cols) ? Object.entries(sv.cols) : null;
+      if (!entries || entries.length < 1 || entries.length > CALC_SAVE_COLS_MAX) errs.push(`${c} save cols must map 1 to ${CALC_SAVE_COLS_MAX} input or output keys to number columns, like {"worth": "worth"}.`);
+      else {
+        const targets = new Set();
+        for (const [k, colKey] of entries) {
+          if (!keys.has(k)) errs.push(`${c} save cols: "${k}" is not an input or output key of this calculator (use one of: ${[...keys].join(', ')}).`);
+          if (targets.has(colKey)) errs.push(`${c} save cols: column "${colKey}" is used twice.`);
+          targets.add(colKey);
+          if (s) {
+            const sc = s.cols[colKey];
+            if (!sc) errs.push(`${c} save cols: "${colKey}" is not a column of slot "${sv.slot}".`);
+            else if (sc.kind !== 'number') errs.push(`${c} save cols: column "${colKey}" must be a number column, it is ${sc.kind}.`);
+          }
+        }
+      }
+      if (sv.stamp != null) {
+        const sc = s && s.cols[sv.stamp];
+        if (s && !sc) errs.push(`${c} save stamp: "${sv.stamp}" is not a column of slot "${sv.slot}".`);
+        else if (sc && sc.kind !== 'datetime') errs.push(`${c} save stamp: column "${sv.stamp}" must be a datetime column.`);
+        else if (sc && sv.cols && Object.values(sv.cols).includes(sv.stamp)) errs.push(`${c} save stamp: column "${sv.stamp}" is also in cols.`);
+      }
+    }
+  };
+
   const checkBlock = (b, at, screenId) => {
+    if (b && b.type === 'calculator') { checkCalculator(b, at); return; }
     if (b && ['line', 'toggle', 'stepper'].includes(b.type)) { errs.push(`${at}: ${b.type} only works inside a card or a collection template.`); return; }
     if (b && ['collection', 'card', 'action', 'timer', 'progress'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
     if (!b || !(BLOCK_TYPES.includes(b.type) || b.type === 'search')) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}, search.`); return; }
@@ -1093,6 +1198,7 @@ export function validateSpec(spec) {
       if (sc.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`${label}: at most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
       if (sc.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
       if (sc.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
+      if (sc.blocks.filter((b) => b && b.type === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`${label}: at most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
     });
     for (const id of screenIds) {
       if (id !== spec.screens[0].id && !targets.has(id)) errs.push(`Screen "${id}" can't be reached: add a button or form "then" that goes to it.`);
@@ -1102,6 +1208,7 @@ export function validateSpec(spec) {
     if (spec.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`At most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
     if (spec.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
     if (spec.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
+    if (spec.blocks.filter((b) => b && b.type === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`At most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
   }
   return errs;
 }

@@ -235,3 +235,25 @@ describe('eval harness (mocked fetch)', () => {
     assert.equal(rows[0].valid, false);
   });
 });
+
+describe('shapes', () => {
+  test('shapesOf reads the shape the brief names', async () => {
+    const { shapesOf } = await import('../../js/lint.js');
+    assert.deepEqual(shapesOf('Shape: calculator (they want answers). For an investor.'), ['calculator']);
+    assert.deepEqual(shapesOf('Shape: session + log. Records: ...'), ['log', 'session']);
+    assert.equal(shapesOf('For someone lifting.'), null);
+    assert.equal(shapesOf(''), null);
+  });
+  test('history, chart and primary-button rules apply to logs and sessions only', async () => {
+    const { lintSpec } = await import('../../js/lint.js');
+    const spec = { name: 'Gains', icon: '📈', description: 'x', minVersion: '0.4.1',
+      needs: [{ slot: 's', label: 'S', access: 'write', columns: [{ key: 'at', kind: 'date' }, { key: 'n', kind: 'number' }] }],
+      screens: [{ id: 'home', title: 'Home', blocks: [{ type: 'form', slot: 's', fields: [{ col: 'at' }, { col: 'n' }] }, { type: 'button', label: 'More', to: 'two' }] },
+        { id: 'two', title: 'Two', blocks: [{ type: 'note', text: 'hi' }] }] };
+    const shape = /history screen|no chart|no primary button/;
+    assert.ok(lintSpec(spec).some((m) => shape.test(m)), 'no shape given: rules apply');
+    assert.ok(lintSpec(spec, { shapes: ['log'] }).some((m) => shape.test(m)));
+    assert.deepEqual(lintSpec(spec, { shapes: ['calculator'] }).filter((m) => shape.test(m)), []);
+    assert.deepEqual(lintSpec(spec, { shapes: [] }).filter((m) => shape.test(m)), []);
+  });
+});

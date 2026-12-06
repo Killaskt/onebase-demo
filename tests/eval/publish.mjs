@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateSpec } from '../../js/spec.js';
-import { lintSpec } from '../../js/lint.js';
+import { lintSpec, shapesOf } from '../../js/lint.js';
 import { PROMPTS, SUBSET } from './prompts.mjs';
 import { VERSION } from '../../js/version.js';
 
@@ -24,7 +24,7 @@ for (const { slug } of subset ? SUBSET : PROMPTS) {
   if (o.failed || !o.spec) { console.log(`skip ${slug}: the run did not produce a spec`); continue; }
   const errs = validateSpec(o.spec);
   if (errs.length) { console.log(`skip ${slug}: ${errs[0]}`); continue; }
-  const lint = lintSpec(o.spec);
+  const lint = lintSpec(o.spec, { shapes: shapesOf(o.brief) || [] });
   if (lint.length) console.log(`note ${slug}: ${lint[0]}`);
   items.push({ key: `gen-${slug}`, generated: true, preinstall: false, run, spec: o.spec, chat: [{ role: 'user', text: o.prompt }, { role: 'agent', text: o.reply }] });
 }

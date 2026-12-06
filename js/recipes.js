@@ -4,12 +4,13 @@
 
 export const GENERAL_CHECKLIST = [
   'Checklist for any app:',
-  '- Home answers "how am I doing?" (1-2 stats blocks) and offers the ONE main action as the primary button.',
-  '- Design for the 2-3 intents the user returns for; logging must take few taps (sensible defaults, suggest on text, datetime defaults to now).',
-  '- 3+ destinations: use tabs (home first), not link buttons. A history screen (list, rule:true, edit:true, limit 50) with a filter block (category chips or period) so entries can be found and fixed; a progress screen with a period filter when there is a date plus a number. Home stats usually use range (e.g. this week).',
-  '- Parent/child data (a session with many sets, a book with many readings) uses ref + scope, not one flat table. A session of items = a card per item, not a flat list.',
-  '- Anything with a start and an end (workout, sleep, fast) is a flow with Start/Finish buttons so it survives a reload.',
-  '- Do not bake in personal targets. Say your assumptions to the user and invite correction.',
+  '- Name the shape first (calculator, checklist, collection, planner, queue, log, session) from the user\'s words; build that, not a generic tracker.',
+  '- Home does the main job the user asked for: a calculator answers, a checklist shows what is left, a log offers the ONE main action as the primary button.',
+  '- Use the domain\'s own words and the user\'s own numbers as defaults, not generic date + number + note.',
+  '- Only the screens the intents need; one screen is fine. History, charts and tabs belong to logs and sessions unless asked. With 3+ destinations use tabs (home first), not link buttons.',
+  '- Logs: quick add with defaults, a history screen (list rule:true edit:true limit 50, a filter), a progress screen with charts when there is a date plus a number.',
+  '- Parent/child data (a session with many sets, a trip with stops) uses ref + scope; anything with a start and an end is a flow with Start/Finish.',
+  '- No baked-in personal targets; say your assumptions and invite correction.',
 ].join('\n');
 
 export const RECIPES = [
@@ -89,13 +90,22 @@ export const RECIPES = [
     niceToHave: ['several named trips (future: needs parent slot with ref)', 'templates for repeat trips (future)'],
   },
   {
+    id: 'calculator', match: /calculat|what[- ]?ifs?\b|\bsplit\b|\btips?\b|\bloan|mortgage|interest|compound|convert|conversion|percent|\broi\b|profit|\bgains?\b|\bstocks?\b|invest|how much|estimat|\bratio\b|break[- ]?even/i,
+    title: 'Calculators and what-ifs',
+    assumptions: ['The user wants answers from numbers they type, instantly; nothing must be saved to get an answer.', 'Use the numbers in their message as defaults (for "bought at 288, up 800%" the defaults are 288 and 800).', 'Percent inputs are typed as whole percents (800 means 800%).'],
+    intents: ['Type or nudge the numbers and see the answer immediately', 'Try another what-if by changing one number', 'Optionally save a scenario to compare later'],
+    screens: ['home: calculator block (inputs with kinds currency/percent/whole, outputs with formats, 1-2 big headline answers, a note per output when the maths is not obvious)', 'optional: saved scenarios list on home under the calculator or on a second screen (calculator save into a scenarios slot)'],
+    stats: ['none unless scenarios are saved (then count, best result)'],
+    niceToHave: ['save scenario', 'a slider for the what-if number', 'notes field on scenarios'],
+  },
+  {
     id: 'generic', fallback: true, match: /./,
-    title: 'Generic "track X"',
-    assumptions: ['One main record per thing tracked, with a date or datetime, a number if anything is measurable, and a note.', 'If one thing contains many (a trip with stops, a project with tasks) use two slots with a ref.', 'Pick sensible column names yourself; the user binds them to a table.'],
-    intents: ['Add an entry quickly', 'See recent entries and a total or count', 'Look back over time'],
-    screens: ['tabs Home, History (+ Progress when there is a number); home: stats scoped with range, primary Add button, last 3', 'add: form then back', 'history: filter (text chips or period), list rule:true edit:true limit 50', 'progress: period filter, line or bar chart when there is a date and a number'],
-    stats: ['entries count', 'sum or average of the main number'],
-    niceToHave: ['notes field', 'category with options'],
+    title: 'Anything else: pick the shape first',
+    assumptions: ['Read what the user wants to DO: work something out (calculator), get things done (checklist), keep and browse things (collection), plan dates ahead (planner), work through items (queue), look back over time (log), or run a live activity (session).', 'Pick domain column names yourself; the user binds them to a table.'],
+    intents: ['The one job the user named, done on home in as few taps as possible', 'At most 2 follow-up intents the shape implies'],
+    screens: ['calculator: one screen, calculator block (+ saved scenarios list if useful)', 'checklist: one screen, grouped items with toggles, progress, add form', 'collection: list with search and filter, detail screen, add form', 'planner: upcoming list sorted by date, overdue first, add form', 'log: home with stats + Add, history with filter, progress chart when date + number'],
+    stats: ['only stats that answer the user\'s question'],
+    niceToHave: ['notes field', 'category as a choice column'],
   },
 ];
 

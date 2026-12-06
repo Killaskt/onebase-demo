@@ -1,6 +1,6 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5 } from './spec.js';
+import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1 } from './spec.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -18,7 +18,17 @@ function walk(node, fn, rows = [], card = null) {
 
 const MAX_BLOCKS = 6;
 
-export function lintSpec(spec) {
+// SHAPES the agent names in its brief ("Shape: calculator"). The home/history/chart rules are only for logs and
+// sessions; without a known shape (tests, imports) they apply as before.
+export const SHAPES = ['calculator', 'checklist', 'collection', 'planner', 'queue', 'log', 'session'];
+export function shapesOf(brief) {
+  const m = /shape\s*:\s*([^.\n(]*)/i.exec(String(brief || ''));
+  if (!m) return null;
+  const found = SHAPES.filter((x) => new RegExp(`\\b${x}`, 'i').test(m[1]));
+  return found.length ? found : null;
+}
+export function lintSpec(spec, { shapes = null } = {}) {
+  const logShape = !shapes || shapes.includes('log') || shapes.includes('session');
   const out = [];
   if (!spec || !Array.isArray(spec.needs)) return out;
   const screens = screensOf(spec);
@@ -29,16 +39,16 @@ export function lintSpec(spec) {
   screens.forEach((s) => (s.blocks || []).forEach((b) => walk(b, (node, rows, card) => nodes.push({ screen: s.id, node, rows, card }))));
   const isPrimary = (b) => b && (b.type === 'button' || b.type === 'action') && b.style === 'primary';
 
-  if (multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
+  if (logShape && multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
     out.push(`The home screen "${screens[0].id}" has no primary button. Add one for the main action (for example Start or Add).`);
   }
-  if (multi && writes) {
+  if (logShape && multi && writes) {
     const history = screens.slice(1).some((s) => (s.blocks || []).some((b) => b.type === 'list' && !b.scope && (b.rule || (b.limit || 0) >= 20)));
     if (!history) out.push('There is no history screen. Add one with a list (rule:true, limit 50) so entries can be found again.');
   }
   const hasTime = spec.needs.some((n) => n.columns.some((c) => c.kind === 'date' || c.kind === 'datetime'));
   const hasNum = spec.needs.some((n) => n.columns.some((c) => c.kind === 'number'));
-  if (multi && hasTime && hasNum && !blocks.some((b) => b.type === 'chart')) {
+  if (logShape && multi && hasTime && hasNum && !blocks.some((b) => b.type === 'chart')) {
     out.push('There is a date and a number but no chart. Add a progress screen with a chart.');
   }
   for (const s of screens) {
@@ -67,7 +77,7 @@ export function lintSpec(spec) {
 // A spec that uses a feature from a newer OneBase should say so with minVersion, so an older app shows
 // "needs a newer OneBase" instead of failing. Each release lists its features in spec.js (FEATURES_0_5, ...);
 // add the next release's list to this table.
-const FEATURES_BY_VERSION = [['0.5.0', FEATURES_0_5]];
+const FEATURES_BY_VERSION = [['0.5.0', FEATURES_0_5], ['0.5.1', FEATURES_0_5_1]];
 function lintMinVersion(spec, out) {
   for (const [version, features] of FEATURES_BY_VERSION) {
     const used = features.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
@@ -167,7 +177,12 @@ function lintCards(spec, screens, nodes, out) {
     if (!changes(x.node.template) && !(x.node.groupTemplate && changes(x.node.groupTemplate))) continue;
     const adds = nodes.some((y) => y.screen === x.screen && ((y.node.type === 'form' && y.node.slot === x.node.slot)
       || (isAction(y.node) && (y.node.op === 'insert' || y.node.op === 'start') && y.node.target === x.node.slot)));
-    if (!adds) out.push(`Screen "${x.screen}": the collection of "${x.node.slot}" has controls but no way to add a row. Add an action with op "insert" (or "start") for "${x.node.slot}", or a form.`);
+    // A button (or tab) on this screen that opens a screen with a form for the slot counts too.
+    const formScreens = new Set(nodes.filter((y) => y.node.type === 'form' && y.node.slot === x.node.slot).map((y) => y.screen));
+    const here = screens.find((s) => s.id === x.screen);
+    const viaNav = (here && (here.blocks || []).some((b) => b.type === 'button' && formScreens.has(b.to)))
+      || (x.screen === (screens[0] && screens[0].id) && Array.isArray(spec.tabs) && spec.tabs.some((t) => formScreens.has(t.screen)));
+    if (!adds && !viaNav) out.push(`Screen "${x.screen}": the collection of "${x.node.slot}" has controls but no way to add a row. Add an action with op "insert" (or "start") for "${x.node.slot}", or a form.`);
   }
 
   // 4. No two primary actions on one card.

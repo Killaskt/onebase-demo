@@ -21,4 +21,9 @@ export const SUBSET = [
   { slug: 'workout-v4-edit', prompt: V4_EDIT, edit: true, base: 'workout-fresh' },
   { slug: 'packing', prompt: 'packing list for my trip' },
   PROMPTS.find((p) => p.slug === 'reading'),
+  // Shape variety (0.5.1): none of these is a log, so tabs + history + chart would be the wrong answer.
+  { slug: 'stock-whatif', prompt: 'an app to simply calculate stock what ifs' },
+  { slug: 'bill-split', prompt: 'split a dinner bill with friends, with tip' },
+  { slug: 'wedding-guests', prompt: 'plan my wedding guest list' },
+  { slug: 'bills-due', prompt: 'which of my bills are due soon' },
 ];

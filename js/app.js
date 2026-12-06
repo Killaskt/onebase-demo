@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText } from './render.js';
+import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
@@ -596,7 +596,7 @@ function ifaceScreen() {
     : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top, !!tabs);
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, tag: true });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true });
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
   return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${tabs || ''}${edgeTab()}`;
 }
@@ -1890,6 +1890,25 @@ const actions = {
     if (!r.count) { toast('Nothing to share'); render(); return; }
     shareText(r);
   },
+  'calc-reset'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    delete calcFor(v.id)[el.dataset.calc];
+    saveCalc(v.id);
+    render();
+  },
+  'calc-save'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface') return;
+    try {
+      const { table } = saveCalculator(getIface(v.id), el.dataset.calc, calcFor(v.id)[el.dataset.calc]);
+      toast(`Saving to ${table}…`);
+      whenSaved().then((ok) => { if (ok) requestPersistence(); savedToast(ok, `Saved to ${table}`); });
+    } catch (err) {
+      toast(err.message);
+    }
+    render();
+  },
   'search-clear'(el) {
     const v = state.view;
     if (!v || v.type !== 'iface') return;
@@ -1908,7 +1927,7 @@ const actions = {
     const hit = nodeAt(getIface(v.id).spec, el.dataset.node);
     // An action inside a groupTemplate knows its group ($group).
     const extra = el.dataset.group !== undefined ? { group: { value: el.dataset.group, isNull: el.dataset.groupNull === '1' } } : {};
-    if (hit && hit.node.confirm === true && hit.node.op !== 'delete') {
+    if (hit && hit.node.confirm && hit.node.op !== 'delete') {
       state.sheet = { kind: 'act-confirm', node: el.dataset.node, rows: el.dataset.rows, extra, label: hit.node.label, error: null, fresh: true };
       render();
       return;
@@ -2089,7 +2108,7 @@ function refreshSearched(ref) {
   const only = new Set();
   (screen.blocks || []).forEach((b, i) => { if (b && b.slot === sb.slot && ['list', 'collection', 'stats', 'chart'].includes(b.type)) only.add(`${screen.id}.${i}`); });
   if (!only.size) return;
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, only, tag: true });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), only, tag: true });
   for (const [bref, html] of Object.entries(parts.blocks)) {
     const el = $app.querySelector(`[data-bref="${CSS.escape(bref)}"]`);
     if (el) el.outerHTML = html;
@@ -2105,6 +2124,44 @@ function onSearchInput(el) {
   clearTimeout(searchTimer);
   const ref = el.dataset.search;
   searchTimer = setTimeout(() => refreshSearched(ref), 150);
+}
+
+// Calculator blocks (0.5.1): what is typed is kept per interface and block ("<screen>.<index>" -> { key: text }), in memory
+// (so it survives re-renders and leaving the screen) and in localStorage (so it survives a reload). Typing recomputes the
+// results card in place; no render, so the field keeps focus and caret.
+const CALC_KEY = 'onebase.calc.';
+const calcStore = {};
+function calcFor(id) {
+  if (calcStore[id]) return calcStore[id];
+  const out = {};
+  try {
+    const j = JSON.parse(localStorage.getItem(CALC_KEY + id));
+    if (j && typeof j === 'object' && !Array.isArray(j)) {
+      for (const [ref, vals] of Object.entries(j)) {
+        if (!vals || typeof vals !== 'object' || Array.isArray(vals)) continue;
+        const o = Object.create(null);
+        for (const [k, t] of Object.entries(vals)) if (typeof t === 'string' && t.length <= 40) o[k] = t;
+        out[ref] = o;
+      }
+    }
+  } catch { /* storage unavailable or not JSON: start from the defaults */ }
+  return (calcStore[id] = out);
+}
+function saveCalc(id) {
+  try { localStorage.setItem(CALC_KEY + id, JSON.stringify(calcStore[id] || {})); } catch { /* storage unavailable */ }
+}
+function onCalcInput(el) {
+  const v = state.view;
+  if (!v || v.type !== 'iface') return;
+  const ref = el.dataset.calc;
+  const store = calcFor(v.id);
+  (store[ref] ||= Object.create(null))[el.dataset.key] = el.value;
+  saveCalc(v.id);
+  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = `${out.dataset.prefix || ''}${el.value}${out.dataset.suffix || ''}`; }
+  const iface = getIface(v.id);
+  const b = iface && blockAt(iface.spec, ref);
+  const box = b && b.type === 'calculator' ? $app.querySelector(`[data-calc-out="${CSS.escape(ref)}"]`) : null;
+  if (box) box.innerHTML = calcResultsHtml(b, store[ref]);
 }
 
 // Share a list's text: navigator.share where there is one (a secure page), else copy it.
@@ -2331,7 +2388,8 @@ $app.addEventListener('change', (e) => {
 $app.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset && el.dataset.search) { onSearchInput(el); return; }
-  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = el.value; }
+  if (el.dataset && el.dataset.calc && el.dataset.key) { onCalcInput(el); return; }
+  if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = `${out.dataset.prefix || ''}${el.value}${out.dataset.suffix || ''}`; }
   if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   if (el.matches('textarea[name="msg"]')) {
     state.drafts[el.form.dataset.chat] = el.value;

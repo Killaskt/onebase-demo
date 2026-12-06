@@ -52,12 +52,20 @@ describe('invalid top level', () => {
   test('missing name, needs and blocks', () => {
     const e = validateSpec({});
     assert.ok(e.some((x) => /name is required/.test(x)));
-    assert.ok(e.some((x) => /needs must list/.test(x)));
+    assert.ok(e.some((x) => /needs must be a list/.test(x)));
     assert.ok(e.some((x) => /blocks must list/.test(x)));
   });
-  test('empty needs and blocks', () => {
+  test('empty blocks are rejected; empty needs are allowed (a spec that stores nothing)', () => {
     const s = base(); s.needs = []; s.blocks = [];
-    assert.equal(validateSpec(s).length, 2);
+    const e = validateSpec(s);
+    assert.ok(e.some((x) => /blocks must list/.test(x)));
+    assert.ok(!e.some((x) => /needs/.test(x)), e.join(' | '));
+  });
+  test('a calculator-only spec with no needs is valid', () => {
+    const s = { name: 'Tip', icon: '💵', description: 'Tip and split.', minVersion: '0.5.1', needs: [],
+      blocks: [{ type: 'calculator', inputs: [{ key: 'bill', label: 'Bill', kind: 'currency', default: 80 }, { key: 'people', label: 'People', kind: 'whole', default: 4 }],
+        outputs: [{ label: 'Each', expr: 'bill * 1.18 / people', format: 'currency', big: true }] }] };
+    assert.deepEqual(validateSpec(s), []);
   });
 });
 

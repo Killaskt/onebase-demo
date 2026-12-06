@@ -2,6 +2,7 @@
 import { query, run, qi, batch } from './db.js';
 import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS, ROW_CALCS, DAY_CALCS, refsTo, walkNodes, reorderTargets, moveIds, positionPairs, likePattern, formatShareDate, shareText as buildShareText } from './spec.js';
 import { timerView, elapsedSeconds } from './timers.js';
+import { parseExpr, evalExpr } from './expr.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -445,14 +446,21 @@ function formBlock(b, ref, h, ctx) {
   // starting values; app.js then keeps it live as the person types (no re-render, so focus stays put).
   const startVal = (f) => {
     const m = h.meta(b.slot, f.col);
-    if (m.kind === 'boolean') return '0';
-    if (m.kind === 'choice') { const p = logSheet ? prev(f) : ''; return m.options.includes(p) ? p : f.optional === true ? '' : String(m.options[0]); }
+    const hasDflt = m.default !== undefined && m.default !== null && m.default !== '';
+    if (m.kind === 'boolean') return hasDflt && (m.default === true || m.default === 1 || m.default === '1') ? '1' : '0';
+    if (m.kind === 'choice') {
+      const p = logSheet ? prev(f) : '';
+      if (m.options.includes(p)) return p;
+      if (hasDflt && m.options.includes(m.default)) return String(m.default);
+      return f.optional === true ? '' : String(m.options[0]);
+    }
     if (m.kind === 'duration') return logSheet && prev(f) !== '' ? fmtDuration(prev(f)) : '';
     if (Array.isArray(f.options) && f.options.length) return String(f.options[0]);
     if (m.kind === 'date') return new Date().toLocaleDateString('en-CA');
     if (m.kind === 'datetime') return nowIso();
     if (m.kind === 'number') return logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? prev(f) : '';
-    return logSheet ? prev(f) : '';
+    if (logSheet && prev(f) !== '') return prev(f);
+    return hasDflt && m.kind === 'text' ? String(m.default) : '';
   };
   const withWhen = (f, html) => {
     if (!f.when) return html;
@@ -859,6 +867,11 @@ const isBlank = (v) => v === null || v === undefined || v === '';
 const num2 = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const cleanNum = (n) => Math.round(Number(n) * 1e6) / 1e6;
 const SUM_LIKE = ['count', 'sum', 'volume'];
+// A product, difference or volume of a currency column is money too.
+function moneyMeta(h, slot, cols) {
+  for (const col of cols) { const m = col && h.meta(slot, col); if (m && m.format === 'currency') return { kind: 'number', format: 'currency' }; }
+  return null;
+}
 function calcFmt(v, meta) {
   if (isBlank(v)) return '';
   if (meta && meta.kind === 'duration') return fmtDuration(v);
@@ -942,7 +955,7 @@ function evalCalc(c, h, rc, ctx, cache) {
     }
     if (isBlank(v[c.a]) || isBlank(v[c.b]) || !Number.isFinite(Number(v[c.a])) || !Number.isFinite(Number(v[c.b]))) return { raw: null, text: '' };
     const raw = cleanNum(c.calc === 'product' ? Number(v[c.a]) * Number(v[c.b]) : Number(v[c.a]) - Number(v[c.b]));
-    return { raw, text: calcFmt(raw, null) };
+    return { raw, text: calcFmt(raw, moneyMeta(h, row.slot, [c.a, c.b])) };
   }
   if (DAY_CALCS.includes(c.calc)) {
     const raw = dayCalc(c, h, ctx, cache);
@@ -951,7 +964,7 @@ function evalCalc(c, h, rc, ctx, cache) {
   const map = row ? rollupBatch(c, h, ctx, cache, [row.id], row.slot) : rollupBatch(c, h, ctx, cache, null, null);
   const key = row ? String(row.id) : '*';
   const raw = map.has(key) ? map.get(key) : SUM_LIKE.includes(c.calc) ? 0 : null;
-  const meta = ['sum', 'avg', 'min', 'max', 'latest'].includes(c.calc) ? h.meta(c.of, c.col) : null;
+  const meta = ['sum', 'avg', 'min', 'max', 'latest'].includes(c.calc) ? h.meta(c.of, c.col) : c.calc === 'volume' ? moneyMeta(h, c.of, [c.a, c.b]) : null;
   return { raw, text: calcFmt(raw, meta) };
 }
 // The calc objects of a template row (its text fields, and those of card and line children, and progress values).
@@ -1160,6 +1173,10 @@ function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   const txt = (v) => nodeText(v, h, rc, ctx, cache);
   const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? nodeText(t.badge, h, rc, ctx, cache, true) : '';
   const calcBadge = isCalcObj(t.badge); // a counted badge is a number, not the "settled" check mark
+  // Only a date, time or yes/no badge means "settled" (check mark, quieter card); a word such as a status is a plain tag.
+  const bm = typeof t.badge === 'string' && /^\$row\.(\w+)$/.exec(t.badge);
+  const bmeta = bm && rc.length ? h.meta(rc[rc.length - 1].slot, bm[1]) : null;
+  const tagBadge = !calcBadge && !!bmeta && !['date', 'datetime', 'boolean'].includes(bmeta.kind);
   const kids = t.children || [];
   if (t.type === 'line') {
     const ctl = kids.map((c, i) => childHtml(c, `${addr}/${i}`, h, ctx, rc, cache)).join('');
@@ -1175,9 +1192,9 @@ function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   });
   const body = parts.map((p) => (p.acts ? `<div class="tacts">${p.html}</div>` : p.html)).join('');
   const head = title || sub || value || badge
-    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${ev(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${ev(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge${calcBadge ? ' calc' : ''}"${calcBadge && t.badge.label ? ` role="img" aria-label="${esc(`${t.badge.label}: ${badge}`)}" title="${esc(`${t.badge.label}: ${badge}`)}"` : ''}>${ev(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${ev(value)}</span>` : ''}</header>`
+    ? `<header class="tcard-head"><div class="tcard-main">${title ? `<h4 class="tcard-title">${ev(title)}</h4>` : ''}${sub ? `<p class="tcard-sub">${ev(sub)}</p>` : ''}</div>${badge ? `<span class="tbadge${calcBadge ? ' calc' : tagBadge ? ' tag' : ''}"${calcBadge && t.badge.label ? ` role="img" aria-label="${esc(`${t.badge.label}: ${badge}`)}" title="${esc(`${t.badge.label}: ${badge}`)}"` : ''}>${ev(badge)}</span>` : ''}${value ? `<span class="tcard-value mono">${ev(value)}</span>` : ''}</header>`
     : '';
-  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge && !calcBadge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
+  return `<article class="tcard layout-${t.layout === 'row' ? 'row' : 'column'}${badge && !calcBadge && !tagBadge ? ' has-badge' : ''}">${head}${inner}${body ? `<div class="tcard-body">${body}</div>` : ''}</article>`;
 }
 
 function collectionBlock(b, ref, h, ctx) {
@@ -1406,12 +1423,110 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
   throw new Error('Unknown action.');
 }
 
+// ---- The calculator block (0.5.1): type numbers, see answers. The values live in the view (app.js) as the text typed;
+// everything here is a pure function of the block and those texts. Expressions go through js/expr.js, never eval.
+
+// 2592 -> "$2,592.00", -8 -> "-$8.00", 800 -> "800%", 1234.5 -> "1,234.5".
+export function calcFormat(v, format) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  const lo = format === 'currency' ? 2 : 0;
+  const hi = format === 'whole' ? 0 : 2;
+  let n = format === 'whole' ? Math.round(v) : v;
+  const body = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: lo, maximumFractionDigits: hi });
+  const neg = n < 0 && /[1-9]/.test(body);
+  return `${neg ? '-' : ''}${format === 'currency' ? '$' : ''}${body}${format === 'percent' ? '%' : ''}`;
+}
+// The text an input shows: what was typed (raw[key]), else its default.
+export function calcInputText(inp, raw) {
+  if (raw && Object.hasOwn(raw, inp.key) && typeof raw[inp.key] === 'string') return raw[inp.key];
+  return typeof inp.default === 'number' ? String(inp.default) : '';
+}
+// Input texts -> numbers (null when blank or not a number). A null-prototype env, so names like "constructor" are only ever keys.
+export function calcEnv(b, raw) {
+  const env = Object.create(null);
+  for (const inp of b.inputs || []) {
+    const t = String(calcInputText(inp, raw)).trim();
+    let n = t === '' ? NaN : Number(t);
+    if (Number.isFinite(n) && inp.kind === 'whole') n = Math.round(n);
+    if (Number.isFinite(n) && inp.control === 'slider') n = Math.max(Number(inp.min), Math.min(Number(inp.max), n));
+    env[inp.key] = Number.isFinite(n) ? n : null;
+  }
+  return env;
+}
+// Every output with its value: [{ out, value }] (value null = no answer). Earlier outputs are available by key to later ones.
+export function calcCompute(b, raw) {
+  const env = calcEnv(b, raw);
+  const names = (b.inputs || []).map((i) => i.key);
+  const res = [];
+  for (const out of b.outputs || []) {
+    const p = parseExpr(out.expr, names);
+    const value = p.ast ? evalExpr(p.ast, env) : null;
+    res.push({ out, value });
+    if (out.key) { env[out.key] = value; names.push(out.key); }
+  }
+  return res;
+}
+// The results card content: big outputs first, then one line each.
+export function calcResultsHtml(b, raw) {
+  const rows = calcCompute(b, raw);
+  const note = (o) => (o.note ? `<div class="calc-note">${esc(o.note)}</div>` : '');
+  const big = rows.filter((r) => r.out.big === true).map(({ out, value }) => `<div class="calc-big"><div class="calc-big-val mono">${esc(calcFormat(value, out.format))}</div><div class="calc-big-label">${esc(out.label)}</div>${note(out)}</div>`);
+  const lines = rows.filter((r) => r.out.big !== true).map(({ out, value }) => `<div class="calc-line"><span class="calc-lab">${esc(out.label)}</span><span class="calc-val mono">${esc(calcFormat(value, out.format))}</span>${note(out) ? `<span class="calc-line-note">${note(out)}</span>` : ''}</div>`);
+  return big.join('') + lines.join('');
+}
+function calcInputRow(b, ref, inp, raw) {
+  const kind = inp.kind || 'number';
+  const id = `calc-${ref.replace(/\./g, '-')}-${inp.key}`;
+  const text = calcInputText(inp, raw);
+  const data = `data-calc="${esc(ref)}" data-key="${esc(inp.key)}"`;
+  const label = `<label class="calc-label" for="${esc(id)}">${esc(inp.label)}</label>`;
+  const bounds = ['min', 'max'].filter((k) => typeof inp[k] === 'number').map((k) => `${k}="${esc(inp[k])}"`).join(' ');
+  if (inp.control === 'slider') {
+    const n = Math.max(inp.min, Math.min(inp.max, calcEnv(b, raw)[inp.key] ?? inp.min));
+    const step = typeof inp.step === 'number' ? inp.step : 1;
+    return `<div class="row calc-row calc-slider">${label}<div class="slider"><input id="${esc(id)}" type="range" ${bounds} step="${esc(step)}" value="${esc(n)}" ${data}><output class="slider-val mono" for="${esc(id)}">${esc(roundN(n))}</output></div></div>`;
+  }
+  const input = `<input id="${esc(id)}" class="${inp.control === 'stepper' ? 'step-input ' : ''}calc-input" type="number" inputmode="${kind === 'whole' ? 'numeric' : 'decimal'}" step="${kind === 'whole' ? '1' : 'any'}"${inp.control === 'stepper' ? ` ${bounds} data-step="${esc(typeof inp.step === 'number' ? inp.step : 1)}"` : ''} value="${esc(text)}" placeholder="${esc(inp.placeholder || '')}" autocomplete="off" ${data}>`;
+  const pre = kind === 'currency' ? '<span class="calc-affix" aria-hidden="true">$</span>' : '';
+  const post = kind === 'percent' ? '<span class="calc-affix" aria-hidden="true">%</span>' : '';
+  if (inp.control === 'stepper') {
+    return `<div class="row calc-row calc-stepper">${label}<div class="stepper compact calc-step"><button type="button" class="step" data-act="step" data-dir="-1" aria-label="${esc(inp.label)} down">${SVG_STEP_MINUS}</button>${pre}${input}${post}<button type="button" class="step" data-act="step" data-dir="1" aria-label="${esc(inp.label)} up">${SVG_STEP_PLUS}</button></div></div>`;
+  }
+  return `<div class="row calc-row">${label}<span class="calc-in">${pre}${input}${post}</span></div>`;
+}
+function calculatorBlock(b, ref, ctx) {
+  const raw = ctx.calc && ctx.calc[ref] ? ctx.calc[ref] : null;
+  const head = `<div class="block-head calc-head">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<button type="button" class="calc-reset" data-act="calc-reset" data-calc="${esc(ref)}">Reset</button></div>`;
+  const save = b.save ? `<button type="button" class="btn wide calc-save" data-act="calc-save" data-calc="${esc(ref)}">${esc(b.save.label)}</button>` : '';
+  return `<section class="block"><div class="calc">${head}<div class="card calc-inputs">${b.inputs.map((inp) => calcInputRow(b, ref, inp, raw)).join('')}</div><div class="card calc-results" data-calc-out="${esc(ref)}" role="group" aria-label="${esc(b.title ? `${b.title} results` : 'Results')}" aria-live="polite">${calcResultsHtml(b, raw)}</div>${save}</div></section>`;
+}
+// Save button: one row with the mapped values (and the stamp, if any). Throws an Error fit to show.
+export function saveCalculator(iface, ref, raw) {
+  const b = blockAt(iface.spec, ref);
+  if (!b || b.type !== 'calculator' || !b.save) throw new Error('Nothing to save here.');
+  const h = helpers(iface);
+  writable(iface, b.save.slot);
+  const byKey = new Map();
+  for (const inp of b.inputs) byKey.set(inp.key, { label: inp.label, value: calcEnv(b, raw)[inp.key] });
+  for (const { out, value } of calcCompute(b, raw)) if (out.key) byKey.set(out.key, { label: out.label, value });
+  const vals = new Map();
+  for (const [k, colKey] of Object.entries(b.save.cols)) {
+    const r = byKey.get(k);
+    if (!r || r.value === null || r.value === undefined) throw new Error(`${r ? r.label : k} has no value yet, so there is nothing to save.`);
+    if (!iface.bindings[b.save.slot].columns[colKey]) throw new Error(`Column "${colKey}" isn't bound.`);
+    vals.set(colKey, roundN(r.value));
+  }
+  if (b.save.stamp) { if (!iface.bindings[b.save.slot].columns[b.save.stamp]) throw new Error(`Column "${b.save.stamp}" isn't bound.`); vals.set(b.save.stamp, nowStamp()); }
+  insertRow(h, b.save.slot, vals, iface);
+  return { table: h.table(b.save.slot) };
+}
+
 // The screen split in two: `main` scrolls; `dock` is the logging form of an open flow, which the
 // shell pins to the bottom of the screen (thumb reach). Empty when the screen has none.
 export function renderScreenParts(iface, screenId, opts = {}) {
   const h = helpers(iface);
   const screen = screenById(iface.spec, screenId) || screenById(iface.spec, homeScreenId(iface.spec));
-  const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null };
+  const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null, calc: opts.calc || null };
   const out = [];
   const blocks = {};
   let dock = '';
@@ -1431,6 +1546,7 @@ export function renderScreenParts(iface, screenId, opts = {}) {
       } else if (b.type === 'stats') push(statsBlock(b, h, ctx));
       else if (b.type === 'filter') push(filterBlock(b, ref, h, ctx));
       else if (b.type === 'search') push(searchBlock(b, ref, h, ctx));
+      else if (b.type === 'calculator') push(calculatorBlock(b, ref, ctx));
       else if (b.type === 'chart') push(chartBlock(b, h, ctx));
       else if (b.type === 'list') push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
       else if (b.type === 'button') push(buttonBlock(b));

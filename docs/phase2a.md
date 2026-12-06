@@ -163,7 +163,76 @@ the clipboard and toasts "Copied". Placeholders are column keys only. Date forma
 - Search: `search` is a screen-level block (kept out of `BLOCK_TYPES` so old error messages stay identical; max 2 per screen; 1-4 unique text/choice columns; optional `placeholder` <= 60). It filters list, collection, stats and chart blocks of the same slot through `extraConds`. LIKE is `LIKE ? ESCAPE '\'` with the pattern bound, so it is case-insensitive for ASCII only (SQLite default). The text lives in `view.filters[ref]` (survives re-renders, not restarts). Typing re-renders only the affected blocks (`renderScreenParts(..., { only, tag })` and `data-bref`), 150 ms debounce; Enter closes the keyboard.
 - Share: list `share: { line, date?, title? }`; line <= 200 chars, placeholders are non-ref column keys, title <= 60. Without `date` the format is `D MMM`; date and datetime columns use it (day only); durations use `m:ss`/`h:mm:ss`, numbers as displayed, empty values are blank. The rows come from the same query as the list (`listRows`). `navigator.share({ title, text })` when it exists and the page is a secure context (title = share.title or the interface name); `AbortError` does nothing; any other failure, or no share, copies with the existing copy helper ("Copied"). An empty list toasts "Nothing to share".
 
-## D. Agent, examples, marketplace (Claude Code)
+## D. Calculator block (0.5.1)
+
+A "type numbers, see answers instantly" block, for what-ifs and quick maths (stock gains, tips, unit prices). Source: a user asked for
+an app "to simply calculate stock what-ifs" and the agent could only build a data log. Bumps the app to 0.5.1 (`js/version.js`, `sw.js`
+CACHE `onebase-0.5.1`, `js/expr.js` in `sw.js` FILES). A spec using it should carry `"minVersion": "0.5.1"`; `FEATURES_0_5_1` in
+`js/spec.js` ("calculator blocks") is the predicate, and `js/lint.js` must list it as `['0.5.1', FEATURES_0_5_1]` in `FEATURES_BY_VERSION` for the soft note.
+
+```json
+{ "type": "calculator", "title": "What if",
+  "inputs": [
+    { "key": "buy", "label": "Buy price", "kind": "currency", "default": 288 },
+    { "key": "gain", "label": "Gain", "kind": "percent", "default": 800 },
+    { "key": "invested", "label": "Amount invested", "kind": "currency", "default": 1000 } ],
+  "outputs": [
+    { "key": "target", "label": "Price after gain", "expr": "buy * (1 + gain / 100)", "format": "currency" },
+    { "key": "worth", "label": "Worth", "expr": "invested * (1 + gain / 100)", "format": "currency", "big": true },
+    { "label": "Profit", "expr": "worth - invested", "format": "currency" },
+    { "label": "Shares", "expr": "invested / buy", "format": "number" } ],
+  "save": { "slot": "scenarios", "label": "Save scenario", "cols": { "buy": "buy_price", "gain": "gain_pct", "worth": "worth" } } }
+```
+
+### Shape
+- Screen-level block, at most 2 per screen, on any screen and in single-screen specs. Not allowed in card/collection templates. Kept out of
+  `BLOCK_TYPES` like `search`, so the old "type must be one of ..." message is unchanged. It needs no slot of its own (but a spec still needs at
+  least one need, as always).
+- `title` optional, 40 characters at most.
+- `inputs` 1-8: `key` (`/^[a-z][a-z0-9_]{0,23}$/`, unique across inputs and outputs), `label` (40), `kind` `number` (default) | `currency` | `percent` |
+  `whole`, optional `default` (finite), `min`, `max`, `step` (> 0), `placeholder` (30), `control` `field` (default) | `stepper` | `slider` (slider needs `min`
+  and `max`). A percent input's value in expressions is the number as typed (800 means 800%). `default` must lie within `min`/`max` when both are given.
+- `outputs` 1-8: optional `key` (same rules), `label` (40), `expr` (200 characters), `format` `number` (default, up to 2 decimals) | `currency` | `percent`
+  (value plus "%") | `whole`, `big: true` (at most 2), `note` (80, drawn small under the value). An output may use inputs and EARLIER outputs' keys only.
+- `save` optional: `slot` (write access), `label` (the button), `cols` (1-8 entries, input or output key -> a number column of the slot, no column twice), optional
+  `stamp` (a datetime column of the slot that gets "now").
+
+### Expression grammar (`js/expr.js`)
+```
+expr = term (("+"|"-") term)*      term = unary (("*"|"/") unary)*      unary = ("-"|"+") unary | power
+power = primary ("^" unary)?       primary = number | name | call | "(" expr ")"
+call = fn "(" expr ("," expr)* ")"   fn: min(a,b,...) max(...) round(x) round(x, 0..6) floor ceil abs sqrt pow(a,b)
+```
+Numbers are `123`, `1.5`, `.5` (no exponent form). `^` is right-associative and binds tighter than `* /`; `-2^2` is -4. Names must be in the allowed set
+passed to the parser; anything else (`alert(1)`, `buy.constructor`, `__proto__`, `a;b`, `buy buy`) is an error with a position, for example
+`position 1: unknown name "price" (use one of: buy, gain, invested)`. Limits: 200 characters, nesting depth 20 (brackets, calls, unary signs and `^` chains),
+64 nodes. `parseExpr(src, names)` returns `{ ast }` or `{ error }`; `evalExpr(ast, env)` returns a number or `null` (blank input, division by zero, a result that is
+not finite such as `sqrt(-1)`). The env is a null-prototype object read with `Object.hasOwn`; there is no eval, Function, `with` or property access anywhere.
+`round` rounds halves away from zero (`round(1.005, 2)` is 1.01).
+
+### Behaviour
+- Inputs are compact rows (label left, field right): `$` prefix for currency, `%` suffix for percent, `inputmode="decimal"` (`numeric` for whole; whole input values are
+  rounded when used). `stepper` reuses the `- / +` buttons and the `data-act="step"` handler; `slider` is a range input with its value beside it (values are clamped to min/max).
+  A stepper clamps to min/max, a plain field does not.
+- Results card below: big outputs first (large mono, stats-like), then one line per output (label left, value right in mono). A blank result is an em dash. The card is
+  `role="group"` with `aria-live="polite"`. Currency shows `$2,592.00` (negatives `-$8.00`), the same style as columns with `format: "currency"`.
+- Typing recomputes the results card in place on every `input` event (no render, no debounce): focus and caret stay. Steppers and sliders fire the same event.
+- Values are kept as typed text in `calcStore` (`js/app.js`), keyed by interface id, then `<screen id>.<block index>` then input key, so they survive re-renders and
+  leaving and returning, and mirrored into `localStorage` (`onebase.calc.<interface id>`, every access in try/catch; it works without it). A cleared field stays blank (it does
+  not fall back to the default). "Reset" (a small link in the block head) drops that block's values and re-renders with the defaults.
+- Save (a secondary-style wide button, only when `save` is set) inserts one row with just the mapped values (rounded to 6 decimals), plus `stamp` when set, through the
+  same insert path as actions (so `reorder` slots still get a position). It refuses with a toast ("Gain has no value yet, so there is nothing to save.") when a saved value is
+  blank. Then the usual "Saving to ..." / "Saved to ..." toast and a render, so lists of that slot refresh. The typed values stay.
+- 390 px: label and field share a row; the label wraps; nothing overflows.
+
+### Deviations and notes
+- `renderScreenParts` takes `opts.calc` (the value store for the interface) so the renderer stays a pure function of its inputs.
+- Output keys may not repeat an input key (one key space), and a key may be any valid identifier, including `constructor`, because values are only ever own keys of a
+  null-prototype env.
+- There is no `when`, no percent-of-column or lookup into table data: a calculator only does arithmetic on what is typed.
+- The save button writes numbers only (number columns); there is no way to save text notes with it.
+
+## E. Agent, examples, marketplace (Claude Code)
 
 - SYSTEM teaches A1–C3 briefly with when-to-use guidance; the workout worked example uses `whole`,
   `choice`, a rest countdown and `volume`/`max` calcs; recipes and lint updated; new prompt hash recorded
@@ -173,7 +242,7 @@ the clipboard and toasts "Copied". Placeholders are column keys only. Date forma
   `workout-cards`, `gen-reading`); other entries stay. Each shows the prompt and reply that made it, the run
   date and the OneBase version.
 
-## E. Tests (Definition of Done)
+## F. Tests (Definition of Done)
 
 - Unit: validator accept/reject for every new field; calc SQL results on fixture data (rollups, volume,
   streak across a gap and ending yesterday, days_since empty); duration parse/format; choice write

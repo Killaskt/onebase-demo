@@ -83,6 +83,7 @@ const ICON = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   chev: svg('<path d="M9 5l7 7-7 7"/>', 'class="chev"'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  agent: svg('<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/>'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>'),
   edit: svg('<path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/>'),
   retry: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>'),
@@ -153,9 +154,18 @@ function blockScreen() {
   return '';
 }
 
+// The floating nav: a glass pill of tabs plus the detached round agent button, in one row that
+// floats over the bottom of the screen (position, safe area and content clearance in styles.css).
+// The pill holds the app tabs on root screens, or the interface's own spec tabs inside one; with no
+// tabs only the button shows. The button is hidden while any sheet or the drawer is open.
+const MAX_PILL_TABS = 5; // the spec validator caps tabs at 5; never draw more even if one slips through
+function floatingNav(pill = '') {
+  const hide = state.sheet ? ' hidden' : '';
+  return `<div class="fnav ${pill ? 'has-pill' : 'no-pill'}">${pill}<button class="agent-fab" data-act="agent-chat" aria-label="Agent chat" aria-haspopup="dialog"${hide}>${ICON.agent}</button></div>`;
+}
 function tabbar() {
-  const tab = (id, label, icon) => `<button class="tab ${state.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${icon}<span>${label}</span></button>`;
-  return `<nav class="tabbar">${tab('home', 'Home', ICON.home)}${tab('market', 'Marketplace', ICON.market)}${tab('data', 'My Data', ICON.data)}</nav>`;
+  const tab = (id, label, icon) => `<button class="tab ${state.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${icon}<span class="tab-label">${label}</span></button>`;
+  return floatingNav(`<nav class="tabbar fpill" aria-label="Main">${tab('home', 'Home', ICON.home)}${tab('market', 'Marketplace', ICON.market)}${tab('data', 'My Data', ICON.data)}</nav>`);
 }
 
 // Ledger: the interface's icon sits on a neutral tile (the spec's colour isn't used; amber is reserved for live).
@@ -235,7 +245,8 @@ function homeResume(list) {
 function homeScreen() {
   const list = loadInterfaces();
   const tiles = list.map(ifaceCard).join('');
-  return `<main class="scroll home">
+  const resume = homeResume(list);
+  return `<main class="scroll home ${resume ? 'has-bar' : ''}">
     ${installPrompt()}
     <h1 class="large-title">${greeting()}</h1>
     <div class="sec-h"><h2 class="cap">Interfaces · ${list.length}</h2>${list.length ? '<span class="sec-note">Press and hold for options</span>' : ''}</div>
@@ -247,7 +258,7 @@ function homeScreen() {
     <div class="sec-h"><h2 class="cap">Your database</h2><button class="sec-link" data-act="export">Export</button></div>
     ${dbCard()}
     <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
-  </main>${homeResume(list)}`;
+  </main>${resume}`;
 }
 
 function draftStatus(d, ifaces) {
@@ -404,7 +415,15 @@ function themeControl() {
   const t = THEME();
   const cur = t ? t.pref() : 'system';
   return `<div class="seg theme-seg" role="radiogroup" aria-label="Appearance">${THEME_LABELS.map(([p, label]) => `<button class="seg-btn ${cur === p ? 'on' : ''}" role="radio" aria-checked="${cur === p}" data-act="theme" data-pref="${p}">${label}</button>`).join('')}</div>
-    <p class="hint theme-hint">Follows the system, or set Light or Dark by hand.</p>`;
+    <p class="hint theme-hint">Follows the system, or set Light or Dark by hand.</p>
+    ${glassSwitch()}`;
+}
+// "Reduce glass": draws the floating nav solid, without blur. Off by default. iOS Safari has no
+// prefers-reduced-transparency, so this switch is the way to ask for it (and the kill switch if blur janks).
+function glassSwitch() {
+  const t = THEME();
+  const off = !!(t && t.glass && t.glass() === 'off');
+  return `<button class="glass-row" role="switch" aria-checked="${off}" data-act="glass"><span class="glass-label"><span>Reduce glass</span><span class="hint">Solid nav bar, no blur</span></span><span class="switch ${off ? 'on' : ''}" aria-hidden="true"><i></i></span></button>`;
 }
 function appearanceCard() {
   return `<section class="block appearance" aria-labelledby="appearance-h"><h3 class="block-title" id="appearance-h">Appearance</h3>${themeControl()}</section>`;
@@ -545,12 +564,12 @@ function screenStack(iface) {
 const topOf = (stack) => parseEntry(stack[stack.length - 1]);
 
 // Slim bar shown while a flow of this interface is open and the user is elsewhere.
-function activeBar(iface, top, aboveTabs = false) {
+function activeBar(iface, top) {
   let f = null;
   try { f = activeFlow(iface); } catch (e) { console.error(e); }
   if (!f || f.screen === top.id) return { html: '', on: false };
   const dur = f.minutes >= 60 ? `${Math.floor(f.minutes / 60)} h ${f.minutes % 60} min` : `${f.minutes} min`;
-  return { on: true, html: `<button class="active-bar${aboveTabs ? ' above-tabs' : ''}" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
+  return { on: true, html: `<button class="active-bar" data-act="resume-flow" data-to="${esc(f.screen)}"><span class="active-dot"></span><span class="active-text">${esc(iface.spec.name)} · ${esc(dur)}</span><span class="active-go">Resume${ICON.chev}</span></button>` };
 }
 
 // "WED 2 DEC · WEEK 49": the date above an interface's title (ISO week, weeks start Monday).
@@ -583,7 +602,7 @@ function ifaceScreen() {
   const iface = getIface(v.id);
   if (!iface) { state.view = null; return homeScreen() + tabbar(); }
   const problem = openProblem(iface.spec);
-  if (problem) return newerScreen(iface, problem);
+  if (problem) return newerScreen(iface, problem) + floatingNav();
   const stack = screenStack(iface);
   const top = topOf(stack);
   const screen = screenById(iface.spec, top.id);
@@ -595,17 +614,17 @@ function ifaceScreen() {
     ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`
     : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
-  const bar = activeBar(iface, top, !!tabs);
+  const bar = activeBar(iface, top);
   const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true });
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
-  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${tabs || ''}${edgeTab()}`;
+  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
 }
 
-// The interface's own bottom tab bar: only on a tab screen at the root of the stack.
+// The interface's own tabs, drawn in the floating pill: only on a tab screen at the root of the stack.
 function ifaceTabs(iface, top, stack) {
-  const tabs = tabsOf(iface.spec);
+  const tabs = tabsOf(iface.spec).slice(0, MAX_PILL_TABS);
   if (!tabs.length || stack.length !== 1 || top.row !== null || !tabs.some((t) => t.screen === top.id)) return '';
-  return `<nav class="iface-tabs" aria-label="Tabs">${tabs.map((t) => `<button class="iface-tab ${t.screen === top.id ? 'on' : ''}" data-act="iface-tab" data-screen="${esc(t.screen)}" ${t.screen === top.id ? 'aria-current="page"' : ''}><span class="iface-tab-ico" aria-hidden="true">${esc(t.icon || '●')}</span><span class="iface-tab-label">${esc(t.label)}</span></button>`).join('')}</nav>`;
+  return `<nav class="iface-tabs fpill" aria-label="${esc(iface.spec.name)} tabs">${tabs.map((t) => `<button class="iface-tab ${t.screen === top.id ? 'on' : ''}" data-act="iface-tab" data-screen="${esc(t.screen)}" ${t.screen === top.id ? 'aria-current="page"' : ''}><span class="iface-tab-ico" aria-hidden="true">${esc(t.icon || '●')}</span><span class="iface-tab-label">${esc(t.label)}</span></button>`).join('')}</nav>`;
 }
 
 // The only OneBase control inside an interface. Pulses once, the first time it is ever shown.
@@ -644,6 +663,13 @@ function drawerSheet(s) {
     <section class="drawer-sec" aria-labelledby="dr-appearance"><h3 class="cap" id="dr-appearance">Appearance</h3>${themeControl()}</section>
     <button class="drawer-uninstall" data-act="menu-uninstall">${ICON.trash}<span class="dr-main"><span class="dr-label">Uninstall interface</span><span class="dr-sub">Your ${esc(fmtCount(rows))} row${rows === 1 ? '' : 's'} stay in your database</span></span></button>
     <p class="drawer-note">${bound ? `Bound to ${bound}. ` : ''}Deleting this interface keeps the data.</p>`;
+}
+
+// The sheet the floating agent button opens. Empty for now: no composer, no model, no network.
+function agentChatSheet() {
+  return `<div class="sheet-head agent-chat-head"><div><h2 id="agent-chat-h">Agent</h2><p>Your assistant for every interface.</p></div>
+    <button class="icon-btn agent-chat-close" data-act="close-sheet" aria-label="Close">${ICON.close}</button></div>
+    <p class="agent-empty">Nothing here yet. Soon you can ask about your data and get things done from here.</p>`;
 }
 
 function agentSheet(s) {
@@ -1050,6 +1076,11 @@ function sheetHtml() {
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><aside class="drawer ${fresh}" role="dialog" aria-label="OneBase menu">${drawerSheet(s)}</aside>`;
   }
+  if (s.kind === 'agent-chat') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet agent-chat ${fresh}" role="dialog" aria-modal="true" aria-labelledby="agent-chat-h"><div class="grabber"></div>${agentChatSheet()}</div>`;
+  }
   if (s.kind === 'agent') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -1069,6 +1100,7 @@ let skipLogKeep = false;
 let lastChatKey = null;
 let forceBottom = false;
 let pendingFocus = null;
+let focusFab = false; // after the agent sheet closes, focus goes back to the button that opened it
 const chatScroller = () => $app.querySelector('.scroll.chat');
 const gap = (el) => el.scrollHeight - el.scrollTop - el.clientHeight;
 // The chat box grows to about 8 lines (22px line height, 8px padding top and bottom), then scrolls.
@@ -1102,6 +1134,7 @@ function render() {
   if (state.undo && (state.block || !state.view || state.view.type !== 'iface' || state.view.id !== state.undo.ifaceId)) dropUndo();
   if (state.block) {
     $app.innerHTML = blockScreen();
+    $app.classList.remove('has-fnav');
     lastKey = '';
     return;
   }
@@ -1134,6 +1167,7 @@ function render() {
   else body = (state.tab === 'home' ? homeScreen() : state.tab === 'market' ? marketScreen() : dataScreen()) + tabbar();
   const immersive = !!(state.view && state.view.type === 'iface');
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
+  $app.classList.toggle('has-fnav', !!$app.querySelector(':scope > .fnav'));
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
   if (logKeep) {
@@ -1169,6 +1203,15 @@ function render() {
     const fbn = $app.querySelector('textarea[name="fbnote"]');
     if (fbn) fbn.focus({ preventScroll: true });
   }
+  if (state.sheet && state.sheet.kind === 'agent-chat' && state.sheet.focusIn) {
+    state.sheet.focusIn = false;
+    const c = $app.querySelector('.agent-chat-close');
+    if (c) c.focus({ preventScroll: true });
+  } else if (focusFab && !state.sheet) {
+    const fab = $app.querySelector('.agent-fab');
+    if (fab) fab.focus({ preventScroll: true });
+  }
+  focusFab = false;
   updateToLatest();
   lastKey = key;
   $app.querySelectorAll('form[data-form]').forEach(syncFormWhen);
@@ -1465,6 +1508,7 @@ const actions = {
     hid.dispatchEvent(new Event('input', { bubbles: true }));
   },
   theme(el) { const t = THEME(); if (t) t.set(el.dataset.pref); render(); },
+  glass() { const t = THEME(); if (t && t.setGlass) t.setGlass(t.glass() === 'off' ? 'on' : 'off'); render(); },
   open(el) {
     const saved = ui.stacks[el.dataset.id];
     state.view = { type: 'iface', id: el.dataset.id, stack: Array.isArray(saved) ? [...saved] : undefined };
@@ -1480,6 +1524,12 @@ const actions = {
   drawer() {
     if (!state.view || state.view.type !== 'iface' || state.sheet) return;
     state.sheet = { kind: 'drawer', id: state.view.id, fresh: true };
+    render();
+  },
+  'agent-chat'() {
+    if (state.sheet || state.block) return;
+    if (state.view && state.view.type === 'new') return; // the New-interface chat has no agent button
+    state.sheet = { kind: 'agent-chat', fresh: true, focusIn: true };
     render();
   },
   'agent-open'() { state.view.stopped = false; state.sheet = { kind: 'agent', id: state.view.id, fresh: true }; render(); },
@@ -1628,6 +1678,7 @@ const actions = {
   scrim() { actions['close-sheet'](); },
   'close-sheet'() {
     const s = state.sheet;
+    if (s && s.kind === 'agent-chat') focusFab = true;
     state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
     render();
@@ -2412,6 +2463,20 @@ const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 // Enter sends on a desktop keyboard; on touch devices it is a newline and the button sends.
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
+  // The agent sheet is modal: Escape closes it and Tab cycles inside it.
+  if (state.sheet && state.sheet.kind === 'agent-chat') {
+    if (e.key === 'Escape') { e.preventDefault(); actions['close-sheet'](); return; }
+    if (e.key === 'Tab') {
+      const dlg = $app.querySelector('.sheet.agent-chat');
+      const items = dlg ? [...dlg.querySelectorAll('button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled) : [];
+      if (!items.length) return;
+      const i = items.indexOf(document.activeElement);
+      const next = e.shiftKey ? (i <= 0 ? items[items.length - 1] : items[i - 1]) : (i < 0 || i === items.length - 1 ? items[0] : items[i + 1]);
+      e.preventDefault();
+      next.focus();
+      return;
+    }
+  }
   if (e.key === 'Enter' && el.dataset && el.dataset.search) { e.preventDefault(); el.blur(); return; } // "search" on a phone keyboard closes it
   // Radio groups (choice, rating): arrow keys move the choice, like native radios.
   if (el.matches && el.matches('[role="radio"][data-act="radio-pick"]') && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
@@ -2543,7 +2608,9 @@ function syncUi() {
 let touch = null;
 $app.addEventListener('touchstart', (e) => {
   const t = e.touches[0];
-  touch = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, edge: t.clientX >= $app.getBoundingClientRect().right - 24 } : null;
+  // A touch that starts on the floating nav (the agent button sits near the edge) never opens the drawer.
+  const onNav = !!(e.target && e.target.closest && e.target.closest('.fnav'));
+  touch = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, edge: !onNav && t.clientX >= $app.getBoundingClientRect().right - 24 } : null;
 }, { passive: true });
 $app.addEventListener('touchend', (e) => {
   const st = touch;

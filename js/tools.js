@@ -30,7 +30,7 @@ const SEP = '__';
 // ---------- bookkeeping tables ----------
 // Every agent action (allowed, denied, failed, undone). Local only: it is never sent to the model.
 export const AGENT_LOG_SQL = 'CREATE TABLE IF NOT EXISTS _ob_agent_log (id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT, at TEXT, iface TEXT, tool TEXT, op TEXT, params TEXT, row_ids TEXT, status TEXT)';
-// Per-interface switch for agent tools (D6: marketplace interfaces start off).
+// Per-interface switch for agent tools (D6: third-party marketplace interfaces start off; built-in catalog apps start on).
 export const AGENT_TOOLS_SQL = 'CREATE TABLE IF NOT EXISTS _ob_agent_tools (iface TEXT PRIMARY KEY, enabled INTEGER NOT NULL, at TEXT)';
 
 export function logAction({ chat, iface, tool, op, params, rowIds, status }) {
@@ -51,17 +51,35 @@ export function listLog(chat) {
   try { return query('SELECT * FROM _ob_agent_log WHERE chat = ? ORDER BY id', [String(chat)]); } catch { return []; }
 }
 
-// D6: tools of an interface installed from the marketplace (its source is a catalog key) stay off until the person
-// turns them on. Interfaces the person built are on.
-export function isMarketplace(iface, catalogKeys) {
-  return !!(iface && iface.source && catalogKeys && catalogKeys.has(iface.source));
+// Where an interface comes from (Shaz, Dec 8, 2026, ~12:27 AM ET): 'built-in' for the catalog apps that ship with
+// OneBase (the seeded ones and the ones in the Marketplace tab), 'built' for interfaces the person made, and
+// 'third-party' for apps from outside. Only third-party apps' agent tools start off.
+export const ORIGINS = ['built-in', 'built', 'third-party'];
+export const ORIGIN_COLUMN_SQL = "ALTER TABLE _ob_interfaces ADD COLUMN origin TEXT";
+let originReady = false;
+// Adds _ob_interfaces.origin when it is missing (databases from before 0.7.0), once per database.
+export function ensureOriginColumn() {
+  try {
+    if (!query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_ob_interfaces'").length) return false;
+    if (!query('PRAGMA table_info(_ob_interfaces)').some((c) => c.name === 'origin')) run(ORIGIN_COLUMN_SQL);
+    originReady = true;
+    return true;
+  } catch { return false; }
+}
+export function originOf(iface, catalogKeys) {
+  if (iface && ORIGINS.includes(iface.origin)) return iface.origin;
+  // Rows from before the origin flag: a catalog key means a built-in catalog app, no source means the person's own.
+  return iface && iface.source && catalogKeys && catalogKeys.has(iface.source) ? 'built-in' : 'built';
+}
+export function isThirdParty(iface, catalogKeys) {
+  return originOf(iface, catalogKeys) === 'third-party';
 }
 function storedSwitch(id) {
   try { const r = query('SELECT enabled FROM _ob_agent_tools WHERE iface = ?', [id])[0]; return r ? Number(r.enabled) === 1 : null; } catch { return null; }
 }
 export function toolsEnabled(iface, catalogKeys) {
   const s = storedSwitch(iface.id);
-  return s === null ? !isMarketplace(iface, catalogKeys) : s;
+  return s === null ? !isThirdParty(iface, catalogKeys) : s;
 }
 export function setToolsEnabled(id, on) {
   batch((exec) => {

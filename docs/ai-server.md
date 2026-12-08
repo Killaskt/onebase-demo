@@ -28,6 +28,20 @@ logs carry only status, tokens, cost and timing.
 Error codes the app understands: `rate_limited`, `over_budget`, `paused`, `prompt_not_allowed`
 (plus `bad_request`, `too_large`, `forbidden_origin`, `turnstile_failed`, `upstream`, `server`).
 
+## Free agent chat (`kind: 'chat'`, 0.7.1)
+
+People without a key can chat with the agent in **summary-only** mode (`js/free-chat.js`, server checks in
+`supabase/functions/_shared/chat.js`). The app sends a structured summary (interface names, tables, columns,
+row counts, summary tool names), summary tool definitions (`aggregate`, `navigate`, `list_tools`,
+`needs_own_key`), the typed messages and summary-shaped tool results. The server refuses anything carrying rows
+(`rows_not_allowed`), any other tool (`tool_not_allowed`), bodies over 64 KB, more than 5 model requests per typed
+message (`step_cap`), and a system prompt that does not start with the chat marker and match a hash. It calls
+Haiku (`claude-haiku-5-5`, priced from `model_prices`) without streaming, `max_tokens` 1024, effort low, and passes
+back only text and calls to offered tools. Each typed message counts once in `usage_daily.chat_count` (30 per device
+per day, `CHAT_PER_DAY`; an IP gets `ip_multiplier` times that); every step's cost goes to the same device, IP and
+global spend as builds, so the $0.30 per device per month cap covers chat too. Migration:
+`supabase/migrations/20261208_free_chat.sql`. Prompt hash: `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --chat`.
+
 ## Settings: `ops_config` (one row, id = 1)
 
 | Field | Default | Meaning |

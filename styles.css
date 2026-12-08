@@ -1034,6 +1034,9 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .sheet.agent-chat .scroll.chat { flex: 1; min-height: 0; padding: 6px 16px 12px; }
 .sheet.agent-chat .composer-wrap { flex: none; }
 .agent-error { color: var(--danger); }
+.agent-own-key { display: flex; gap: 8px; align-items: flex-start; }
+.agent-own-key svg { flex: none; margin-top: 3px; }
+.free-chat-note { margin: 0 16px 4px; }
 .agent-action { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border-radius: 12px; background: var(--glass-bg); border: 1px solid var(--glass-border); font-size: 14px; color: var(--ink-2); }
 .agent-action svg { width: 18px; height: 18px; flex: none; color: var(--ok); }
 .agent-action .aa-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

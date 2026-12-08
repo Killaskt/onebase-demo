@@ -17,6 +17,7 @@ import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isMarketplace, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
+import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
 const $app = document.getElementById('app');
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -678,7 +679,10 @@ function drawerSheet(s) {
 const CATALOG_KEYS = new Set(CATALOG.map((c) => c.key));
 // Tables fed by connectors are never read by the chat. There are no connectors yet, so the list is empty.
 const CONNECTOR_TABLES = [];
-const newAgentChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, items: [], api: [], busy: false, ctl: null, always: false, inPlay: new Set(), showTools: false, stream: '', handoff: null });
+// Free summary-only chat (0.7.1): no key, free AI on, and the server has not turned it down this session.
+let freeChatDown = false;
+const freeChatOn = () => chatPath({ key: getKey(), serverOn: serverAvailable(), down: freeChatDown }) === 'free';
+const newAgentChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, items: [], api: [], freeApi: [], busy: false, ctl: null, always: false, inPlay: new Set(), showTools: false, stream: '', handoff: null });
 state.agent = newAgentChat();
 const consentWaiters = new Map(); // consent card id -> resolve(allowed)
 let consentSeq = 0;
@@ -687,6 +691,7 @@ function agentItem(m, i) {
   if (m.role === 'user') return `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>`;
   if (m.role === 'agent') return `<div class="msg them"><div class="bubble">${esc(m.text)}</div></div>`;
   if (m.role === 'note') return `<p class="stopped">${esc(m.text)}</p>`;
+  if (m.role === 'own-key') return `<div class="msg them"><div class="bubble agent-own-key">${ICON.lock}<span>${esc(m.text)}</span></div><div class="msg-actions"><button class="act" type="button" data-act="key"><span>Add your key</span></button></div></div>`;
   if (m.role === 'error') {
     return `<div class="msg them"><div class="bubble agent-error" role="alert">${esc(m.text)}</div>${m.retry && i === state.agent.items.length - 1 && !state.agent.busy ? `<div class="msg-actions"><button class="act" type="button" data-act="agent-retry" data-keepfocus>${ICON.retry}<span>Try again</span></button></div>` : ''}</div>`;
   }
@@ -722,8 +727,9 @@ function agentToolsPanel() {
 function agentChatSheet() {
   const c = state.agent;
   const live = !!getKey();
-  const empty = c.items.length ? '' : `<p class="agent-empty">${live ? 'Ask about your data, log something, or describe an interface to build. I ask before I read rows or change anything.' : esc(NO_KEY_LINE)}</p>`;
-  const chips = live || c.busy ? [] : SCRIPTED_CHAT;
+  const free = !live && freeChatOn();
+  const empty = c.items.length ? '' : `<p class="agent-empty">${live ? 'Ask about your data, log something, or describe an interface to build. I ask before I read rows or change anything.' : free ? 'Ask about your interfaces and how much is in them. I ask before I work anything out.' : esc(NO_KEY_LINE)}</p>`;
+  const chips = live || free || c.busy ? [] : SCRIPTED_CHAT;
   return `<div class="sheet-head agent-chat-head"><div><h2 id="agent-chat-h">Agent</h2><p>Your assistant for every interface.</p></div>
     <button class="icon-btn agent-new" type="button" data-act="agent-new" aria-label="New chat">${ICON.plus}</button>
     <button class="icon-btn agent-chat-close" data-act="close-sheet" aria-label="Close">${ICON.close}</button></div>
@@ -732,19 +738,25 @@ function agentChatSheet() {
       <button class="link agent-tools-btn" type="button" data-act="agent-tools" aria-expanded="${c.showTools}" aria-controls="agent-tools-list">Interface tools</button>
     </div>
     ${c.showTools ? agentToolsPanel() : ''}
+    ${free ? `<p class="privacy free-chat-note">${ICON.lock}<span>${esc(FREE_CHAT_LINE)}</span></p>` : ''}
     <main class="scroll chat agent-log" aria-live="polite">${empty}${c.items.map(agentItem).join('')}${c.busy ? `${c.stream ? `<div class="msg them"><div class="bubble agent-stream">${esc(c.stream)}</div></div>` : ''}<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${c.waiting ? 'Waiting for you…' : 'Thinking…'}</span></div></div>` : ''}</main>
-    ${composer('agent', chips, live ? 'Ask about your data…' : 'Try an example below…', c.busy, { picker: false })}`;
+    ${composer('agent', chips, live ? 'Ask about your data…' : free ? 'Ask about your interfaces…' : 'Try an example below…', c.busy, { picker: false })}`;
 }
 
 const agentSummaries = () => loadInterfaces().map((i) => interfaceSummary(i, { enabled: toolsEnabled(i, CATALOG_KEYS), excluded: CONNECTOR_TABLES }));
+// Free chat: the structured summary (names, columns, counts, summary tool names); never row values.
+const freeSummaries = () => loadInterfaces().map((i) => {
+  const on = toolsEnabled(i, CATALOG_KEYS);
+  return freeSummary(interfaceSummary(i, { enabled: on, excluded: CONNECTOR_TABLES }), on ? availableTools(i, { excluded: CONNECTOR_TABLES }) : []);
+});
 const onScreenId = () => (state.view && state.view.type === 'iface' ? state.view.id : null);
 
 // Tool definitions for one step: built-ins, then the interface on screen, then the ones the model loaded with
 // list_tools; on Home, every interface whose tools are on (up to MAX_TOOLS_PER_TURN in all).
-function agentToolDefs(c) {
+function agentToolDefs(c, free = false) {
   const all = loadInterfaces();
   const on = all.filter((i) => toolsEnabled(i, CATALOG_KEYS));
-  const defs = builtinTools(all.map((i) => i.id));
+  const defs = free ? freeBuiltinTools(all.map((i) => i.id)) : builtinTools(all.map((i) => i.id));
   const here = onScreenId();
   const order = [...(here ? [here] : []), ...c.inPlay, ...(here ? [] : on.map((i) => i.id))];
   const seen = new Set();
@@ -753,7 +765,11 @@ function agentToolDefs(c) {
     seen.add(id);
     const i = on.find((x) => x.id === id);
     if (!i) continue;
-    for (const t of availableTools(i, { excluded: CONNECTOR_TABLES })) if (defs.length < MAX_TOOLS_PER_TURN) defs.push(toolDefinition(t));
+    for (const t of availableTools(i, { excluded: CONNECTOR_TABLES })) {
+      if (defs.length >= MAX_TOOLS_PER_TURN) break;
+      if (!free) defs.push(toolDefinition(t));
+      else if (isFreeTool(t)) defs.push(freeToolDefinition(toolDefinition(t), t)); // summary tools only
+    }
   }
   return defs;
 }
@@ -780,7 +796,13 @@ function denyAllConsents() {
   for (const [id, res] of [...consentWaiters]) { consentWaiters.delete(id); res(false); }
 }
 
-async function agentCall(c, name, input) {
+// Free chat: a row read or change shows the "add your own key" message; nothing is read or sent.
+function ownKeyNote(c) {
+  flushStream(c);
+  if (!c.items.some((m, k) => m.role === 'own-key' && k === c.items.length - 1)) c.items.push({ role: 'own-key', text: OWN_KEY_LINE });
+  render();
+}
+async function agentCall(c, name, input, free = false) {
   if (state.agent !== c) return { content: 'This chat was closed.', isError: true };
   const all = loadInterfaces();
   if (name === 'onebase__list_tools') {
@@ -788,8 +810,11 @@ async function agentCall(c, name, input) {
     if (!i) return { content: 'No installed interface has that id.', isError: true };
     if (!toolsEnabled(i, CATALOG_KEYS)) return { content: `Tools for ${i.spec.name} are off. The person can turn them on under Interface tools.`, isError: true };
     c.inPlay.add(i.id);
-    return { content: JSON.stringify({ interface: i.id, tools: availableTools(i, { excluded: CONNECTOR_TABLES }).map((t) => ({ name: t.qualified, description: t.description })) }) };
+    const ts = availableTools(i, { excluded: CONNECTOR_TABLES }).filter((t) => !free || isFreeTool(t));
+    return { content: JSON.stringify({ interface: i.id, tools: ts.map((t) => ({ name: t.qualified, description: t.description })) }) };
   }
+  if (free && name === 'onebase__needs_own_key') { ownKeyNote(c); return { content: JSON.stringify({ shown: true }) }; }
+  if (free && (name === 'onebase__build_interface' || name === 'onebase__edit_interface')) return { content: 'Building is not available in free chat. Use New interface.', isError: true };
   if (name === 'onebase__build_interface' || name === 'onebase__edit_interface') {
     const edit = name === 'onebase__edit_interface';
     const request = String(input.request || '').trim().slice(0, 500);
@@ -814,9 +839,12 @@ async function agentCall(c, name, input) {
   if (!iface || !toolsEnabled(iface, CATALOG_KEYS)) return { content: 'Unknown tool, or that interface\'s tools are off.', isError: true };
   const tool = availableTools(iface, { excluded: CONNECTOR_TABLES }).find((t) => t.name === sp.tool);
   if (!tool) return { content: 'Unknown tool.', isError: true };
+  // Free chat: row reads and changes never run (D1, D8). The model was not offered them; refuse anyway.
+  if (free && !isFreeTool(tool)) { ownKeyNote(c); return { content: 'Needs the person\'s own key: free chat gets summaries only.', isError: true }; }
+  const path = free ? 'server' : 'own';
   const write = WRITE_OPS.includes(tool.op);
   let pv;
-  try { pv = previewTool(iface, tool, input, { path: 'own' }); } catch (e) { pv = { error: e.message }; }
+  try { pv = previewTool(iface, tool, input, { path }); } catch (e) { pv = { error: e.message }; }
   if (pv.error) return { content: `Error: ${pv.error}`, isError: true };
   if (write && !isWritable()) return { content: 'Error: OneBase is open in another tab, so nothing can be changed here.', isError: true, failedWrite: true };
   flushStream(c);
@@ -830,7 +858,7 @@ async function agentCall(c, name, input) {
     return { content: 'The person denied this action. Do not try it again in this message.', isError: true };
   }
   try {
-    const r = executeTool(iface, tool, pv, { path: 'own' });
+    const r = executeTool(iface, tool, pv, { path });
     const logId = isWritable() ? logAction({ chat: c.id, iface: iface.id, tool: tool.name, op: tool.op, params: pv.values, rowIds: r.rowIds, status: 'done' }) : null;
     c.items.push({ role: 'action', text: `${iface.spec.name}: ${r.summary}`, undo: r.undo || null, logId });
     if (r.navigate) {
@@ -854,8 +882,9 @@ async function sendAgent(text) {
   if (c.busy) return;
   c.items.push({ role: 'user', text });
   forceBottom = true;
-  if (!getKey()) {
-    // D4: no key means scripted replies, worked out on the device. Nothing is sent.
+  const free = freeChatOn();
+  if (!getKey() && !free) {
+    // D4: no key (and no free chat) means scripted replies, worked out on the device. Nothing is sent.
     c.items.push({ role: 'agent', text: scriptedChat(text, agentSummaries()) });
     render();
     return;
@@ -864,10 +893,13 @@ async function sendAgent(text) {
   c.ctl = new AbortController();
   c.stream = '';
   render();
-  const host = { summary: () => summaryText(agentSummaries(), onScreenId()), tools: () => agentToolDefs(c), call: (n, input) => agentCall(c, n, input) };
+  // Free chat (0.7.1): summaries only over the free server; own key: the full chat straight to Anthropic.
+  const host = free
+    ? { summary: () => freeSummaries(), tools: () => agentToolDefs(c, true), call: (n, input) => agentCall(c, n, input, true) }
+    : { summary: () => summaryText(agentSummaries(), onScreenId()), tools: () => agentToolDefs(c), call: (n, input) => agentCall(c, n, input) };
   let out = null;
   try {
-    out = await runChat({ messages: c.api, userText: text, host, signal: c.ctl.signal, onText: (t) => {
+    out = await runChat({ messages: free ? c.freeApi : c.api, userText: text, host, signal: c.ctl.signal, ...(free ? { transport: FREE_TRANSPORT } : {}), onText: (t) => {
       c.stream = t;
       const el = $app.querySelector('.agent-stream');
       if (el) el.textContent = t; else if (state.agent === c && state.sheet && state.sheet.kind === 'agent-chat') render();
@@ -876,7 +908,12 @@ async function sendAgent(text) {
     if (state.agent === c) {
       c.stream = '';
       if (e && e.name === 'AbortError') c.items.push({ role: 'note', text: 'Stopped.' });
-      else c.items.push({ role: 'error', text: (e && e.message) || String(e), retry: text });
+      else if (free && e && e.fallback) {
+        // Free chat is used up, paused or not on the server yet: say so, then answer with the scripted replies.
+        freeChatDown = true;
+        c.items.push({ role: 'note', text: e.message });
+        c.items.push({ role: 'agent', text: scriptedChat(text, agentSummaries()) });
+      } else c.items.push({ role: 'error', text: (e && e.message) || String(e), retry: text });
     }
   }
   denyAllConsents();
@@ -886,7 +923,7 @@ async function sendAgent(text) {
   if (state.agent !== c) return;
   if (out) {
     c.stream = '';
-    c.api = out.messages;
+    if (free) c.freeApi = out.messages; else c.api = out.messages;
     c.tokens = out.tokens;
     if (out.reply) c.items.push({ role: 'agent', text: out.reply });
   }

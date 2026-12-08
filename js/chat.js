@@ -1,6 +1,9 @@
 // The agent chat behind the floating agent button (0.7.0). Own-key path first (decision D4): with the person's own
 // Claude key the chat talks to api.anthropic.com directly with tools; without one it gives scripted replies. It never
-// calls the free OneBase server (no `kind: 'chat'` there yet) and never changes the builder's SYSTEM prompt.
+// changes the builder's SYSTEM prompt.
+//
+// 0.7.1: without a key, when free AI is on, the same loop runs over the free OneBase server in summary-only mode
+// (js/free-chat.js, server kind 'chat'): summaries and summary tools only, no rows, no writes.
 //
 // Models (D5): chat questions use Haiku; building or editing an interface is handed to the existing builder
 // (askModel in js/agent.js), which uses Sonnet by default. Limits: at most MAX_STEPS model requests per message,
@@ -200,7 +203,10 @@ export async function chatRequest(body, { key = getKey(), signal, onText } = {})
 //                                             consent, run and log happen in the host (the app)
 // }
 // Returns { messages, reply, steps, stopped: null | 'step-cap' | 'write-failed' | 'handoff', usage: [...], tokens: [...] }.
-export async function runChat({ messages, userText, host, key, signal, onText, maxSteps = MAX_STEPS }) {
+// transport: how one step is sent. The default is the own-key path (chatBody + chatRequest to api.anthropic.com).
+// The free summary-only path (js/free-chat.js) passes its own { body, send }.
+export const OWN_KEY_TRANSPORT = { body: chatBody, send: chatRequest };
+export async function runChat({ messages, userText, host, key, signal, onText, maxSteps = MAX_STEPS, transport = OWN_KEY_TRANSPORT }) {
   const steps = Math.min(Math.max(1, maxSteps), HARD_MAX_STEPS);
   const history = [...messages, { role: 'user', content: userText }];
   const usage = [];
@@ -208,9 +214,9 @@ export async function runChat({ messages, userText, host, key, signal, onText, m
   const done = [];
   let reply = '';
   for (let step = 1; step <= steps; step++) {
-    const body = chatBody({ summary: host.summary(), messages: history, tools: host.tools() });
+    const body = transport.body({ summary: host.summary(), messages: history, tools: host.tools() });
     tokens.push(estimateTokens(body));
-    const out = await chatRequest(body, { key, signal, onText });
+    const out = await transport.send(body, { key, signal, onText });
     usage.push(out.usage || {});
     const content = out.content.filter((b) => b.type === 'text' || b.type === 'tool_use');
     history.push({ role: 'assistant', content });

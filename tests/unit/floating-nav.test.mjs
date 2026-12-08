@@ -138,3 +138,24 @@ describe('floating nav contrast', () => {
     }
   }
 });
+
+// The agent button icon (0.6.1): the UI Designer's "Orbit" (a solid core with a satellite on an open
+// tilted orbit), drawn in currentColor so it follows the ink token in every theme and fallback.
+describe('agent button Orbit icon', () => {
+  const APP = readFileSync(new URL('js/app.js', root), 'utf8');
+  const icon = APP.match(/\n  agent: svg\((.*)\),\n/)[1];
+  test('ICON.agent is the Orbit geometry: open tilted orbit arc, solid core, solid satellite', () => {
+    assert.match(icon, /'<path d="M20\.61 7\.17A9\.9 5\.3 -32 1 1 14\.51 5\.31"\/>/);
+    assert.match(icon, /<circle cx="12" cy="12" r="2\.5" fill="currentColor" stroke="none"\/>/);
+    assert.match(icon, /<circle cx="18\.42" cy="5\.35" r="1\.8" fill="currentColor" stroke="none"\/>/);
+    assert.doesNotMatch(icon, /M12 3\.5l1\.9 5\.1/); // the old two-sparkle icon
+  });
+  test('the icon uses currentColor only (no fixed colours, no amber) and is hidden from assistive tech', () => {
+    assert.doesNotMatch(icon, /#[0-9a-f]{3,8}\b|rgb|amber|signal/i);
+    assert.match(icon, /'aria-hidden="true"'/);
+  });
+  test('the agent button keeps its label and draws the icon in the ink token', () => {
+    assert.match(APP, /class="agent-fab" data-act="agent-chat" aria-label="Agent chat" aria-haspopup="dialog"/);
+    assert.match(CSS, /\.agent-fab \{\s*[^}]*color: var\(--ink\);/);
+  });
+});

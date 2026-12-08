@@ -86,7 +86,8 @@ const ICON = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   chev: svg('<path d="M9 5l7 7-7 7"/>', 'class="chev"'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
-  agent: svg('<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/>'),
+  // "Orbit" (UI Designer, picked by Shaz Dec 7): a solid core with a satellite on an open tilted orbit.
+  agent: svg('<path d="M20.61 7.17A9.9 5.3 -32 1 1 14.51 5.31"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><circle cx="18.42" cy="5.35" r="1.8" fill="currentColor" stroke="none"/>', 'aria-hidden="true"'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>'),
   edit: svg('<path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/>'),
   retry: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>'),

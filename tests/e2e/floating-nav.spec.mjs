@@ -431,3 +431,40 @@ test('reduced motion: no press, open or tab animation', async ({ page }) => {
   const anim = await page.evaluate(() => getComputedStyle(document.querySelector('.sheet.agent-chat')).animationName);
   expect(anim).toBe('none');
 });
+
+test('agent button shows the Orbit icon in the ink colour (light and dark)', async ({ page }) => {
+  await openHome(page);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const fab = page.locator('.fnav .agent-fab');
+    await expect(fab).toHaveAttribute('aria-label', 'Agent chat');
+    const svg = fab.locator('svg');
+    await expect(svg).toHaveAttribute('aria-hidden', 'true');
+    await expect(svg).toHaveAttribute('viewBox', '0 0 24 24');
+    await expect(svg.locator('path')).toHaveAttribute('d', 'M20.61 7.17A9.9 5.3 -32 1 1 14.51 5.31');
+    const circles = svg.locator('circle');
+    await expect(circles).toHaveCount(2);
+    const look = await fab.evaluate((el) => {
+      const s = el.querySelector('svg');
+      const ink = getComputedStyle(el).color;
+      const hex = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
+      const probe = document.createElement('span'); probe.style.color = hex; document.body.appendChild(probe);
+      const inkRgb = getComputedStyle(probe).color; probe.remove();
+      return {
+        ink, inkRgb,
+        stroke: getComputedStyle(s.querySelector('path')).stroke,
+        fills: [...s.querySelectorAll('circle')].map((c) => getComputedStyle(c).fill),
+        svgW: s.getBoundingClientRect().width, svgH: s.getBoundingClientRect().height,
+        dx: (s.getBoundingClientRect().left + s.getBoundingClientRect().width / 2) - (el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2),
+        dy: (s.getBoundingClientRect().top + s.getBoundingClientRect().height / 2) - (el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2),
+      };
+    });
+    expect(look.ink, scheme).toBe(look.inkRgb);
+    expect(look.stroke, scheme).toBe(look.ink);
+    for (const f of look.fills) expect(f, scheme).toBe(look.ink);
+    expect(look.svgW).toBe(24);
+    expect(look.svgH).toBe(24);
+    expect(Math.abs(look.dx)).toBeLessThan(0.5);
+    expect(Math.abs(look.dy)).toBeLessThan(0.5);
+  }
+});

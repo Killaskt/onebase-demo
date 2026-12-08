@@ -1020,6 +1020,41 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .agent-chat-close { margin-left: auto; flex: none; width: 44px; height: 44px; }
 .agent-empty { color: var(--ink-2); font-size: 15px; line-height: 22px; text-align: center; padding: 28px 8px 12px; }
 
+/* 0.7.0: the agent chat. A tall sheet that sits on the keyboard, like the Edit with agent sheet. Neutral
+   glass tokens only (D7): no amber anywhere in the chat, the consent cards or the activity list. */
+.sheet.agent-chat { bottom: var(--kb, 0px); height: min(88%, calc(100% - var(--kb, 0px) - 12px)); max-height: none; overflow: hidden; padding: 8px 0 0; gap: 6px; }
+.sheet.agent-chat > .grabber, .sheet.agent-chat > .sheet-head, .sheet.agent-chat > .agent-bar, .sheet.agent-chat > .agent-tools { margin-left: 16px; margin-right: 16px; flex: none; }
+.sheet.agent-chat .agent-chat-head .agent-chat-close { margin-left: 0; }
+.agent-new { margin-left: auto; flex: none; width: 44px; height: 44px; }
+.agent-bar { display: flex; flex-direction: column; gap: 2px; padding: 4px 12px; border-radius: 14px; background: var(--glass-bg); border: 1px solid var(--glass-border); }
+.agent-bar .glass-row { margin-top: 0; }
+.agent-tools-btn { align-self: flex-start; min-height: 44px; padding: 0 2px; font-size: 14px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.agent-tools { max-height: 34%; overflow-y: auto; padding: 4px 12px; border-radius: 14px; background: var(--glass-bg); border: 1px solid var(--glass-border); }
+.agent-tools .hint { margin: 6px 0 2px; }
+.sheet.agent-chat .scroll.chat { flex: 1; min-height: 0; padding: 6px 16px 12px; }
+.sheet.agent-chat .composer-wrap { flex: none; }
+.agent-error { color: var(--danger); }
+.agent-action { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border-radius: 12px; background: var(--glass-bg); border: 1px solid var(--glass-border); font-size: 14px; color: var(--ink-2); }
+.agent-action svg { width: 18px; height: 18px; flex: none; color: var(--ok); }
+.agent-action .aa-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.agent-action .link { min-height: 44px; padding: 0 6px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.agent-action.undone { color: var(--ink-3); }
+.agent-action.undone svg { color: var(--ink-3); }
+.consent-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--glass-bg); border: 1px solid var(--glass-border); color: var(--ink); }
+.consent-card.danger { border-color: var(--danger); }
+.cc-where { margin: 0; color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
+.cc-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.cc-params { display: grid; gap: 2px; margin: 0; font-size: 14px; }
+.cc-params div { display: flex; gap: 8px; }
+.cc-params dt { color: var(--ink-2); min-width: 72px; }
+.cc-params dd { margin: 0; overflow-wrap: anywhere; }
+.cc-lines { margin: 0; padding-left: 18px; font-size: 14px; color: var(--ink-2); line-height: 1.4; }
+.cc-note { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+.cc-status { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.cc-actions { display: flex; gap: 8px; margin-top: 4px; }
+.cc-actions .btn { flex: 1; min-height: 44px; }
+@media (prefers-contrast: more) { .consent-card, .agent-action, .agent-bar, .agent-tools { border-color: var(--ink); } }
+
 /* "Reduce glass" switch in Appearance. */
 .glass-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; margin-top: 8px; text-align: left; color: var(--ink); font-size: 15px; font-weight: 500; }
 .glass-label { display: flex; flex-direction: column; gap: 1px; }

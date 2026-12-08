@@ -15,7 +15,7 @@ import { timerView } from './timers.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
-import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isMarketplace, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
+import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isThirdParty, ensureOriginColumn, ORIGIN_COLUMN_SQL, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
@@ -29,7 +29,7 @@ const state = { drafts: {}, plans: new Set(), tab: 'home', view: null, sheet: nu
 
 function loadInterfaces() {
   return query('SELECT * FROM _ob_interfaces ORDER BY position').map((r) => ({
-    id: r.id, spec: JSON.parse(r.spec), bindings: JSON.parse(r.bindings), chat: JSON.parse(r.chat), source: r.source,
+    id: r.id, spec: JSON.parse(r.spec), bindings: JSON.parse(r.bindings), chat: JSON.parse(r.chat), source: r.source, origin: r.origin || null,
   }));
 }
 const getIface = (id) => loadInterfaces().find((i) => i.id === id);
@@ -37,9 +37,13 @@ const getIface = (id) => loadInterfaces().find((i) => i.id === id);
 function installInterface(spec, bindings, chat, source) {
   const id = `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const pos = (query('SELECT MAX(position) AS p FROM _ob_interfaces')[0].p || 0) + 1;
+  ensureOriginColumn();
+  // Every app in the Marketplace tab is a built-in catalog app; apps the person makes are 'built'. Nothing installs
+  // third-party apps yet; when something does, it passes 'third-party'.
+  const origin = source && CATALOG_KEYS.has(source) ? 'built-in' : 'built';
   batch((exec) => {
-    exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)',
-      [id, JSON.stringify(spec), JSON.stringify(bindings), JSON.stringify(chat || []), pos, source || null]);
+    exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source, origin) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [id, JSON.stringify(spec), JSON.stringify(bindings), JSON.stringify(chat || []), pos, source || null, origin]);
     exec('INSERT INTO _ob_versions (iface, spec, note, at) VALUES (?, ?, ?, ?)', [id, JSON.stringify(spec), 'Installed', new Date().toISOString()]);
   });
   return id;
@@ -435,7 +439,7 @@ function appearanceCard() {
 }
 
 function privacyNote() {
-  return `<p class="privacy">${ICON.lock}<span>The agent sees your table and column names and what you type here. It never sees your rows. ${getKey() ? 'Live model.' : 'No API key set: scripted examples.'}</span></p>`;
+  return `<p class="privacy">${ICON.lock}<span>The builder sees your table and column names and what you type here. It never sees your rows. ${getKey() ? 'Live model.' : 'No API key set: scripted examples.'}</span></p>`;
 }
 
 const WELCOME = 'Describe the interface you want. I\'ll write a spec for it, then you choose which of your tables it can use.';
@@ -667,6 +671,7 @@ function drawerSheet(s) {
     </section>
     <section class="drawer-sec" aria-labelledby="dr-agent"><h3 class="cap" id="dr-agent">Agent</h3>
       <button class="glass-row tool-row" role="switch" aria-checked="${toolsEnabled(i, CATALOG_KEYS)}" data-act="agent-tool-switch" data-id="${esc(i.id)}"><span class="glass-label"><span>Agent tools</span><span class="hint">Let the agent chat use ${esc(i.spec.name)}, asking you first</span></span><span class="switch ${toolsEnabled(i, CATALOG_KEYS) ? 'on' : ''}" aria-hidden="true"><i></i></span></button>
+      <p class="hint">Agent tools: interfaces from third-party marketplaces start off. Turn them on to let the agent read or change their data, always with your OK.</p>
     </section>
     <section class="drawer-sec" aria-labelledby="dr-appearance"><h3 class="cap" id="dr-appearance">Appearance</h3>${themeControl()}</section>
     <button class="drawer-uninstall" data-act="menu-uninstall">${ICON.trash}<span class="dr-main"><span class="dr-label">Uninstall interface</span><span class="dr-sub">Your ${esc(fmtCount(rows))} row${rows === 1 ? '' : 's'} stay in your database</span></span></button>
@@ -717,10 +722,10 @@ function agentItem(m, i) {
 function agentToolsPanel() {
   const list = loadInterfaces();
   if (!list.length) return '<div class="agent-tools"><p class="hint">No interfaces installed yet.</p></div>';
-  return `<div class="agent-tools" id="agent-tools-list"><p class="hint">Which interfaces the agent may use. Interfaces from the Marketplace start off.</p>${list.map((i) => {
+  return `<div class="agent-tools" id="agent-tools-list"><p class="hint">Which interfaces the agent may use. Interfaces from third-party marketplaces start off.</p>${list.map((i) => {
     const on = toolsEnabled(i, CATALOG_KEYS);
     const n = availableTools(i, { excluded: CONNECTOR_TABLES }).length;
-    return `<button class="glass-row tool-row" role="switch" aria-checked="${on}" data-act="agent-tool-switch" data-id="${esc(i.id)}"><span class="glass-label"><span>${esc(i.spec.name)}</span><span class="hint">${n} tool${n === 1 ? '' : 's'}${isMarketplace(i, CATALOG_KEYS) ? ' · Marketplace' : ''}</span></span><span class="switch ${on ? 'on' : ''}" aria-hidden="true"><i></i></span></button>`;
+    return `<button class="glass-row tool-row" role="switch" aria-checked="${on}" data-act="agent-tool-switch" data-id="${esc(i.id)}"><span class="glass-label"><span>${esc(i.spec.name)}</span><span class="hint">${n} tool${n === 1 ? '' : 's'}${isThirdParty(i, CATALOG_KEYS) ? ' · Third-party' : ''}</span></span><span class="switch ${on ? 'on' : ''}" aria-hidden="true"><i></i></span></button>`;
   }).join('')}</div>`;
 }
 
@@ -1218,12 +1223,12 @@ function bindSheet(s) {
     <div class="sheet-actions"><button class="btn" data-act="bind-deny">${install ? 'Deny' : 'Cancel'}</button><button class="btn primary" data-act="bind-allow">${install ? 'Allow' : 'Save'}</button></div>`;
 }
 
-// D6: the install sheet lists the agent tools an interface brings; Marketplace ones stay off until turned on.
+// D6: the install sheet lists the agent tools an interface brings; third-party ones stay off until turned on.
 function installToolsLine(s) {
   let names = [];
   try { names = toolsOf(s.spec).map((t) => t.name); } catch { names = []; }
   if (!names.length) return '';
-  const market = !!(s.source && CATALOG_KEYS.has(s.source));
+  const market = isThirdParty({ source: s.source }, CATALOG_KEYS);
   return `<p class="hint install-tools">Agent tools: <span class="mono">${names.map(esc).join(', ')}</span>. ${market ? 'Off until you turn them on in the agent chat (Interface tools) or the interface menu.' : 'The agent asks you before each use.'}</p>`;
 }
 
@@ -1279,7 +1284,7 @@ function keySheet() {
   const k = getKey();
   return `<div class="sheet-head"><div><h2>Claude API key</h2><p>Optional. With a key, the agent sessions use a live model. Without one they run scripted examples.</p></div></div>
     <form class="card" data-form="key"><label class="row field"><span class="field-label">Key</span><input name="key" type="password" placeholder="sk-ant-…" value="${esc(k)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label></form>
-    <p class="hint">Stored only on this device, outside the database, so it is never in an export. Sent only to api.anthropic.com, along with your table names and messages. Never your rows.</p>
+    <p class="hint">Stored only on this device, outside the database, so it is never in an export. Sent only to api.anthropic.com, with your table names and messages. Rows only when you allow a read in the agent chat (up to 25 at a time).</p>
     <div class="sheet-actions"><button class="btn" data-act="${k ? 'key-clear' : 'close-sheet'}">${k ? 'Remove key' : 'Cancel'}</button><button class="btn primary" data-act="key-save">Save</button></div>`;
 }
 
@@ -2355,7 +2360,7 @@ const actions = {
     download(exportBytes(), s.backupName);
     let ok = false;
     try {
-      ok = await replaceWith(s.bytes, (exec) => META_SQL.forEach((sql) => exec(sql)));
+      ok = await replaceWith(s.bytes, (exec) => { META_SQL.forEach((sql) => exec(sql)); try { exec(ORIGIN_COLUMN_SQL); } catch { /* already there */ } });
     } catch (e) {
       console.error(e);
     }
@@ -3026,6 +3031,7 @@ async function becomeWriter() {
     setWritable(true);
     if (fresh) seed(installInterface);
     else if (!isSeeded()) ensureMeta();
+    ensureOriginColumn();
     state.block = null;
     state.view = null;
     state.sheet = null;

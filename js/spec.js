@@ -61,6 +61,10 @@ export const FEATURES_0_5 = [
   { name: 'search blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'search') r = true; }); return r; } },
   { name: 'share as text', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'list' && n.share != null) r = true; }); return r; } },
 ];
+// Features that need OneBase 0.7.0: agent tools (the in-app agent chat).
+export const FEATURES_0_7 = [
+  { name: 'agent tools', uses: (spec) => Array.isArray(spec && spec.tools) && spec.tools.length > 0 },
+];
 // Features that need OneBase 0.5.1 (lint: FEATURES_BY_VERSION in js/lint.js lists [version, features] pairs).
 export const FEATURES_0_5_1 = [
   { name: 'calculator blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'calculator') r = true; }); return r; } },
@@ -1210,6 +1214,160 @@ export function validateSpec(spec) {
     if (spec.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
     if (spec.blocks.filter((b) => b && b.type === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`At most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
   }
+  if (spec.tools !== undefined) errs.push(...validateTools(spec, slots, v2 ? screenIds : new Set(['home'])));
+  return errs;
+}
+
+// ---------- agent tools (0.7.0): a compact, declarative list per spec ----------
+// Each tool is data in the spec's own vocabulary, never code or JSON Schema. The app derives the JSON Schema it
+// sends to the model at call time (js/tools.js). Nothing here runs: js/tools.js compiles each op to the renderer's
+// parameterised SQL.
+export const TOOL_OPS = ['query', 'aggregate', 'insert', 'update', 'delete', 'navigate'];
+export const TOOL_OP_ACCESS = { query: 'read', aggregate: 'read', insert: 'write', update: 'write', delete: 'delete' };
+export const MAX_TOOLS = 12;
+export const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+export const TOOL_DESC_MAX = 120;
+export const TOOL_ROWS_MAX = 25;
+export const TOOL_RETURNS_MAX = 6;
+export const TOOL_PARAMS_MAX = 8;
+export const TOOL_TEXT_MAX = 200; // longest text a tool param accepts (maxLength in the derived schema)
+const TOOL_KEYS = ['name', 'description', 'op', 'slot', 'scope', 'params', 'where', 'returns', 'sort', 'limit', 'rows', 'agg', 'col', 'range', 'set', 'screen'];
+const TOOL_PARAM_KEYS = ['kind', 'options', 'min', 'max', 'whole', 'optional', 'label'];
+const TOOL_PARAM_KINDS = KINDS.filter((k) => k !== 'ref'); // a ref is never a param: scope fills it
+const isPlainObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+export function validateTools(spec, slots, screenIds) {
+  const errs = [];
+  const tools = spec.tools;
+  if (!Array.isArray(tools)) return ['tools must be a list.'];
+  if (tools.length > MAX_TOOLS) errs.push(`At most ${MAX_TOOLS} tools are allowed.`);
+  const names = new Set();
+  tools.slice(0, MAX_TOOLS).forEach((t, i) => {
+    const at = `Tool ${i + 1}`;
+    if (!isPlainObj(t)) { errs.push(`${at} must be an object.`); return; }
+    const extra = Object.keys(t).filter((k) => !TOOL_KEYS.includes(k));
+    if (extra.length) errs.push(`${at}: unknown key${extra.length > 1 ? 's' : ''} ${extra.map((k) => `"${k}"`).join(', ')} (tools use the spec vocabulary, not JSON Schema).`);
+    if (typeof t.name !== 'string' || !TOOL_NAME_RE.test(t.name)) errs.push(`${at}: name must be lower case letters, digits and _ (1 to 32, starting with a letter).`);
+    else if (names.has(t.name)) errs.push(`${at}: duplicate tool name "${t.name}".`);
+    else names.add(t.name);
+    const label = typeof t.name === 'string' ? `Tool "${t.name}"` : at;
+    if (typeof t.description !== 'string' || !t.description.trim()) errs.push(`${label}: description is required.`);
+    else if ([...t.description].length > TOOL_DESC_MAX) errs.push(`${label}: description is longer than ${TOOL_DESC_MAX} characters.`);
+    else if (/[\r\n]/.test(t.description) || /https?:|www\.|:\/\//i.test(t.description)) errs.push(`${label}: description must be one line with no links.`);
+    if (!TOOL_OPS.includes(t.op)) { errs.push(`${label}: op must be one of ${TOOL_OPS.join(', ')}.`); return; }
+    if (t.op === 'navigate') {
+      if (typeof t.screen !== 'string' || !screenIds.has(t.screen)) errs.push(`${label}: screen "${t.screen}" is not a screen of this interface.`);
+      for (const k of ['slot', 'params', 'where', 'returns', 'sort', 'limit', 'rows', 'agg', 'col', 'range', 'set', 'scope']) if (t[k] !== undefined) errs.push(`${label}: a navigate tool takes only name, description and screen.`);
+      return;
+    }
+    if (t.screen !== undefined) errs.push(`${label}: screen only applies to a navigate tool.`);
+    const sl = slots[t.slot];
+    if (!sl) { errs.push(`${label}: slot "${t.slot}" is not a need of this interface.`); return; }
+    const want = TOOL_OP_ACCESS[t.op];
+    if (!accessCovers(sl.need.access, want)) errs.push(`${label}: op "${t.op}" needs ${want} access, but slot "${t.slot}" asks for ${sl.need.access}.`);
+    const colOf = (k) => (typeof k === 'string' ? sl.cols[k] : undefined);
+
+    // params: the existing column-kind objects, never JSON Schema
+    const params = t.params === undefined ? {} : t.params;
+    if (!isPlainObj(params)) errs.push(`${label}: params must be an object of name: {kind, ...}.`);
+    else {
+      const keys = Object.keys(params);
+      if (keys.length > TOOL_PARAMS_MAX) errs.push(`${label}: at most ${TOOL_PARAMS_MAX} params.`);
+      for (const k of keys) {
+        const p = params[k];
+        const pat = `${label}, param "${k}"`;
+        if (!TOOL_NAME_RE.test(k)) errs.push(`${pat}: name must be lower case letters, digits and _.`);
+        if (!isPlainObj(p)) { errs.push(`${pat} must be an object such as {"kind": "number"}.`); continue; }
+        const bad = Object.keys(p).filter((x) => !TOOL_PARAM_KEYS.includes(x));
+        if (bad.length) errs.push(`${pat}: unknown key${bad.length > 1 ? 's' : ''} ${bad.map((x) => `"${x}"`).join(', ')}.`);
+        if (!TOOL_PARAM_KINDS.includes(p.kind)) errs.push(`${pat}: kind must be one of ${TOOL_PARAM_KINDS.join(', ')} (never ref).`);
+        if (p.kind === 'choice') {
+          const o = p.options;
+          if (!Array.isArray(o) || o.length < CHOICE_MIN || o.length > CHOICE_MAX || !o.every((x) => typeof x === 'string' && x.trim() && [...x].length <= CHOICE_MAX_LEN) || new Set(o).size !== o.length) errs.push(`${pat}: a choice param needs ${CHOICE_MIN} to ${CHOICE_MAX} unique options of 1 to ${CHOICE_MAX_LEN} characters.`);
+        } else if (p.options !== undefined) errs.push(`${pat}: options only apply to a choice param.`);
+        for (const b of ['min', 'max']) if (p[b] !== undefined && !(typeof p[b] === 'number' && Number.isFinite(p[b]) && ['number', 'duration'].includes(p.kind))) errs.push(`${pat}: ${b} must be a number on a number or duration param.`);
+        if (typeof p.min === 'number' && typeof p.max === 'number' && p.min > p.max) errs.push(`${pat}: min is above max.`);
+        if (p.whole !== undefined && !(typeof p.whole === 'boolean' && p.kind === 'number')) errs.push(`${pat}: whole must be true or false on a number param.`);
+        if (p.optional !== undefined && typeof p.optional !== 'boolean') errs.push(`${pat}: optional must be true or false.`);
+        if (p.label !== undefined && !(typeof p.label === 'string' && p.label.length <= 40)) errs.push(`${pat}: label must be short text.`);
+      }
+    }
+    const pnames = isPlainObj(params) ? params : {};
+
+    // where: at most 3, WHERE_OPS, a param in place of a literal value (or a plain literal)
+    if (t.where !== undefined) {
+      if (!Array.isArray(t.where) || t.where.length > MAX_WHERE) errs.push(`${label}: where must list at most ${MAX_WHERE} conditions.`);
+      else t.where.forEach((w, j) => {
+        const wat = `${label}, where ${j + 1}`;
+        if (!isPlainObj(w)) { errs.push(`${wat} must be an object.`); return; }
+        const bad = Object.keys(w).filter((x) => !['col', 'op', 'param', 'value'].includes(x));
+        if (bad.length) errs.push(`${wat}: unknown key ${bad.map((x) => `"${x}"`).join(', ')}.`);
+        const c = colOf(w.col);
+        if (!c) errs.push(`${wat}: "${w.col}" is not a column of slot "${t.slot}".`);
+        if (!WHERE_OPS.includes(w.op)) errs.push(`${wat}: op must be one of ${WHERE_OPS.join(', ')}.`);
+        const hasP = w.param !== undefined;
+        const hasV = w.value !== undefined;
+        if (hasP === hasV) errs.push(`${wat}: give either param or value.`);
+        if (hasP && !pnames[w.param]) errs.push(`${wat}: param "${w.param}" is not in params.`);
+        if (hasV && !['string', 'number', 'boolean'].includes(typeof w.value)) errs.push(`${wat}: value must be text, a number or true/false.`);
+      });
+    }
+    const rangeCol = (r) => (typeof r === 'string' ? Object.values(sl.cols).find((c) => DATE_KINDS.includes(c.kind)) : colOf(r && r.col));
+    if (t.range !== undefined) {
+      const period = typeof t.range === 'string' ? t.range : isPlainObj(t.range) ? t.range.period : undefined;
+      if (!PERIODS.includes(period)) errs.push(`${label}: range must be a period (${PERIODS.join(', ')}) or {col, period}.`);
+      const rc = rangeCol(t.range);
+      if (!rc || !DATE_KINDS.includes(rc.kind)) errs.push(`${label}: range needs a date or datetime column on slot "${t.slot}".`);
+      if (!['query', 'aggregate'].includes(t.op)) errs.push(`${label}: range only applies to query and aggregate tools.`);
+    }
+
+    const only = (keys) => { for (const k of keys) if (t[k] !== undefined) errs.push(`${label}: ${k} does not apply to a ${t.op} tool.`); };
+    if (t.op === 'query') {
+      only(['agg', 'col', 'set', 'scope']);
+      if (t.rows !== true) errs.push(`${label}: a query returns rows, so it needs "rows": true.`);
+      if (!Array.isArray(t.returns) || !t.returns.length || t.returns.length > TOOL_RETURNS_MAX) errs.push(`${label}: returns must list 1 to ${TOOL_RETURNS_MAX} columns.`);
+      else for (const k of t.returns) if (!colOf(k)) errs.push(`${label}: returns "${k}" is not a column of slot "${t.slot}".`);
+      if (t.limit !== undefined && !(Number.isInteger(t.limit) && t.limit >= 1 && t.limit <= TOOL_ROWS_MAX)) errs.push(`${label}: limit must be a whole number from 1 to ${TOOL_ROWS_MAX}.`);
+      if (t.sort !== undefined && !(isPlainObj(t.sort) && colOf(t.sort.col) && ['asc', 'desc'].includes(t.sort.dir || 'desc') && Object.keys(t.sort).every((k) => ['col', 'dir'].includes(k)))) errs.push(`${label}: sort needs a column of slot "${t.slot}" and dir asc or desc.`);
+    } else if (t.op === 'aggregate') {
+      only(['returns', 'sort', 'limit', 'set', 'scope']);
+      if (t.rows !== undefined) errs.push(`${label}: an aggregate returns a number, not rows; remove rows.`);
+      if (!AGGS.includes(t.agg)) errs.push(`${label}: agg must be one of ${AGGS.join(', ')}.`);
+      else if (t.agg !== 'count') {
+        const c = colOf(t.col);
+        if (!c) errs.push(`${label}: col "${t.col}" is not a column of slot "${t.slot}".`);
+        else if (['sum', 'avg'].includes(t.agg) && !isNumeric(c.kind)) errs.push(`${label}: ${t.agg} needs a number or duration column.`);
+      } else if (t.col !== undefined && !colOf(t.col)) errs.push(`${label}: col "${t.col}" is not a column of slot "${t.slot}".`);
+    } else if (t.op === 'insert') {
+      only(['returns', 'sort', 'limit', 'agg', 'col', 'set', 'where']);
+      if (t.rows !== undefined) errs.push(`${label}: rows only applies to a query tool.`);
+      for (const k of Object.keys(pnames)) {
+        const c = colOf(k);
+        if (!c) errs.push(`${label}: param "${k}" must be a column of slot "${t.slot}" (insert params are the columns written).`);
+        else if (c.kind === 'ref') errs.push(`${label}: param "${k}" is a ref column; scope fills it.`);
+        else if (pnames[k] && pnames[k].kind !== c.kind) errs.push(`${label}: param "${k}" must have kind "${c.kind}" like its column.`);
+      }
+      if (!Object.keys(pnames).length) errs.push(`${label}: an insert needs at least one param.`);
+      if (t.scope !== undefined) {
+        if (t.scope !== 'open') errs.push(`${label}: scope must be "open" (the row of the flow in progress).`);
+        else if (!Object.values(sl.cols).some((c) => c.kind === 'ref' && slots[c.to] && slots[c.to].need.flow)) errs.push(`${label}: scope "open" needs a ref column to a slot with a flow.`);
+      }
+    } else if (t.op === 'update' || t.op === 'delete') {
+      only(['returns', 'sort', 'limit', 'agg', 'col', 'scope', 'range', ...(t.op === 'delete' ? ['set'] : [])]);
+      if (t.rows !== undefined) errs.push(`${label}: rows only applies to a query tool.`);
+      if (!Array.isArray(t.where) || !t.where.length) errs.push(`${label}: ${t.op} needs a where that picks the rows.`);
+      if (t.op === 'update') {
+        if (!Array.isArray(t.set) || !t.set.length || t.set.length > TOOL_RETURNS_MAX) errs.push(`${label}: set must list 1 to ${TOOL_RETURNS_MAX} columns to change.`);
+        else for (const k of t.set) {
+          const c = colOf(k);
+          if (!c) errs.push(`${label}: set "${k}" is not a column of slot "${t.slot}".`);
+          else if (c.kind === 'ref') errs.push(`${label}: set "${k}" is a ref column.`);
+          else if (!pnames[k]) errs.push(`${label}: set "${k}" needs a param of the same name.`);
+          else if (pnames[k].kind !== c.kind) errs.push(`${label}: param "${k}" must have kind "${c.kind}" like its column.`);
+        }
+      }
+    }
+  });
   return errs;
 }
 

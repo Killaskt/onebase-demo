@@ -35,7 +35,7 @@ People who track things about their own lives (training, spending, habits, milea
 3. **Interfaces are declarative specs, not code.** The app renders the spec; nothing generated is ever executed.
 4. **Explicit data binding.** An interface says what it needs; the user picks which table it gets, with read or write access, and can deny.
 5. **The user owns the algorithm.** Ranking, filtering and summary rules are part of the spec and editable.
-6. **The agent never sees rows.** It gets table and column names plus the user's messages, and returns a spec.
+6. **The agent never sees rows unless you allow it.** The builder gets table and column names plus your messages, and returns a spec. The agent chat also gets row counts and, only when you allow a specific read in that chat with your own key, up to 25 rows of the columns that interface declares. Changes always ask first, and deletes always ask, even with Always allow.
 
 ## Storage modes
 

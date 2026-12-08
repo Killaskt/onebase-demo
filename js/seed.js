@@ -4,6 +4,7 @@ import { batch, query } from './db.js';
 import { GAPS_SQL } from './gaps.js';
 import { FEEDBACK_SQL } from './feedback.js';
 import { DRAFTS_SQL } from './drafts.js';
+import { AGENT_LOG_SQL, AGENT_TOOLS_SQL } from './tools.js';
 
 function daysAgo(n) {
   const d = new Date();
@@ -284,6 +285,8 @@ const META = [
   GAPS_SQL,
   FEEDBACK_SQL,
   DRAFTS_SQL,
+  AGENT_LOG_SQL, // 0.7.0: the agent chat's action log (local only)
+  AGENT_TOOLS_SQL, // 0.7.0: per-interface agent tools switch
 ];
 export const META_SQL = META;
 

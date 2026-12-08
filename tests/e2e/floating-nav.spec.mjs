@@ -291,7 +291,7 @@ test('agent button opens an empty modal sheet: focus in, trapped, Escape and Clo
   await expect(dlg.locator('#agent-chat-h')).toHaveText('Agent');
   await expect(page.getByRole('dialog', { name: 'Agent' })).toBeVisible();
   await expect(dlg.locator('.agent-empty')).toBeVisible();
-  await expect(dlg.locator('textarea, input, form')).toHaveCount(0); // no composer
+  await expect(dlg.locator('form[data-chat="agent"] textarea')).toHaveCount(1); // 0.7.0: the chat composer
   await expect(fab).toBeHidden();
   await expect(page.locator('.agent-chat-close')).toBeFocused();
   for (let i = 0; i < 3; i++) {

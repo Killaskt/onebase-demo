@@ -15,6 +15,8 @@ import { timerView } from './timers.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
+import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isThirdParty, ensureOriginColumn, ORIGIN_COLUMN_SQL, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
+import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
 
 const $app = document.getElementById('app');
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -26,7 +28,7 @@ const state = { drafts: {}, plans: new Set(), tab: 'home', view: null, sheet: nu
 
 function loadInterfaces() {
   return query('SELECT * FROM _ob_interfaces ORDER BY position').map((r) => ({
-    id: r.id, spec: JSON.parse(r.spec), bindings: JSON.parse(r.bindings), chat: JSON.parse(r.chat), source: r.source,
+    id: r.id, spec: JSON.parse(r.spec), bindings: JSON.parse(r.bindings), chat: JSON.parse(r.chat), source: r.source, origin: r.origin || null,
   }));
 }
 const getIface = (id) => loadInterfaces().find((i) => i.id === id);
@@ -34,9 +36,13 @@ const getIface = (id) => loadInterfaces().find((i) => i.id === id);
 function installInterface(spec, bindings, chat, source) {
   const id = `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const pos = (query('SELECT MAX(position) AS p FROM _ob_interfaces')[0].p || 0) + 1;
+  ensureOriginColumn();
+  // Every app in the Marketplace tab is a built-in catalog app; apps the person makes are 'built'. Nothing installs
+  // third-party apps yet; when something does, it passes 'third-party'.
+  const origin = source && CATALOG_KEYS.has(source) ? 'built-in' : 'built';
   batch((exec) => {
-    exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)',
-      [id, JSON.stringify(spec), JSON.stringify(bindings), JSON.stringify(chat || []), pos, source || null]);
+    exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source, origin) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [id, JSON.stringify(spec), JSON.stringify(bindings), JSON.stringify(chat || []), pos, source || null, origin]);
     exec('INSERT INTO _ob_versions (iface, spec, note, at) VALUES (?, ?, ?, ?)', [id, JSON.stringify(spec), 'Installed', new Date().toISOString()]);
   });
   return id;
@@ -67,6 +73,7 @@ function uninstall(id) {
     exec('DELETE FROM _ob_interfaces WHERE id = ?', [id]);
     exec('DELETE FROM _ob_versions WHERE iface = ?', [id]);
   });
+  forgetToolsSwitch(id);
 }
 
 // ---------- icons ----------
@@ -431,7 +438,7 @@ function appearanceCard() {
 }
 
 function privacyNote() {
-  return `<p class="privacy">${ICON.lock}<span>The agent sees your table and column names and what you type here. It never sees your rows. ${getKey() ? 'Live model.' : 'No API key set: scripted examples.'}</span></p>`;
+  return `<p class="privacy">${ICON.lock}<span>The builder sees your table and column names and what you type here. It never sees your rows. ${getKey() ? 'Live model.' : 'No API key set: scripted examples.'}</span></p>`;
 }
 
 const WELCOME = 'Describe the interface you want. I\'ll write a spec for it, then you choose which of your tables it can use.';
@@ -508,12 +515,12 @@ function modelPicker() {
 
 // A touch screen (coarse pointer): the return key adds a new line and the Send button sends.
 const coarsePointer = () => { try { return matchMedia('(pointer: coarse)').matches; } catch { return false; } };
-function composer(id, chips, placeholder, busy) {
+function composer(id, chips, placeholder, busy, opts = {}) {
   const draft = state.drafts[id] || '';
   return `<div class="composer-wrap">
     <button class="to-latest" type="button" data-act="to-latest" data-keepfocus aria-label="Scroll to latest" hidden>${ICON.down}</button>
     ${chips.length ? `<div class="chips">${chips.map((c) => `<button class="chip" data-act="chip" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
-    ${modelPicker()}
+    ${opts.picker === false ? '' : modelPicker()}
     <form class="composer" data-form="chat" data-chat="${esc(id)}">
       <div class="field"><textarea name="msg" rows="1" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="sentences"${coarsePointer() ? '' : ' enterkeyhint="send"'}>${esc(draft)}</textarea>
       <button class="clear" type="button" data-act="clear-draft" data-keepfocus aria-label="Clear message" ${draft ? '' : 'hidden'}>${ICON.close}</button></div>
@@ -661,16 +668,254 @@ function drawerSheet(s) {
       <button class="picker" data-act="key"><span>Claude (Anthropic)</span><span class="picker-meta">${getKey() ? 'Own key set' : 'Add your key'}${ICON.chev}</span></button>
       <p class="hint builds"><span class="mono">?? of ??</span> builds left this month · cap TBD. Other providers can be added later.</p>
     </section>
+    <section class="drawer-sec" aria-labelledby="dr-agent"><h3 class="cap" id="dr-agent">Agent</h3>
+      <button class="glass-row tool-row" role="switch" aria-checked="${toolsEnabled(i, CATALOG_KEYS)}" data-act="agent-tool-switch" data-id="${esc(i.id)}"><span class="glass-label"><span>Agent tools</span><span class="hint">Let the agent chat use ${esc(i.spec.name)}, asking you first</span></span><span class="switch ${toolsEnabled(i, CATALOG_KEYS) ? 'on' : ''}" aria-hidden="true"><i></i></span></button>
+      <p class="hint">Agent tools: interfaces from third-party marketplaces start off. Turn them on to let the agent read or change their data, always with your OK.</p>
+    </section>
     <section class="drawer-sec" aria-labelledby="dr-appearance"><h3 class="cap" id="dr-appearance">Appearance</h3>${themeControl()}</section>
     <button class="drawer-uninstall" data-act="menu-uninstall">${ICON.trash}<span class="dr-main"><span class="dr-label">Uninstall interface</span><span class="dr-sub">Your ${esc(fmtCount(rows))} row${rows === 1 ? '' : 's'} stay in your database</span></span></button>
     <p class="drawer-note">${bound ? `Bound to ${bound}. ` : ''}Deleting this interface keeps the data.</p>`;
 }
 
-// The sheet the floating agent button opens. Empty for now: no composer, no model, no network.
+// ---------- the agent chat (0.7.0): the sheet the floating agent button opens ----------
+// Own key: a live chat with tools (js/chat.js, js/tools.js). No key: scripted replies only (decision D4).
+// The chat lives in memory: "Always allow" resets on New chat, on close and on reload.
+const CATALOG_KEYS = new Set(CATALOG.map((c) => c.key));
+// Tables fed by connectors are never read by the chat. There are no connectors yet, so the list is empty.
+const CONNECTOR_TABLES = [];
+const newAgentChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, items: [], api: [], busy: false, ctl: null, always: false, inPlay: new Set(), showTools: false, stream: '', handoff: null });
+state.agent = newAgentChat();
+const consentWaiters = new Map(); // consent card id -> resolve(allowed)
+let consentSeq = 0;
+
+function agentItem(m, i) {
+  if (m.role === 'user') return `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>`;
+  if (m.role === 'agent') return `<div class="msg them"><div class="bubble">${esc(m.text)}</div></div>`;
+  if (m.role === 'note') return `<p class="stopped">${esc(m.text)}</p>`;
+  if (m.role === 'error') {
+    return `<div class="msg them"><div class="bubble agent-error" role="alert">${esc(m.text)}</div>${m.retry && i === state.agent.items.length - 1 && !state.agent.busy ? `<div class="msg-actions"><button class="act" type="button" data-act="agent-retry" data-keepfocus>${ICON.retry}<span>Try again</span></button></div>` : ''}</div>`;
+  }
+  if (m.role === 'action') {
+    return `<div class="agent-action ${m.undone ? 'undone' : ''}">${ICON.check}<span class="aa-text">${esc(m.text)}${m.undone ? ' · undone' : ''}</span>${m.undo && !m.undone ? `<button class="link" type="button" data-act="agent-undo" data-i="${i}">Undo</button>` : ''}</div>`;
+  }
+  if (m.role === 'consent') {
+    const pending = m.status === 'pending';
+    const params = m.params && m.params.length ? `<dl class="cc-params">${m.params.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd></div>`).join('')}</dl>` : '';
+    const status = m.status === 'allowed' ? 'Allowed' : m.status === 'denied' ? 'Denied' : m.status === 'auto' ? 'Allowed (always allow is on)' : '';
+    return `<section class="consent-card ${m.kind === 'delete' ? 'danger' : ''}" role="group" aria-labelledby="cc-${m.id}-h">
+      <p class="cap cc-where">${esc(m.where)}</p>
+      <h3 class="cc-title" id="cc-${m.id}-h">${esc(m.title)}</h3>
+      ${params}
+      ${m.lines && m.lines.length ? `<ul class="cc-lines">${m.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+      ${m.always ? '<p class="cc-note">Asked even with Always allow: deletes, linked rows, changes to many rows and builds always ask.</p>' : ''}
+      ${pending ? `<div class="cc-actions"><button class="btn" type="button" data-act="consent-deny" data-id="${m.id}">Deny</button><button class="btn primary" type="button" data-act="consent-allow" data-id="${m.id}">${esc(m.allowLabel || 'Allow')}</button></div>` : `<p class="cc-status">${esc(status)}</p>`}
+    </section>`;
+  }
+  return '';
+}
+
+function agentToolsPanel() {
+  const list = loadInterfaces();
+  if (!list.length) return '<div class="agent-tools"><p class="hint">No interfaces installed yet.</p></div>';
+  return `<div class="agent-tools" id="agent-tools-list"><p class="hint">Which interfaces the agent may use. Interfaces from third-party marketplaces start off.</p>${list.map((i) => {
+    const on = toolsEnabled(i, CATALOG_KEYS);
+    const n = availableTools(i, { excluded: CONNECTOR_TABLES }).length;
+    return `<button class="glass-row tool-row" role="switch" aria-checked="${on}" data-act="agent-tool-switch" data-id="${esc(i.id)}"><span class="glass-label"><span>${esc(i.spec.name)}</span><span class="hint">${n} tool${n === 1 ? '' : 's'}${isThirdParty(i, CATALOG_KEYS) ? ' · Third-party' : ''}</span></span><span class="switch ${on ? 'on' : ''}" aria-hidden="true"><i></i></span></button>`;
+  }).join('')}</div>`;
+}
+
 function agentChatSheet() {
+  const c = state.agent;
+  const live = !!getKey();
+  const empty = c.items.length ? '' : `<p class="agent-empty">${live ? 'Ask about your data, log something, or describe an interface to build. I ask before I read rows or change anything.' : esc(NO_KEY_LINE)}</p>`;
+  const chips = live || c.busy ? [] : SCRIPTED_CHAT;
   return `<div class="sheet-head agent-chat-head"><div><h2 id="agent-chat-h">Agent</h2><p>Your assistant for every interface.</p></div>
+    <button class="icon-btn agent-new" type="button" data-act="agent-new" aria-label="New chat">${ICON.plus}</button>
     <button class="icon-btn agent-chat-close" data-act="close-sheet" aria-label="Close">${ICON.close}</button></div>
-    <p class="agent-empty">Nothing here yet. Soon you can ask about your data and get things done from here.</p>`;
+    <div class="agent-bar">
+      <button class="glass-row always-row" role="switch" aria-checked="${c.always}" data-act="agent-always"><span class="glass-label"><span>Always allow for this chat</span><span class="hint">Reads and small changes. Resets when you close the chat.</span></span><span class="switch ${c.always ? 'on' : ''}" aria-hidden="true"><i></i></span></button>
+      <button class="link agent-tools-btn" type="button" data-act="agent-tools" aria-expanded="${c.showTools}" aria-controls="agent-tools-list">Interface tools</button>
+    </div>
+    ${c.showTools ? agentToolsPanel() : ''}
+    <main class="scroll chat agent-log" aria-live="polite">${empty}${c.items.map(agentItem).join('')}${c.busy ? `${c.stream ? `<div class="msg them"><div class="bubble agent-stream">${esc(c.stream)}</div></div>` : ''}<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${c.waiting ? 'Waiting for you…' : 'Thinking…'}</span></div></div>` : ''}</main>
+    ${composer('agent', chips, live ? 'Ask about your data…' : 'Try an example below…', c.busy, { picker: false })}`;
+}
+
+const agentSummaries = () => loadInterfaces().map((i) => interfaceSummary(i, { enabled: toolsEnabled(i, CATALOG_KEYS), excluded: CONNECTOR_TABLES }));
+const onScreenId = () => (state.view && state.view.type === 'iface' ? state.view.id : null);
+
+// Tool definitions for one step: built-ins, then the interface on screen, then the ones the model loaded with
+// list_tools; on Home, every interface whose tools are on (up to MAX_TOOLS_PER_TURN in all).
+function agentToolDefs(c) {
+  const all = loadInterfaces();
+  const on = all.filter((i) => toolsEnabled(i, CATALOG_KEYS));
+  const defs = builtinTools(all.map((i) => i.id));
+  const here = onScreenId();
+  const order = [...(here ? [here] : []), ...c.inPlay, ...(here ? [] : on.map((i) => i.id))];
+  const seen = new Set();
+  for (const id of order) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const i = on.find((x) => x.id === id);
+    if (!i) continue;
+    for (const t of availableTools(i, { excluded: CONNECTOR_TABLES })) if (defs.length < MAX_TOOLS_PER_TURN) defs.push(toolDefinition(t));
+  }
+  return defs;
+}
+
+function flushStream(c) {
+  if (c.stream && c.stream.trim()) c.items.push({ role: 'agent', text: c.stream.trim() });
+  c.stream = '';
+}
+function askConsent(c, card) {
+  const id = ++consentSeq;
+  c.items.push({ ...card, role: 'consent', id, status: 'pending' });
+  c.waiting = id;
+  forceBottom = true;
+  agentFocus = `[data-act="consent-allow"][data-id="${id}"]`;
+  render();
+  return new Promise((resolve) => consentWaiters.set(id, (ok) => {
+    const it = c.items.find((x) => x.role === 'consent' && x.id === id);
+    if (it) it.status = ok ? 'allowed' : 'denied';
+    if (c.waiting === id) c.waiting = null;
+    resolve(ok);
+  }));
+}
+function denyAllConsents() {
+  for (const [id, res] of [...consentWaiters]) { consentWaiters.delete(id); res(false); }
+}
+
+async function agentCall(c, name, input) {
+  if (state.agent !== c) return { content: 'This chat was closed.', isError: true };
+  const all = loadInterfaces();
+  if (name === 'onebase__list_tools') {
+    const i = all.find((x) => x.id === input.interface);
+    if (!i) return { content: 'No installed interface has that id.', isError: true };
+    if (!toolsEnabled(i, CATALOG_KEYS)) return { content: `Tools for ${i.spec.name} are off. The person can turn them on under Interface tools.`, isError: true };
+    c.inPlay.add(i.id);
+    return { content: JSON.stringify({ interface: i.id, tools: availableTools(i, { excluded: CONNECTOR_TABLES }).map((t) => ({ name: t.qualified, description: t.description })) }) };
+  }
+  if (name === 'onebase__build_interface' || name === 'onebase__edit_interface') {
+    const edit = name === 'onebase__edit_interface';
+    const request = String(input.request || '').trim().slice(0, 500);
+    const i = edit ? all.find((x) => x.id === input.interface) : null;
+    if (!request) return { content: 'request is required.', isError: true };
+    if (edit && !i) return { content: 'No installed interface has that id.', isError: true };
+    flushStream(c);
+    const ok = await askConsent(c, {
+      kind: 'build', where: edit ? i.spec.name : 'New interface', always: true,
+      title: edit ? `Change ${i.spec.name} with the builder?` : 'Build a new interface with the builder?',
+      params: [['request', request]],
+      lines: [edit ? 'Uses Sonnet with your key, about 2 to 9 cents.' : 'Uses Sonnet with your key, about 7 to 16 cents.', 'You review it and can undo.'],
+      allowLabel: edit ? 'Open the builder' : 'Build it',
+    });
+    logAction({ chat: c.id, iface: i ? i.id : null, tool: name, op: edit ? 'edit' : 'build', params: { request }, status: ok ? 'handed-off' : 'denied' });
+    if (!ok) return { content: 'The person said no to building this.', isError: true };
+    c.handoff = { kind: edit ? 'edit' : 'build', request, iface: i ? i.id : null };
+    return { content: 'Handed to the builder. The person continues there.', handoff: true };
+  }
+  const sp = splitName(name);
+  const iface = sp && all.find((x) => x.id === sp.iface);
+  if (!iface || !toolsEnabled(iface, CATALOG_KEYS)) return { content: 'Unknown tool, or that interface\'s tools are off.', isError: true };
+  const tool = availableTools(iface, { excluded: CONNECTOR_TABLES }).find((t) => t.name === sp.tool);
+  if (!tool) return { content: 'Unknown tool.', isError: true };
+  const write = WRITE_OPS.includes(tool.op);
+  let pv;
+  try { pv = previewTool(iface, tool, input, { path: 'own' }); } catch (e) { pv = { error: e.message }; }
+  if (pv.error) return { content: `Error: ${pv.error}`, isError: true };
+  if (write && !isWritable()) return { content: 'Error: OneBase is open in another tab, so nothing can be changed here.', isError: true, failedWrite: true };
+  flushStream(c);
+  const card = { kind: pv.kind, where: `${iface.spec.name} · ${tool.name}`, title: pv.title, params: pv.params, lines: pv.lines || [], always: pv.mustAsk };
+  let ok = true;
+  if (c.always && !pv.mustAsk) c.items.push({ ...card, role: 'consent', id: ++consentSeq, status: 'auto' });
+  else ok = await askConsent(c, card);
+  if (state.agent !== c) ok = false;
+  if (!ok) {
+    if (isWritable()) logAction({ chat: c.id, iface: iface.id, tool: tool.name, op: tool.op, params: pv.values, status: 'denied' });
+    return { content: 'The person denied this action. Do not try it again in this message.', isError: true };
+  }
+  try {
+    const r = executeTool(iface, tool, pv, { path: 'own' });
+    const logId = isWritable() ? logAction({ chat: c.id, iface: iface.id, tool: tool.name, op: tool.op, params: pv.values, rowIds: r.rowIds, status: 'done' }) : null;
+    c.items.push({ role: 'action', text: `${iface.spec.name}: ${r.summary}`, undo: r.undo || null, logId });
+    if (r.navigate) {
+      const home = homeScreenId(iface.spec);
+      const tab = tabsOf(iface.spec).some((t) => t.screen === r.navigate.screen);
+      state.view = { type: 'iface', id: iface.id, stack: r.navigate.screen === home || tab ? [r.navigate.screen] : [home, r.navigate.screen] };
+    }
+    if (write) whenSaved().then((saved) => { if (!saved) render(); });
+    render();
+    return { content: r.content, summary: `${iface.spec.name}: ${r.summary}` };
+  } catch (e) {
+    if (isWritable()) logAction({ chat: c.id, iface: iface.id, tool: tool.name, op: tool.op, params: pv.values, status: 'failed' });
+    c.items.push({ role: 'error', text: `${tool.name} failed: ${e.message}` });
+    render();
+    return { content: `Error: ${e.message}`, isError: true, failedWrite: write };
+  }
+}
+
+async function sendAgent(text) {
+  const c = state.agent;
+  if (c.busy) return;
+  c.items.push({ role: 'user', text });
+  forceBottom = true;
+  if (!getKey()) {
+    // D4: no key means scripted replies, worked out on the device. Nothing is sent.
+    c.items.push({ role: 'agent', text: scriptedChat(text, agentSummaries()) });
+    render();
+    return;
+  }
+  c.busy = true;
+  c.ctl = new AbortController();
+  c.stream = '';
+  render();
+  const host = { summary: () => summaryText(agentSummaries(), onScreenId()), tools: () => agentToolDefs(c), call: (n, input) => agentCall(c, n, input) };
+  let out = null;
+  try {
+    out = await runChat({ messages: c.api, userText: text, host, signal: c.ctl.signal, onText: (t) => {
+      c.stream = t;
+      const el = $app.querySelector('.agent-stream');
+      if (el) el.textContent = t; else if (state.agent === c && state.sheet && state.sheet.kind === 'agent-chat') render();
+    } });
+  } catch (e) {
+    if (state.agent === c) {
+      c.stream = '';
+      if (e && e.name === 'AbortError') c.items.push({ role: 'note', text: 'Stopped.' });
+      else c.items.push({ role: 'error', text: (e && e.message) || String(e), retry: text });
+    }
+  }
+  denyAllConsents();
+  c.busy = false;
+  c.ctl = null;
+  c.waiting = null;
+  if (state.agent !== c) return;
+  if (out) {
+    c.stream = '';
+    c.api = out.messages;
+    c.tokens = out.tokens;
+    if (out.reply) c.items.push({ role: 'agent', text: out.reply });
+  }
+  const h = c.handoff;
+  c.handoff = null;
+  if (h && out && out.stopped === 'handoff') { startHandoff(h); return; }
+  forceBottom = true;
+  render();
+}
+
+// Build or edit through chat: the existing builder pipeline, unchanged (plan, validate, lint, one repair, preview
+// with Keep / Undo). The chat model never writes a spec.
+function startHandoff(h) {
+  state.sheet = null;
+  if (h.kind === 'build') {
+    state.drafts.new = '';
+    state.view = { type: 'new', id: newDraftId(), chat: [], draft: null, busy: false, installedId: null };
+    sendNew(h.request);
+    return;
+  }
+  const saved = ui.stacks[h.iface];
+  state.view = { type: 'iface', id: h.iface, stack: Array.isArray(saved) ? [...saved] : undefined, stopped: false };
+  state.sheet = { kind: 'agent', id: h.iface, fresh: true };
+  sendIface(h.request);
 }
 
 function agentSheet(s) {
@@ -936,8 +1181,18 @@ function bindSheet(s) {
       <p>${esc(s.spec.name)} ${install ? 'is asking for:' : 'uses:'}</p></div></div>
     ${needs}
     <p class="hint">It gets nothing else. ${tables.length > 1 ? 'Your other tables stay invisible to it.' : ''}</p>
+    ${install ? installToolsLine(s) : ''}
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     <div class="sheet-actions"><button class="btn" data-act="bind-deny">${install ? 'Deny' : 'Cancel'}</button><button class="btn primary" data-act="bind-allow">${install ? 'Allow' : 'Save'}</button></div>`;
+}
+
+// D6: the install sheet lists the agent tools an interface brings; third-party ones stay off until turned on.
+function installToolsLine(s) {
+  let names = [];
+  try { names = toolsOf(s.spec).map((t) => t.name); } catch { names = []; }
+  if (!names.length) return '';
+  const market = isThirdParty({ source: s.source }, CATALOG_KEYS);
+  return `<p class="hint install-tools">Agent tools: <span class="mono">${names.map(esc).join(', ')}</span>. ${market ? 'Off until you turn them on in the agent chat (Interface tools) or the interface menu.' : 'The agent asks you before each use.'}</p>`;
 }
 
 function openBind(spec, opts) {
@@ -992,7 +1247,7 @@ function keySheet() {
   const k = getKey();
   return `<div class="sheet-head"><div><h2>Claude API key</h2><p>Optional. With a key, the agent sessions use a live model. Without one they run scripted examples.</p></div></div>
     <form class="card" data-form="key"><label class="row field"><span class="field-label">Key</span><input name="key" type="password" placeholder="sk-ant-…" value="${esc(k)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label></form>
-    <p class="hint">Stored only on this device, outside the database, so it is never in an export. Sent only to api.anthropic.com, along with your table names and messages. Never your rows.</p>
+    <p class="hint">Stored only on this device, outside the database, so it is never in an export. Sent only to api.anthropic.com, with your table names and messages. Rows only when you allow a read in the agent chat (up to 25 at a time).</p>
     <div class="sheet-actions"><button class="btn" data-act="${k ? 'key-clear' : 'close-sheet'}">${k ? 'Remove key' : 'Cancel'}</button><button class="btn primary" data-act="key-save">Save</button></div>`;
 }
 
@@ -1102,6 +1357,7 @@ let lastChatKey = null;
 let forceBottom = false;
 let pendingFocus = null;
 let focusFab = false; // after the agent sheet closes, focus goes back to the button that opened it
+let agentFocus = null; // a selector to focus after the next render (a new consent card's Allow button)
 const chatScroller = () => $app.querySelector('.scroll.chat');
 const gap = (el) => el.scrollHeight - el.scrollTop - el.clientHeight;
 // The chat box grows to about 8 lines (22px line height, 8px padding top and bottom), then scrolls.
@@ -1128,7 +1384,7 @@ function scrollChatBottom() {
   const sc = chatScroller();
   if (sc) { sc.scrollTop = sc.scrollHeight; updateToLatest(); }
 }
-const chatId = () => (state.sheet && state.sheet.kind === 'agent' ? state.sheet.id : state.view && state.view.type === 'new' ? 'new' : null);
+const chatId = () => (state.sheet && state.sheet.kind === 'agent' ? state.sheet.id : state.sheet && state.sheet.kind === 'agent-chat' ? 'agent' : state.view && state.view.type === 'new' ? 'new' : null);
 
 function render() {
   // The undo only lives while the interface it came from is open.
@@ -1213,6 +1469,11 @@ function render() {
     if (fab) fab.focus({ preventScroll: true });
   }
   focusFab = false;
+  if (agentFocus) {
+    const el = $app.querySelector(agentFocus);
+    agentFocus = null;
+    if (el) el.focus({ preventScroll: true });
+  }
   updateToLatest();
   lastKey = key;
   $app.querySelectorAll('form[data-form]').forEach(syncFormWhen);
@@ -1533,8 +1794,54 @@ const actions = {
     state.sheet = { kind: 'agent-chat', fresh: true, focusIn: true };
     render();
   },
+  'agent-new'() {
+    const c = state.agent;
+    if (c.ctl) c.ctl.abort();
+    denyAllConsents();
+    state.agent = newAgentChat();
+    state.drafts.agent = '';
+    render();
+  },
+  'agent-always'() { state.agent.always = !state.agent.always; render(); },
+  'agent-tools'() { state.agent.showTools = !state.agent.showTools; render(); },
+  'agent-tool-switch'(el) {
+    if (!isWritable()) { toast('OneBase is open in another tab'); render(); return; }
+    const i = getIface(el.dataset.id);
+    if (!i) return;
+    setToolsEnabled(i.id, !toolsEnabled(i, CATALOG_KEYS));
+    agentFocus = `[data-act="agent-tool-switch"][data-id="${CSS.escape(i.id)}"]`;
+    render();
+  },
+  'consent-allow'(el) { const r = consentWaiters.get(Number(el.dataset.id)); if (r) { consentWaiters.delete(Number(el.dataset.id)); r(true); render(); } },
+  'consent-deny'(el) { const r = consentWaiters.get(Number(el.dataset.id)); if (r) { consentWaiters.delete(Number(el.dataset.id)); r(false); render(); } },
+  'agent-undo'(el) {
+    const m = state.agent.items[Number(el.dataset.i)];
+    if (!m || !m.undo || m.undone) return;
+    if (!isWritable()) { toast('OneBase is open in another tab'); render(); return; }
+    try {
+      undoAction(m.undo);
+      m.undone = true;
+      if (m.logId != null) setLogStatus(m.logId, 'undone');
+      toast('Undone');
+    } catch (e) { toast(e.message); }
+    render();
+  },
+  'agent-retry'() {
+    const c = state.agent;
+    const last = c.items[c.items.length - 1];
+    if (c.busy || !last || last.role !== 'error' || !last.retry) return;
+    c.items.pop();
+    const u = c.items[c.items.length - 1];
+    if (u && u.role === 'user' && u.text === last.retry) c.items.pop();
+    sendAgent(last.retry);
+  },
   'agent-open'() { state.view.stopped = false; state.sheet = { kind: 'agent', id: state.view.id, fresh: true }; render(); },
   stop() {
+    if (state.sheet && state.sheet.kind === 'agent-chat') {
+      const c = state.agent;
+      if (c.busy && c.ctl) { c.ctl.abort(); denyAllConsents(); }
+      return;
+    }
     const v = state.view;
     if (!v || !v.busy || !v.ctl) return;
     v.ctl.abort();
@@ -1610,7 +1917,9 @@ const actions = {
     pendingFocus = { id: 'new' };
     render();
   },
-  chip(el) { if (state.view.busy) return; state.view.type === 'new' ? sendNew(el.dataset.text) : sendIface(el.dataset.text); },
+  chip(el) {
+    if (state.sheet && state.sheet.kind === 'agent-chat') { if (!state.agent.busy) sendAgent(el.dataset.text); return; }
+    if (state.view.busy) return; state.view.type === 'new' ? sendNew(el.dataset.text) : sendIface(el.dataset.text); },
   key() { state.sheet = { kind: 'key', fresh: true }; render(); },
   feedback() { openFeedback(); },
   'fb-kind'(el) { state.fbDraft.kind = el.dataset.kind; render(); },
@@ -1679,7 +1988,7 @@ const actions = {
   scrim() { actions['close-sheet'](); },
   'close-sheet'() {
     const s = state.sheet;
-    if (s && s.kind === 'agent-chat') focusFab = true;
+    if (s && s.kind === 'agent-chat') { focusFab = true; state.agent.always = false; denyAllConsents(); }
     state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
     render();
@@ -2014,7 +2323,7 @@ const actions = {
     download(exportBytes(), s.backupName);
     let ok = false;
     try {
-      ok = await replaceWith(s.bytes, (exec) => META_SQL.forEach((sql) => exec(sql)));
+      ok = await replaceWith(s.bytes, (exec) => { META_SQL.forEach((sql) => exec(sql)); try { exec(ORIGIN_COLUMN_SQL); } catch { /* already there */ } });
     } catch (e) {
       console.error(e);
     }
@@ -2389,6 +2698,13 @@ $app.addEventListener('submit', (e) => {
   const form = e.target;
   const kind = form.dataset.form;
   if (kind === 'key') { actions['key-save'](); return; }
+  if (kind === 'chat' && form.dataset.chat === 'agent') {
+    const text = new FormData(form).get('msg').trim();
+    if (!text || state.agent.busy) return;
+    state.drafts.agent = '';
+    sendAgent(text);
+    return;
+  }
   if (kind === 'chat') {
     const text = new FormData(form).get('msg').trim();
     if (!text || state.view.busy) return;
@@ -2678,6 +2994,7 @@ async function becomeWriter() {
     setWritable(true);
     if (fresh) seed(installInterface);
     else if (!isSeeded()) ensureMeta();
+    ensureOriginColumn();
     state.block = null;
     state.view = null;
     state.sheet = null;

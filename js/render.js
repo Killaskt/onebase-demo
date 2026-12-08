@@ -58,7 +58,7 @@ function fmt(v, meta, opts = {}) {
 // The real column name a spec column key is bound to.
 function colName(h, slot, key) { return h.col(slot, key); }
 
-function helpers(iface) {
+export function helpers(iface) {
   const need = (slot) => iface.spec.needs.find((n) => n.slot === slot);
   const bind = (slot) => {
     const b = iface.bindings[slot];
@@ -231,14 +231,14 @@ export function periodBounds(period, now = currentNow()) {
   return { from: ymd(from), to: ymd(to) };
 }
 // Stored values are 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM': compare their first 10 characters (the day).
-function rangeCond(h, slot, colKey, period, now) {
+export function rangeCond(h, slot, colKey, period, now) {
   const b = periodBounds(period, now);
   if (!b) return null;
   const c = `substr(${h.C(slot, colKey)}, 1, 10)`;
   return { sql: `(${c} >= ? AND ${c} <= ?)`, params: [b.from, b.to] };
 }
 const SQL_OPS = { eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
-function whereCond(h, slot, w) {
+export function whereCond(h, slot, w) {
   const meta = h.meta(slot, w.col);
   const op = SQL_OPS[w.op];
   const col = h.C(slot, w.col);
@@ -1576,7 +1576,7 @@ export function renderBlocks(iface, opts = {}) {
 
 // Text typed or picked in a field -> the value to store, for its column kind. `f` holds the field settings (control, min, max).
 // Throws an Error with a message fit to show.
-function typedValue(v, meta, f, label) {
+export function typedValue(v, meta, f, label) {
   if (meta.kind === 'number') {
     let n = Number(v);
     if (!Number.isFinite(n)) throw new Error(`${label} must be a number.`);

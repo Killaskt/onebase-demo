@@ -45,6 +45,18 @@
   --fill: var(--sunk);
   --bar: color-mix(in srgb, var(--paper) 92%, transparent);
   --shadow: 0 0 0 1px var(--line); /* a hairline, not a shadow */
+
+  /* Floating nav: neutral glass (never amber). 85% surface keeps tab labels at least 4.5:1 over a
+     white, black or amber backdrop (see the PR for the numbers). Blur stays at or under 20px. */
+  --glass-bg: color-mix(in srgb, var(--surface) 85%, transparent);
+  --glass-border: color-mix(in srgb, var(--ink) 10%, transparent);
+  --glass-blur: 18px;
+  /* Bottom inset read through a variable so tests can simulate a 34px home indicator. */
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --nav-bottom: max(12px, var(--safe-b));
+  --nav-h: 60px;
+  /* Space kept free under in-flow bottom elements (resume bar, active bar, log dock): pill + 8px. */
+  --nav-clear: calc(var(--nav-bottom) + var(--nav-h) + 8px);
 }
 /* Dark tokens. js/theme.js always sets html[data-theme] before first paint (System resolves to
    light or dark from prefers-color-scheme); the media query is only the no-script fallback. */
@@ -59,6 +71,9 @@ html[data-theme="dark"] {
   --edge: #9A958A; --scrim: rgba(0, 0, 0, 0.5);
   --float: 0 1px 0 rgba(0, 0, 0, 0.4), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
   --frame-bg: #0F0E0C; --frame: #2E2B25;
+  --glass-bg: color-mix(in srgb, var(--surface) 85%, transparent);
+  --glass-border: color-mix(in srgb, var(--ink) 14%, transparent);
+  --glass-blur: 18px;
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme]) {
@@ -72,6 +87,9 @@ html[data-theme="dark"] {
     --edge: #9A958A; --scrim: rgba(0, 0, 0, 0.5);
     --float: 0 1px 0 rgba(0, 0, 0, 0.4), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
     --frame-bg: #0F0E0C; --frame: #2E2B25;
+    --glass-bg: color-mix(in srgb, var(--surface) 85%, transparent);
+    --glass-border: color-mix(in srgb, var(--ink) 14%, transparent);
+    --glass-blur: 18px;
   }
 }
 @media (prefers-reduced-motion: reduce) { :root { --d-press: 0ms; --d-ui: 0ms; --d-sheet: 0ms; } }
@@ -175,19 +193,60 @@ h1, h2, h3, p { margin: 0; }
 .scroll::-webkit-scrollbar { display: none; }
 .scroll { scrollbar-width: none; }
 
-.tabbar {
-  flex: none;
-  display: flex;
-  padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px);
-  background: var(--bar);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-top: 1px solid var(--line);
+/* ---- floating nav: a glass pill of tabs plus the detached round agent button ----
+   One row floating over the bottom of the screen, 16px side margins, 12px gap. The pill holds the
+   app tabs (.tabbar) on root screens or an interface's own tabs (.iface-tabs) inside one. Blur is
+   on the pill and the button only (never a scrolling ancestor) and nothing here sets will-change. */
+.fnav {
+  position: absolute; left: 16px; right: 16px; bottom: var(--nav-bottom); z-index: 16;
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  pointer-events: none;
 }
-.tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 48px; padding: 4px 0; color: var(--faint); font-size: 11px; font-weight: 600; }
-.tab.on { color: var(--ink); }
-.tab svg { width: 22px; height: 22px; stroke-width: 1.6; }
+.fnav > * { pointer-events: auto; }
+.fpill, .agent-fab {
+  background: var(--glass-bg); border: 1px solid var(--glass-border); box-shadow: var(--float);
+  -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur));
+}
+.fpill { flex: 1; min-width: 0; height: var(--nav-h); display: flex; align-items: stretch; gap: 2px; padding: 5px; border-radius: var(--r-pill); }
+.agent-fab {
+  flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--ink); touch-action: manipulation; transition: transform var(--d-press) var(--ease-out);
+}
+.agent-fab svg { width: 24px; height: 24px; stroke-width: 1.7; }
+.agent-fab:active { transform: scale(0.94); }
+.agent-fab[hidden] { display: none; }
+.fpill .tab, .fpill .iface-tab {
+  flex: 1 1 0; min-width: 44px; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  padding: 2px 4px; border-radius: var(--r-pill); color: var(--ink-2); font-size: 11px; font-weight: 600; letter-spacing: 0.01em;
+  transition: background var(--d-ui) var(--ease-out), color var(--d-ui) var(--ease-out);
+}
+.fpill .on { color: var(--ink); background: var(--sunk); }
+.tab-label, .iface-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab svg { width: 22px; height: 22px; stroke-width: 1.6; flex: none; }
 .tab.on svg { stroke-width: 2; }
+html[data-kb] .fnav { display: none; }
+/* The keyboard hides the nav, so it no longer needs room under the dock or bars. */
+html[data-kb] { --nav-clear: 10px; }
+
+/* Content clears the nav: the last row scrolls to 20px above the pill. When a bar or the log dock
+   sits under the content, that element keeps the nav row free instead. */
+.has-fnav > .scroll:not(.chat) { padding-bottom: calc(var(--nav-clear) + 12px); }
+.has-fnav > .scroll.has-bar, .has-fnav > .scroll.has-dock { padding-bottom: 16px; }
+
+/* Solid fallbacks: no backdrop-filter support, Reduce glass, reduced transparency, more contrast. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .fpill, .agent-fab { background: var(--surface); border-color: var(--line); }
+}
+html[data-glass="off"] .fpill, html[data-glass="off"] .agent-fab {
+  background: var(--surface); border-color: var(--line); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .fpill, .agent-fab { background: var(--surface); border-color: var(--line); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .fpill, .agent-fab { background: var(--surface); border: 2px solid var(--line-strong); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .fpill .iface-tab-ico { filter: none; }
+}
 
 /* ---- type ---- */
 .large-title { font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.02em; margin-top: 6px; }
@@ -277,6 +336,7 @@ svg.sm { width: 15px; height: 15px; flex: none; }
   background: var(--resume-bg); color: var(--resume-fg); text-align: left; box-shadow: var(--float);
 }
 html[data-theme="dark"] .resume-bar { box-shadow: 0 0 0 1px var(--line), var(--float); }
+.has-fnav > .resume-bar, .has-fnav > .active-bar { margin-bottom: var(--nav-clear); }
 .live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 30%, transparent); }
 .resume-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .resume-text b { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -501,6 +561,10 @@ svg.inline { width: 17px; height: 17px; vertical-align: -3px; color: var(--accen
   box-shadow: 0 -8px 24px -12px rgba(27, 26, 23, 0.16);
 }
 html[data-kb] .dock { padding-bottom: 10px; }
+/* The log dock stays on the bottom edge; the floating nav sits over its bottom padding, so the
+   Save button always ends at least 8px above the pill. */
+.has-fnav > .dock { padding-bottom: var(--nav-clear); }
+.has-fnav > .dock:has(+ .active-bar) { padding-bottom: 12px; }
 .dock .block { margin: 0; }
 .dock .block-title { margin: 8px 0 2px; }
 .log-form.card { background: none; box-shadow: none; border-radius: 0; overflow: visible; }
@@ -627,25 +691,11 @@ html[data-theme="dark"] .active-bar { box-shadow: 0 0 0 1px var(--line), var(--f
 @media (prefers-reduced-motion: reduce) { .status .dot { animation: none; } .plan summary::before { transition: none; } }
 
 /* ---------- slice 3: tab bar, filters, edit sheet ---------- */
-.iface-tabs {
-  flex: none; position: relative; z-index: 10; display: flex;
-  padding: 6px 4px calc(env(safe-area-inset-bottom) + 2px);
-  background: var(--bar);
-  -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
-  border-top: 0.5px solid var(--line);
-}
-.iface-tab {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px;
-  padding: 3px 2px 1px; color: var(--faint); font-size: 10px; font-weight: 600; letter-spacing: 0.01em;
-}
-.iface-tab-ico { font-size: 24px; line-height: 28px; height: 28px; filter: grayscale(1) opacity(0.55); }
-.iface-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.iface-tab.on { color: var(--ink); }
+/* An interface's own tabs, drawn in the floating pill (see .fpill). Emoji icons go grey when not
+   selected; the label carries the meaning at 4.5:1 or more. */
+.iface-tab-ico { font-size: 22px; line-height: 26px; height: 26px; filter: grayscale(1); }
 .iface-tab.on .iface-tab-ico { filter: none; }
 .iface-tab:active .iface-tab-ico { transform: scale(0.92); }
-html[data-kb] .iface-tabs { display: none; }
-.iface-scroll.has-tabs { padding-bottom: 20px; }
-.active-bar.above-tabs { margin-bottom: 8px; }
 
 .fchips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .fchips::-webkit-scrollbar { display: none; }
@@ -729,7 +779,7 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 .switch-field { justify-content: space-between; align-items: center; min-height: 48px; }
 .switch-field .switch { margin-left: auto; }
 .toast.undo {
-  top: auto; bottom: calc(env(safe-area-inset-bottom) + 76px); z-index: 40;
+  top: auto; bottom: calc(var(--nav-clear) + 8px); z-index: 40;
   display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px;
 }
 .toast.undo { pointer-events: none; }
@@ -964,3 +1014,13 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .calc-line-note { flex-basis: 100%; }
 .calc-line-note .calc-note { margin: 0; }
 .calc-slider .slider input[type="range"] { flex: 1; min-width: 0; min-height: 44px; padding: 0; accent-color: var(--ink); }
+
+/* ---------- agent sheet (opened by the floating agent button; empty for now) ---------- */
+.agent-chat-head { align-items: flex-start; }
+.agent-chat-close { margin-left: auto; flex: none; width: 44px; height: 44px; }
+.agent-empty { color: var(--ink-2); font-size: 15px; line-height: 22px; text-align: center; padding: 28px 8px 12px; }
+
+/* "Reduce glass" switch in Appearance. */
+.glass-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; margin-top: 8px; text-align: left; color: var(--ink); font-size: 15px; font-weight: 500; }
+.glass-label { display: flex; flex-direction: column; gap: 1px; }
+.glass-row .switch { flex: none; }

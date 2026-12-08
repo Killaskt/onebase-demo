@@ -81,9 +81,9 @@ test('tab bar: shown on tab screens, hidden on a pushed screen, switching, reloa
   await expect(page.locator('.iface-head .large-title')).toHaveText('Today');
   await expect(page.locator('.screen-head')).toHaveCount(0);
   await expect(tab(page, 'History').locator('.iface-tab-ico')).toHaveText('🕘');
-  // The bar sits at the bottom edge, and the edge pill is not covered by it.
+  // The tabs float in the glass pill 12px above the bottom edge, and the edge pill is not covered by it.
   const box = await bar.boundingBox();
-  expect(Math.round(box.y + box.height)).toBe(844);
+  expect(Math.round(box.y + box.height)).toBe(844 - 12);
   await expect(page.locator('[data-act="drawer"]')).toBeVisible();
 
   // A pushed screen hides the bar and shows the back arrow.

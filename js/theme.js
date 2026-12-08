@@ -3,8 +3,12 @@
 // The choice is kept in localStorage under 'onebase.theme' ('light' | 'dark'; no entry = 'system').
 // 'system' (the default) follows prefers-color-scheme and updates live when the OS switches.
 // app.js uses globalThis.OneBaseTheme.{pref,set}; the CSS reads html[data-theme].
+// "Reduce glass" (the floating nav drawn solid, no blur) is kept under 'onebase.glass' ('off'; no
+// entry = glass on) and applied the same way, as html[data-glass="off"], before the first paint.
+// It is an in-app switch because iOS Safari does not support prefers-reduced-transparency.
 (function () {
   var KEY = 'onebase.theme';
+  var GLASS_KEY = 'onebase.glass';
   var PREFS = ['light', 'dark', 'system'];
   // Browser UI colour (status bar, task switcher). Keep in step with --paper in styles.css.
   var BAR = { light: '#F4F2EC', dark: '#1C1A16' };
@@ -39,6 +43,29 @@
     meta.setAttribute('content', BAR[t]);
     return t;
   }
+  var glassMemo = 'on';
+  function glass() {
+    var v;
+    try { v = globalThis.localStorage.getItem(GLASS_KEY); } catch (e) { return glassMemo; }
+    return v === 'off' ? 'off' : 'on';
+  }
+  function applyGlass() {
+    var g = glass();
+    var root = doc && doc.documentElement;
+    if (root) {
+      if (g === 'off') root.setAttribute('data-glass', 'off');
+      else if (root.removeAttribute) root.removeAttribute('data-glass');
+    }
+    return g;
+  }
+  function setGlass(g) {
+    g = g === 'off' ? 'off' : 'on';
+    glassMemo = g;
+    try {
+      if (g === 'off') globalThis.localStorage.setItem(GLASS_KEY, 'off'); else globalThis.localStorage.removeItem(GLASS_KEY);
+    } catch (e) { /* storage unavailable: the choice still applies for this visit */ }
+    return applyGlass();
+  }
   function set(p) {
     if (PREFS.indexOf(p) < 0) p = 'system';
     memo = p;
@@ -52,6 +79,8 @@
     var onChange = function () { if (pref() === 'system') apply(); };
     if (mq.addEventListener) mq.addEventListener('change', onChange); else if (mq.addListener) mq.addListener(onChange);
   }
-  globalThis.OneBaseTheme = { KEY: KEY, PREFS: PREFS, BAR: BAR, pref: pref, resolved: function () { return resolve(pref()); }, set: set, apply: apply };
+  globalThis.OneBaseTheme = { KEY: KEY, PREFS: PREFS, BAR: BAR, pref: pref, resolved: function () { return resolve(pref()); }, set: set, apply: apply,
+    GLASS_KEY: GLASS_KEY, glass: glass, setGlass: setGlass, applyGlass: applyGlass };
   apply();
+  applyGlass();
 })();

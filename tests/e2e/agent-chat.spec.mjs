@@ -22,11 +22,11 @@ const GYM = {
   ],
 };
 
-async function setup(page, { key = true, rows = 40, source = null } = {}) {
+async function setup(page, { key = true, rows = 40, source = null, origin = null } = {}) {
   if (key) await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
-  await page.evaluate(async ({ spec, rows, source, SENTINEL, INJECTION }) => {
+  await page.evaluate(async ({ spec, rows, source, origin, SENTINEL, INJECTION }) => {
     const db = await import('/js/db.js');
     db.batch((exec) => {
       exec('CREATE TABLE gym_sets (id INTEGER PRIMARY KEY AUTOINCREMENT, exercise TEXT, reps REAL, note TEXT, secret TEXT)');
@@ -35,7 +35,13 @@ async function setup(page, { key = true, rows = 40, source = null } = {}) {
       exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)', ['igym', JSON.stringify(spec), JSON.stringify(bindings), '[]', 90, source]);
     });
     await db.whenSaved();
-  }, { spec: GYM, rows, source, SENTINEL, INJECTION });
+    const db2 = db;
+    if (origin) {
+      if (!db2.query('PRAGMA table_info(_ob_interfaces)').some((c) => c.name === 'origin')) db2.run('ALTER TABLE _ob_interfaces ADD COLUMN origin TEXT');
+      db2.run('UPDATE _ob_interfaces SET origin = ? WHERE id = ?', [origin, 'igym']);
+    }
+    await db2.whenSaved();
+  }, { spec: GYM, rows, source, origin, SENTINEL, INJECTION });
   await page.reload();
   await expect(page.locator('.tile[data-id="igym"]')).toBeVisible();
 }
@@ -151,22 +157,70 @@ test('always allow skips reads and small writes, never deletes; it resets on new
   expect(log.map((r) => `${r.op}:${r.status}`)).toEqual(['aggregate:done', 'insert:undone', 'delete:denied', 'aggregate:done']);
 });
 
-test('marketplace tools are off until turned on in Interface tools', async ({ page }) => {
-  await setup(page, { rows: 3, source: 'bowling' }); // a catalog key: installed from the Marketplace
-  const bodies = await mockModel(page, [say('Hi.'), say('Hi again.')]);
-  const dlg = await openChat(page);
+test('built-in catalog tools are on by default; a user turning them off persists across a reload', async ({ page }) => {
+  await setup(page, { rows: 3, source: 'bowling' }); // a catalog key: installed from the Marketplace tab, built-in
+  const bodies = await mockModel(page, [say('Hi.'), say('Hi again.'), say('Hi once more.')]);
+  let dlg = await openChat(page);
+  await send(page, 'hello');
+  await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi.');
+  expect(bodies[0].tools.map((t) => t.name)).toContain('igym__count_sets');
+  await dlg.locator('[data-act="agent-tools"]').click();
+  const sw = dlg.locator('[data-act="agent-tool-switch"][data-id="igym"]');
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await send(page, 'hello again');
+  await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi again.');
+  expect(bodies[1].tools.map((t) => t.name).filter((x) => x.startsWith('igym__'))).toEqual([]);
+  await page.reload();
+  await expect(page.locator('.tile[data-id="igym"]')).toBeVisible();
+  dlg = await openChat(page);
+  await dlg.locator('[data-act="agent-tools"]').click();
+  await expect(sw).toHaveAttribute('aria-checked', 'false'); // the user's choice, not the default
+  await send(page, 'hi once more');
+  await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi once more.');
+  expect(bodies[2].tools.map((t) => t.name).filter((x) => x.startsWith('igym__'))).toEqual([]);
+  // Inserted straight into the database, so origin is empty; it is inferred as built-in from the catalog key.
+  const inferred = await page.evaluate(async () => {
+    const db = await import('/js/db.js'); const t = await import('/js/tools.js'); const { CATALOG } = await import('/js/seed.js');
+    const row = db.query("SELECT source, origin FROM _ob_interfaces WHERE id = 'igym'")[0];
+    return [row.origin, t.originOf(row, new Set(CATALOG.map((c) => c.key)))];
+  });
+  expect(inferred).toEqual([null, 'built-in']);
+});
+
+test('third-party marketplace tools are off until turned on; turning them on persists', async ({ page }) => {
+  await setup(page, { rows: 3, source: 'outside-app', origin: 'third-party' });
+  const bodies = await mockModel(page, [say('Hi.'), say('Hi again.'), say('Hi once more.')]);
+  let dlg = await openChat(page);
   await send(page, 'hello');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi.');
   expect(bodies[0].tools.map((t) => t.name).filter((x) => x.startsWith('igym__'))).toEqual([]);
   await dlg.locator('[data-act="agent-tools"]').click();
   const sw = dlg.locator('[data-act="agent-tool-switch"][data-id="igym"]');
   await expect(sw).toHaveAttribute('aria-checked', 'false');
-  await expect(sw).toContainText('Marketplace');
+  await expect(sw).toContainText('Third-party');
   await sw.click();
   await expect(sw).toHaveAttribute('aria-checked', 'true');
   await send(page, 'hello again');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi again.');
   expect(bodies[1].tools.map((t) => t.name)).toContain('igym__count_sets');
+  await page.reload();
+  await expect(page.locator('.tile[data-id="igym"]')).toBeVisible();
+  dlg = await openChat(page);
+  await send(page, 'hi once more');
+  await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi once more.');
+  expect(bodies[2].tools.map((t) => t.name)).toContain('igym__count_sets');
+});
+
+test('approved privacy wording: builder note and key sheet', async ({ page }) => {
+  await setup(page, { rows: 1 });
+  await page.locator('[data-act="new"]').first().click();
+  await expect(page.locator('.privacy')).toContainText('The builder sees your table and column names and what you type here. It never sees your rows.');
+  await expect(page.locator('body')).not.toContainText('Never your rows');
+  await page.goto('/');
+  await page.locator('.topbar [data-act="key"]').click();
+  await expect(page.locator('.sheet')).toContainText('Stored only on this device, outside the database, so it is never in an export. Sent only to api.anthropic.com, with your table names and messages. Rows only when you allow a read in the agent chat (up to 25 at a time).');
 });
 
 test('a 429 or a server code shows as a chat message and keeps the message for Try again', async ({ page }) => {

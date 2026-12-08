@@ -11,7 +11,7 @@ import { CATALOG, META_SQL, ensureMeta } from '../../js/seed.js';
 import { setNow } from '../../js/render.js';
 import {
   deriveTools, toolsOf, availableTools, inputSchema, toolDefinition, checkInput, compileRead, previewTool, executeTool,
-  undoAction, logAction, listLog, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, isMarketplace, splitName,
+  undoAction, logAction, listLog, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, originOf, isThirdParty, ensureOriginColumn, splitName,
   refusal, fitResult, SCHEMA_KEYS, ANTHROPIC_TOOL_RE, MAX_TOOLS_PER_TURN, RESULT_CHAR_MAX, UNTRUSTED_NOTE, AGENT_LOG_SQL, AGENT_TOOLS_SQL,
 } from '../../js/tools.js';
 import {
@@ -327,18 +327,48 @@ describe('summary builder: names, schema and counts only', () => {
   });
 });
 
-describe('D6: marketplace tools are off until turned on', () => {
-  test('switch defaults and storage', () => {
+describe('D6 (Shaz, Dec 8): built-in catalog tools start on; only third-party tools start off', () => {
+  const keys = () => new Set(CATALOG.map((c) => c.key));
+  test('origin flag: explicit, or inferred for rows from before the flag', () => {
+    assert.equal(originOf({ source: 'bowling' }, keys()), 'built-in');
+    assert.equal(originOf({ source: null }, keys()), 'built');
+    assert.equal(originOf({ source: 'bowling', origin: 'third-party' }, keys()), 'third-party');
+    assert.equal(originOf({ source: null, origin: 'built-in' }, keys()), 'built-in');
+    assert.equal(originOf({ origin: 'weird' }, keys()), 'built');
+    assert.equal(isThirdParty({ source: 'bowling' }, keys()), false);
+  });
+  test('defaults: built-in catalog and own interfaces on, third-party off', () => {
     const g = seedGym();
-    const keys = new Set(CATALOG.map((c) => c.key));
-    const market = { ...g, source: CATALOG.find((c) => c.spec).key };
-    assert.equal(isMarketplace(market, keys), true);
-    assert.equal(toolsEnabled(market, keys), false);
-    assert.equal(toolsEnabled(g, keys), true);
-    setToolsEnabled(g.id, true);
-    assert.equal(toolsEnabled(market, keys), true);
-    setToolsEnabled(g.id, false);
-    assert.equal(toolsEnabled(g, keys), false);
+    assert.equal(toolsEnabled({ ...g, source: 'bowling' }, keys()), true); // installed from the Marketplace tab (built-in catalog)
+    assert.equal(toolsEnabled({ ...g, source: 'bowling', origin: 'built-in' }, keys()), true);
+    assert.equal(toolsEnabled({ ...g, source: null, origin: 'built' }, keys()), true);
+    assert.equal(toolsEnabled({ ...g, source: 'ext', origin: 'third-party' }, keys()), false);
+  });
+  test("a user's toggle is kept, whatever the origin, across a reload", async () => {
+    const g = seedGym();
+    const builtin = { ...g, source: 'bowling', origin: 'built-in' };
+    const third = { ...g, id: 'itp', origin: 'third-party' };
+    setToolsEnabled(builtin.id, false); // user turns a built-in app off
+    setToolsEnabled(third.id, true); // user turns a third-party app on
+    await db.whenSaved();
+    db.setWritable(false); await db.openFromStore(); db.setWritable(true);
+    assert.equal(toolsEnabled(builtin, keys()), false);
+    assert.equal(toolsEnabled(third, keys()), true);
+  });
+  test('migration: an older _ob_interfaces without origin gets the column; its rows keep their data and infer origin', () => {
+    db.batch((exec) => {
+      exec('CREATE TABLE _ob_interfaces (id TEXT PRIMARY KEY, spec TEXT, bindings TEXT, chat TEXT, position INTEGER, source TEXT)');
+      exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)', ['iold', '{}', '{}', '[]', 1, 'bowling']);
+      exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)', ['imine', '{}', '{}', '[]', 2, null]);
+    });
+    assert.equal(ensureOriginColumn(), true);
+    const cols = db.query('PRAGMA table_info(_ob_interfaces)').map((c) => c.name);
+    assert.ok(cols.includes('origin'));
+    const rows = db.query('SELECT id, source, origin FROM _ob_interfaces ORDER BY position');
+    assert.deepEqual(rows, [{ id: 'iold', source: 'bowling', origin: null }, { id: 'imine', source: null, origin: null }]);
+    assert.equal(originOf(rows[0], keys()), 'built-in');
+    assert.equal(originOf(rows[1], keys()), 'built');
+    assert.equal(ensureOriginColumn(), true); // idempotent
   });
 });
 

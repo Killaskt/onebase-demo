@@ -1,4 +1,4 @@
--- Free agent chat (kind 'chat', 0.7.1): Haiku price and a per-day chat counter.
+-- Free agent chat (kind 'chat', 0.7.2): Haiku price and a per-day chat counter.
 -- Apply BEFORE deploying the updated ai function. Safe to re-run. Changes no cap value and no other setting.
 
 begin;

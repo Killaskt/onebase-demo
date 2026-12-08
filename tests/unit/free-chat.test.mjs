@@ -1,4 +1,4 @@
-// Free agent chat on the device (0.7.1): routing (own key / free / scripted), the request the app sends, the tools
+// Free agent chat on the device (0.7.2): routing (own key / free / scripted), the request the app sends, the tools
 // it offers, error fallbacks, and spy tests proving no row value ever leaves on the free path. The free server is
 // the real handler (supabase/functions/ai/handler.js) with a fake Anthropic behind it. No network, no spend.
 import { test, describe, beforeEach, afterEach } from 'node:test';

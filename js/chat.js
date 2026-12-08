@@ -2,7 +2,7 @@
 // Claude key the chat talks to api.anthropic.com directly with tools; without one it gives scripted replies. It never
 // changes the builder's SYSTEM prompt.
 //
-// 0.7.1: without a key, when free AI is on, the same loop runs over the free OneBase server in summary-only mode
+// 0.7.2: without a key, when free AI is on, the same loop runs over the free OneBase server in summary-only mode
 // (js/free-chat.js, server kind 'chat'): summaries and summary tools only, no rows, no writes.
 //
 // Models (D5): chat questions use Haiku; building or editing an interface is handed to the existing builder

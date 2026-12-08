@@ -1,9 +1,9 @@
 // Where the free AI server function lives (holds the Anthropic key; the app never sees it).
 // People with their own key in the key settings keep calling Anthropic directly.
-// OFF until free AI is switched on (monthly cap, key and prompt hash set on the server; see
-// docs/ai-server.md). While empty, people without a key get the scripted examples as before.
-// To switch on, set enabled to true; the URL is not a secret.
-export const AI_SERVER = { enabled: false, endpoint: 'https://xrtzwckkpvloidagaswn.supabase.co/functions/v1/ai' };
+// ON since 0.7.1 (monthly cap $30, $0.30 per device per month, set on the server; see
+// docs/ai-server.md). If the server pauses (cap reached), people without a key get the scripted examples.
+// To switch off from the app side, set enabled to false; the URL is not a secret.
+export const AI_SERVER = { enabled: true, endpoint: 'https://xrtzwckkpvloidagaswn.supabase.co/functions/v1/ai' };
 
 // Automated runs (Node tests, browsers driven by a test tool) never use the real endpoint;
 // tests set window.__obAiConfig = { endpoint } to point at a fake.

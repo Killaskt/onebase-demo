@@ -28,7 +28,7 @@ logs carry only status, tokens, cost and timing.
 Error codes the app understands: `rate_limited`, `over_budget`, `paused`, `prompt_not_allowed`
 (plus `bad_request`, `too_large`, `forbidden_origin`, `turnstile_failed`, `upstream`, `server`).
 
-## Free agent chat (`kind: 'chat'`, 0.7.1)
+## Free agent chat (`kind: 'chat'`, 0.7.2)
 
 People without a key can chat with the agent in **summary-only** mode (`js/free-chat.js`, server checks in
 `supabase/functions/_shared/chat.js`). The app sends a structured summary (interface names, tables, columns,
@@ -144,6 +144,6 @@ Enforcement is checked before each request, so one request can overshoot the cap
 ## Status (2026-12-01)
 
 - Deployed: function `ai` (version 1, `verify_jwt` off) in project `onebase-feedback` (`xrtzwckkpvloidagaswn`). Live checks: an unset cap answers 503 `paused`, a foreign origin 403, a bad body 400.
-- Free AI is OFF: `ops_config.monthly_cap_usd` is 0 and `js/ai-config.js` has `enabled: false`, so the app does not call the server yet and people without a key get the scripted examples.
+- Free AI is ON (0.7.1, 2026-12-08): `monthly_cap_usd` = 30 (owner's decision), `daily_cap_usd` null (so $1/day), `device_month_cap_usd` = 0.30, Sonnet only, and `js/ai-config.js` has `enabled: true`. Kill switch: `ai_enabled = false` (server) or `enabled: false` (app).
 - 0.4.2 (2026-12-05): chat model picker and the per-device monthly cap. Needs migration `20261205_model_pick.sql` and a redeploy of `ai` (see below for status).
-- To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, `model_prices` and `device_month_cap_usd` (SQL above), and `allowed_prompt_hashes` (run `node tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.
+- To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, `model_prices` and `device_month_cap_usd` (SQL above), and `allowed_prompt_hashes` (run `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.

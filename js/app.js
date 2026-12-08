@@ -684,7 +684,7 @@ function drawerSheet(s) {
 const CATALOG_KEYS = new Set(CATALOG.map((c) => c.key));
 // Tables fed by connectors are never read by the chat. There are no connectors yet, so the list is empty.
 const CONNECTOR_TABLES = [];
-// Free summary-only chat (0.7.1): no key, free AI on, and the server has not turned it down this session.
+// Free summary-only chat (0.7.2): no key, free AI on, and the server has not turned it down this session.
 let freeChatDown = false;
 const freeChatOn = () => chatPath({ key: getKey(), serverOn: serverAvailable(), down: freeChatDown }) === 'free';
 const newAgentChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, items: [], api: [], freeApi: [], busy: false, ctl: null, always: false, inPlay: new Set(), showTools: false, stream: '', handoff: null });
@@ -898,7 +898,7 @@ async function sendAgent(text) {
   c.ctl = new AbortController();
   c.stream = '';
   render();
-  // Free chat (0.7.1): summaries only over the free server; own key: the full chat straight to Anthropic.
+  // Free chat (0.7.2): summaries only over the free server; own key: the full chat straight to Anthropic.
   const host = free
     ? { summary: () => freeSummaries(), tools: () => agentToolDefs(c, true), call: (n, input) => agentCall(c, n, input, true) }
     : { summary: () => summaryText(agentSummaries(), onScreenId()), tools: () => agentToolDefs(c), call: (n, input) => agentCall(c, n, input) };

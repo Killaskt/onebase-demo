@@ -1,4 +1,4 @@
-// Free agent chat, summary-only mode (0.7.1), with the free server mocked (no network, no spend). Every request
+// Free agent chat, summary-only mode (0.7.2), with the free server mocked (no network, no spend). Every request
 // the app sends is checked with the real server validator (supabase/functions/_shared/chat.js). Covers: an answer
 // from summaries, a row read and a write blocked with the own-key message, cap-exhausted fallback to the scripted
 // replies, and that the own-key path still goes straight to Anthropic.

@@ -1,4 +1,4 @@
-// Free agent chat on the server (kind 'chat', 0.7.1): supabase/functions/ai/handler.js + _shared/chat.js with an
+// Free agent chat on the server (kind 'chat', 0.7.2): supabase/functions/ai/handler.js + _shared/chat.js with an
 // in-memory db and a fake Anthropic. Kind validation, prompt hash, row-payload rejection, write-tool refusal,
 // steps and size limits, the cap and ledger, and the Haiku price. No network.
 import { test, describe, beforeEach } from 'node:test';

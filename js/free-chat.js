@@ -1,4 +1,4 @@
-// Free agent chat, summary-only mode (0.7.1). For people without their own key, when free AI is on: the chat runs
+// Free agent chat, summary-only mode (0.7.2). For people without their own key, when free AI is on: the chat runs
 // over the free OneBase server (supabase/functions/ai, kind 'chat'), which holds the owner's key and counts every
 // request against the same per-device free-AI cap as builds.
 //

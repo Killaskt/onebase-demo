@@ -11,7 +11,7 @@ calling Anthropic directly from the browser; that path is unchanged and never to
    `{ kind: 'new'|'edit', system, messages, effort, device }` to the function. `device` is a random id
    kept in `localStorage` (`onebase.deviceId`).
 2. The function checks, in order: origin (CORS allow list; no Origin only if `ONEBASE_ALLOW_NO_ORIGIN=1`),
-   body size (200 KB), message shape (at most 40 entries), `ai_enabled`, `monthly_cap_usd > 0`,
+   body size (200 KB; 2.8 MB for the `photo` kind only, see below), message shape (at most 40 entries), `ai_enabled`, `monthly_cap_usd > 0`,
    the SHA-256 of `system` against `allowed_prompt_hashes`, Turnstile (if required), the monthly and
    daily budget, then the per-device and per-IP daily counters. Any failure returns an error and Anthropic is never called.
 3. The request is counted first (so parallel requests cannot slip past), then the function calls
@@ -74,6 +74,49 @@ the server refuses, or an upstream failure, is not counted (the count is given b
 Server steps for this release (not done by the code change): add the map prompt hash to `allowed_prompt_hashes` (same SQL as in
 "Each release" below, with the hash from `--map`) and redeploy the `ai` function.
 
+## Free photo import (`kind: 'photo'`, 0.9.0)
+
+Reading a photo of a receipt or a handwritten log into rows (`docs/import.md`, "Photos") goes, without an own key, to the same function
+(`js/import-photo.js`; server checks in `supabase/functions/_shared/photo.js`, modeled on `map.js`). The app asks the person for a tap on
+**every** photo before sending. The body is `{ kind: 'photo', model, effort: 'low', device, system, image, target }`:
+
+- `image`: `{ media_type, data }`, exactly one: base64 **JPEG, PNG or WebP**, at most **2 MB decoded** (`too_large`, 413), and the file's own
+  first bytes must match the type it claims (JPEG `FF D8 FF`, PNG signature, `RIFF....WEBP`). The app sends a JPEG of at most 1.5 MB, long
+  edge 1568, EXIF removed on the device. A list of images, a URL, or any other field is refused (`bad_request`; names like `rows`, `images`,
+  `file`, `data` are `rows_not_allowed`).
+- `target`: ONE table, `{ interfaceId, name, table, columns: [{ name, kind }] }` (up to 40 columns, kinds number, text, date, datetime,
+  boolean): the same whitelist as a `map` target, names and kinds only. No rows, no row counts.
+- No `messages`, `note`, `samples` or `current`: the user message is written by the server (`userText`) from the checked target; the app writes
+  the same text for the own-key path (a unit test keeps them identical).
+
+**Body limit.** The handler's `MAX_BODY` stays 200 KB for every other kind. The `photo` kind is the only one allowed more, `PHOTO_MAX_BODY`
+(2.8 MB plus 64 KB for the prompt and schema; 2 MB of image is about 2.8 MB as base64). The kind is only known after the body is read, so the
+early size checks use the larger cap and the 200 KB cap is applied right after parsing: any other kind (or invalid JSON) over 200 KB is still
+`too_large` (413), and a declared `content-length` over the photo cap is refused without reading.
+
+**Prompt.** `PHOTO_SYSTEM` (`js/import-photo.js`) starts with `PHOTO_MARKER` ("OneBase photo import.") and its SHA-256 must be in
+`allowed_prompt_hashes` (`node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --photo`). The builder kinds (`new`, `edit`) refuse a
+prompt that starts with the photo marker, `chat` and `map` already refuse anything but their own marker, and the `photo` kind refuses every
+prompt but its own.
+
+**Model.** `PHOTO_MODEL` in `_shared/photo.js` is `claude-sonnet-5-5` for now (the request's `model` must equal it or be left out). L8
+(`docs/import.md`, "Is Haiku good enough?") decides whether `claude-haiku-5-5`, already priced in `ops_config.model_prices`, replaces it:
+change the constant here and in `js/import-photo.js` together. The call is not streamed, effort low, `max_tokens` 4096 (or `ai_max_tokens` if
+lower).
+
+**Reply.** `{ table, usage }`. `table` is `{ columns, rows }` or `null`: kept only if the model's text held one JSON object with exactly those
+two keys, every column a column of the target (each once, at most 40), at most 200 rows (the rest dropped), each row made as long as `columns`,
+cells a string (200 characters at most, control characters turned into spaces), a finite number, true/false or null, and not entirely empty.
+Anything else the model said, and any other key, is dropped. The photo is data: nothing in it, and nothing the model writes, is executed.
+
+**Counting.** Like `map`: one **edit** per request (`edit_count`, `device_edit_per_day`, `ip_multiplier` for an IP), costed from the
+usage the reply reports at the photo model's `model_prices` entry against the same per-device month cap and global caps; a refused request or
+an upstream failure is given back. No migration. **Never logged or stored:** the image, the prompt, the rows or the device id; logs carry
+status, kind, model, tokens, cost, whether a table came back, and timing.
+
+Server steps for this release (not done by the code change): deploy `ai` with the changed `handler.js` and the new `_shared/photo.js`, then add
+the photo prompt hash to `allowed_prompt_hashes` (the SQL under "Each release" below, with the hash from `--photo`). Nothing else.
+
 ## AI consent gate (0.7.3)
 
 Apple guideline 5.1.2(i): before data goes to a third-party AI, say who receives it and what is sent, and get an OK.
@@ -93,7 +136,8 @@ only through those two entry points (a unit test checks the gate comes first). A
   with AI unavailable (the scripted replies). The next attempt asks again.
 - **Settings**: the key sheet and the interface menu show "AI data sharing: On/Off". Turning it off removes the stored
   version, so the next AI use asks again; turning it on shows the same copy.
-- **Per-send taps** are separate from this screen. Sample rows of an imported file: the "Send 5 sample rows to help the AI read this file?" card (see `docs/import.md`). Photos: see L5.
+- **Per-send taps** are separate from this screen. Sample rows of an imported file: the "Send 5 sample rows to help the AI read this file?" card (see `docs/import.md`). Photos (0.9.0): "Send this photo to the AI to read it? It leaves your device.", asked for every photo before
+  anything is sent, and `importPhotoSend()` calls `ensureAiConsent()` first; see "Free photo import" above and `docs/import.md`.
 
 ## Settings: `ops_config` (one row, id = 1)
 

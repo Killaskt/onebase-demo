@@ -17,6 +17,7 @@ Then open http://localhost:8765.
 - **Storage:** real SQLite (sql.js, vendored in `vendor/`), saved to IndexedDB after every write. `js/db.js` is the only module that touches it.
 - **Interfaces:** each one is a declarative JSON spec (`needs` + `blocks`) that `js/render.js` turns into UI and parameterised SQL. `js/spec.js` validates specs and matches their needs against your tables.
 - **Agent sessions:** `js/agent.js`. With a Claude API key (stored in `localStorage` on the device) it calls the API directly from the browser and sends only table and column names plus your messages. Without a key it runs scripted sessions.
+- **Import:** `docs/import.md`. CSV, TSV, JSON, pasted text and (0.9.0) photos go into an app's table with a guessed, editable mapping and an Undo; on Android an installed OneBase is also in the share sheet (`js/share-core.js`, `sw.js`). Free AI for mapping and photos is described in `docs/ai-server.md`.
 - **Offline:** `sw.js` precaches every file. Bump `VERSION` in `js/version.js` and `CACHE` in `sw.js` together (`onebase-<version>`, a unit test checks) and add any new file to `FILES` when you ship.
 - **Look (Ledger):** colours, type and spacing are CSS variables at the top of `styles.css`, with a light set and an `html[data-theme="dark"]` set. Amber (`--signal`) is only for what is live or a new best.
 - **Theme:** `js/theme.js` is a classic script in `<head>` that sets `data-theme` before the stylesheet paints. It follows `prefers-color-scheme` unless you pick Light or Dark (My Data, or the interface drawer); the choice is saved as `onebase.theme` in `localStorage`, and System removes it. It also sets the `theme-color` meta.
@@ -64,5 +65,7 @@ ANTHROPIC_API_KEY=... npm run test:live
 ```
 
 `npm run test:live` runs both live files (two requests). To run one: `node --test --import ./tests/setup.mjs tests/live/agent-chat-smoke.test.mjs` (one chat request through the own-key path, one tool call, run locally).
+
+**Import quality check (L8):** `node --import ./tests/setup.mjs tests/eval/import-quality.mjs --models claude-haiku-5-5,claude-sonnet-5-5` compares models on the CSV mapping prompt and the photo prompt with your own `ANTHROPIC_API_KEY`. It spends money, never runs in CI (it refuses), and `--dry` prints the plan without a key. See `docs/import.md`.
 
 **Chat quality check (D5):** `node --import ./tests/setup.mjs tests/eval/chat-quality.mjs` replays 10 prompts against a recorded fake model (no spend). Add `--live --model haiku` or `--model sonnet` to spend about 1 to 5 cents on 10 real requests (never in CI).

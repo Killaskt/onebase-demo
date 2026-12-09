@@ -24,6 +24,7 @@ const FILES = [
   'js/import.js',
   'js/import-store.js',
   'js/import-ai.js',
+  'js/import-photo.js',
   'js/ai-consent.js',
   'js/ai-prices.js',
   'js/lock.js',

@@ -10,6 +10,7 @@
     "test:e2e": "playwright test",
     "test:live": "node --test --import ./tests/setup.mjs \"tests/live/*.test.mjs\"",
     "eval": "node --import ./tests/setup.mjs tests/eval/run.mjs",
+    "eval:import": "node --import ./tests/setup.mjs tests/eval/import-quality.mjs",
     "eval:publish": "node --import ./tests/setup.mjs tests/eval/publish.mjs"
   },
   "devDependencies": {

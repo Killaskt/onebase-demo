@@ -5,10 +5,13 @@
 //     db:  { getConfig() -> ops_config row,
 //            monthCost(day, scope = 'global', subject = 'global') -> number (spend this month up to day),
 //            getUsage(day, scope, subject) -> { cost_usd, ... } | null,
-//            bump({ day, scope, subject, new, edit, input, output, cost }) -> usage_daily row }
+//            bump({ day, scope, subject, new, edit, chat, input, output, cost }) -> usage_daily row }
 //     env: { ANTHROPIC_API_KEY, ONEBASE_HASH_SALT, TURNSTILE_SECRET?, ONEBASE_ALLOW_NO_ORIGIN? }
 //     fetch, now: injected for tests. log: optional (defaults to console.log); never given prompts.
-import { ALLOWED_ORIGINS, corsHeaders, fail, clientIp, saltedHash, sha256Hex, utcDay } from '../_shared/http.js';
+import { ALLOWED_ORIGINS, corsHeaders, fail, json, clientIp, saltedHash, sha256Hex, utcDay } from '../_shared/http.js';
+import {
+  CHAT_MODEL, CHAT_MARKER, CHAT_MAX_BODY, CHAT_PER_DAY, checkChatRequest, isChatError, upstreamBody, filterReply,
+} from '../_shared/chat.js';
 
 export const MAX_BODY = 200 * 1024;
 export const MAX_MESSAGES = 40;
@@ -39,13 +42,25 @@ export async function handleAi(req, deps) {
   if (!body || typeof body !== 'object') return reject(400, 'bad_request', 'Invalid request.');
 
   const { kind, system, messages, effort, device } = body;
-  if (kind !== 'new' && kind !== 'edit') return reject(400, 'bad_request', 'Invalid kind.');
+  if (kind !== 'new' && kind !== 'edit' && kind !== 'chat') return reject(400, 'bad_request', 'Invalid kind.');
+  const isChat = kind === 'chat';
   if (!EFFORTS.includes(effort)) return reject(400, 'bad_request', 'Invalid effort.');
   if (typeof system !== 'string' || !system) return reject(400, 'bad_request', 'Missing system prompt.');
   if (typeof device !== 'string' || !device || device.length > 128) return reject(400, 'bad_request', 'Missing device id.');
-  if (!Array.isArray(messages) || !messages.length || messages.length > MAX_MESSAGES
-    || !messages.every((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')) {
-    return reject(400, 'bad_request', 'Invalid messages.');
+  // Free chat (kind 'chat'): summaries only, summary tools only, no rows (see ../_shared/chat.js).
+  let chat = null;
+  if (isChat) {
+    if (raw.length > CHAT_MAX_BODY) return reject(413, 'too_large', 'Request too large.');
+    try { chat = checkChatRequest(body); } catch (e) {
+      if (!isChatError(e)) return reject(400, 'bad_request', 'Invalid request.');
+      return reject(e.code === 'prompt_not_allowed' ? 403 : e.code === 'step_cap' ? 429 : 400, e.code, e.message);
+    }
+  } else {
+    if (system.startsWith(CHAT_MARKER)) return reject(403, 'prompt_not_allowed', 'This version of OneBase needs an update.');
+    if (!Array.isArray(messages) || !messages.length || messages.length > MAX_MESSAGES
+      || !messages.every((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')) {
+      return reject(400, 'bad_request', 'Invalid messages.');
+    }
   }
 
   let cfg;
@@ -57,7 +72,8 @@ export async function handleAi(req, deps) {
 
   // The model the user picked in the chat. Allowed only when it has a price (model_prices, or the
   // legacy ai_model + price_* columns), so every call is costed against the caps.
-  const model = body.model == null || body.model === '' ? cfg.ai_model : body.model;
+  // Free chat is always Haiku (D5), whatever the request says.
+  const model = isChat ? CHAT_MODEL : body.model == null || body.model === '' ? cfg.ai_model : body.model;
   const priced = cfg.model_prices && typeof cfg.model_prices === 'object' ? cfg.model_prices : {};
   const price = typeof model !== 'string' ? null
     : Object.prototype.hasOwnProperty.call(priced, model) ? priced[model]
@@ -111,21 +127,25 @@ export async function handleAi(req, deps) {
     if (spent >= deviceCap) return reject(429, 'device_cap', 'Monthly free limit reached on this device.');
   }
   const isNew = kind === 'new';
-  const counts = { new: isNew ? 1 : 0, edit: isNew ? 0 : 1 };
-  const bump = (s, o) => db.bump({ day: today, scope: s.scope, subject: s.subject, new: 0, edit: 0, input: 0, output: 0, cost: 0, ...o });
+  // Chat counts one per typed message (its tool steps are costed but not counted again); the steps per
+  // message are capped in checkChatRequest.
+  const counts = isChat ? { new: 0, edit: 0, chat: chat.newTurn ? 1 : 0 } : { new: isNew ? 1 : 0, edit: isNew ? 0 : 1, chat: 0 };
+  const bump = (s, o) => db.bump({ day: today, scope: s.scope, subject: s.subject, new: 0, edit: 0, chat: 0, input: 0, output: 0, cost: 0, ...o });
   const refund = async (upto) => {
-    for (const s of subjects.slice(0, upto)) { try { await bump(s, { new: -counts.new, edit: -counts.edit }); } catch { /* best effort */ } }
+    for (const s of subjects.slice(0, upto)) { try { await bump(s, { new: -counts.new, edit: -counts.edit, chat: -counts.chat }); } catch { /* best effort */ } }
   };
-  const limit = (isNew ? Number(cfg.device_new_per_day) : Number(cfg.device_edit_per_day)) || 0;
+  const limit = (isChat ? CHAT_PER_DAY : isNew ? Number(cfg.device_new_per_day) : Number(cfg.device_edit_per_day)) || 0;
   const limits = [limit, limit * (Number(cfg.ip_multiplier) || 1)];
+  const countOf = (row) => Number(isChat ? row.chat_count : isNew ? row.new_count : row.edit_count) || 0;
   try {
     for (let i = 0; i < 2; i++) {
       const row = await bump(subjects[i], counts);
-      const n = Number(isNew ? row.new_count : row.edit_count) || 0;
-      if (n > limits[i]) { await refund(i + 1); return reject(429, 'rate_limited', 'Daily limit reached.'); }
+      if (countOf(row) > limits[i]) { await refund(i + 1); return reject(429, 'rate_limited', 'Daily limit reached.'); }
     }
     await bump(subjects[2], counts);
   } catch { return reject(500, 'server', 'Usage unavailable.'); }
+
+  if (isChat) return chatReply({ chat, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
 
   const maxTokens = Number(cfg.ai_max_tokens) || 16000;
   let upstream;
@@ -195,4 +215,28 @@ export async function handleAi(req, deps) {
     status: 200,
     headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...corsHeaders(origin) },
   });
+}
+
+// Free chat: one bounded, non-streamed Haiku request; the reply is filtered before it goes back.
+async function chatReply({ chat, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
+  let upstream; let data = null;
+  try {
+    upstream = await doFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': ANTHROPIC_VERSION, 'content-type': 'application/json' },
+      body: JSON.stringify(upstreamBody({ system, summary: chat.summary, tools: chat.tools, messages: chat.messages }, cfg.ai_max_tokens)),
+    });
+    if (upstream && upstream.status === 200) data = await upstream.json();
+  } catch { data = null; }
+  if (!data) {
+    await refund(3);
+    log({ fn: 'ai', status: 502, kind: 'chat', upstream: upstream ? upstream.status : 'fetch_failed', ms: Date.now() - t0 });
+    return fail(502, 'upstream', 'The AI service is unavailable. Try again in a moment.', origin);
+  }
+  const out = filterReply(data, chat.tools);
+  const tokIn = out.usage.input_tokens; const tokOut = out.usage.output_tokens;
+  const cost = (tokIn * Number(price.in) + tokOut * Number(price.out)) / 1e6;
+  for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
+  log({ fn: 'ai', status: 200, kind: 'chat', model: CHAT_MODEL, in: tokIn, out: tokOut, cost, steps: chat.steps, ms: Date.now() - t0 });
+  return json(200, out, origin, { 'cache-control': 'no-store' });
 }

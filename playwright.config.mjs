@@ -2,7 +2,7 @@
 // Locally you can reuse an installed Chrome instead: CHROME_PATH=/usr/bin/google-chrome npm run test:e2e
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 8787;
+const PORT = Number(process.env.PW_PORT) || 8787; // PW_PORT when 8787 is busy
 export default defineConfig({
   testDir: 'tests/e2e',
   timeout: 60_000,

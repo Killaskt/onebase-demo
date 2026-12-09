@@ -78,7 +78,7 @@ async function send(page, text) {
 
 test('no key: scripted replies, marked as no AI, and nothing is sent', async ({ page }) => {
   const requests = [];
-  page.on('request', (r) => { if (!/^http:\/\/(127\.0\.0\.1|localhost):8787\//.test(r.url())) requests.push(r.url()); });
+  page.on('request', (r) => { if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(r.url())) requests.push(r.url()); });
   await setup(page, { key: false, rows: 5 });
   const dlg = await openChat(page);
   await expect(dlg.locator('.agent-empty')).toContainText('needs your own Claude key');

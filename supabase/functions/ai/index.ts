@@ -28,6 +28,8 @@ const db = {
     const { data, error } = await sb.rpc('bump_usage', {
       p_day: a.day, p_scope: a.scope, p_subject: a.subject,
       p_new: a.new, p_edit: a.edit, p_in: a.input, p_out: a.output, p_cost: a.cost,
+      // p_chat exists after migration 20261208_free_chat.sql; builds keep working without it.
+      ...(a.chat ? { p_chat: a.chat } : {}),
     });
     if (error) throw error;
     return Array.isArray(data) ? data[0] : data;

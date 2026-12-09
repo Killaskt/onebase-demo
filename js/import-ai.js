@@ -12,6 +12,7 @@
 // Never the whole file. The caller makes sure ensureAiConsent() resolved true before calling anything here.
 import { aiEndpoint } from './ai-config.js';
 import { deviceId, getKey, getModel } from './agent.js';
+import { costUsd, estimateTokens } from './ai-prices.js';
 
 // Must match MAP_MARKER and MAP_MODEL in supabase/functions/_shared/map.js (a unit test checks both).
 export const IMPORT_MARKER = 'OneBase import mapping.';
@@ -99,6 +100,24 @@ export function extractJson(text) {
 // Which path a request takes: 'own' (own key), 'free' (the OneBase server) or null (no AI available).
 export const importAiPath = ({ key = getKey(), serverOn = !!aiEndpoint() } = {}) => (key ? 'own' : serverOn ? 'free' : null);
 
+// ---------- what a call costs (0.9.0, L11) ----------
+
+// The token counts of a reply's `usage` (Anthropic's own, or the server's { input_tokens, output_tokens }), cache reads included.
+export function normUsage(u) {
+  const o = u && typeof u === 'object' ? u : {};
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
+  return { input_tokens: n(o.input_tokens) + n(o.cache_creation_input_tokens) + n(o.cache_read_input_tokens), output_tokens: n(o.output_tokens) };
+}
+// Which model a call on this path runs: the person's chosen one with their own key, IMPORT_MODEL on free AI.
+export const modelForPath = (path) => (path === 'own' ? getModel() : IMPORT_MODEL);
+// Before the call: the expected tokens and cost of a mapping request. Input is counted from the text that will be sent;
+// output is a small JSON object with one entry per file column, never more than MAP_TOKENS.
+export function estimateMapCost(request, { path = importAiPath(), model = modelForPath(path) } = {}) {
+  const tokensIn = estimateTokens(IMPORT_SYSTEM) + estimateTokens(userText({ samples: [], note: '', current: null, ...request }));
+  const tokensOut = Math.min(MAP_TOKENS, 60 + 28 * ((request.columns || []).length));
+  return { model, tokensIn, tokensOut, usd: costUsd(model, tokensIn, tokensOut) };
+}
+
 // ---------- transports ----------
 
 export const IMPORT_ERRORS = {
@@ -133,7 +152,7 @@ async function timedFetch(url, init, signal) {
 const readJson = async (res) => { try { return JSON.parse(await res.text()); } catch { return null; } };
 
 // Own key: api.anthropic.com directly, the person's chosen model, not streamed. -> the raw mapping object or null.
-export async function askOwnKey(request, { key = getKey(), model = getModel(), signal } = {}) {
+export async function askOwnKey(request, { key = getKey(), model = getModel(), signal, onUsage } = {}) {
   if (!key || !/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key can\'t be used. Check it in the key settings.');
   const res = await timedFetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -145,13 +164,14 @@ export async function askOwnKey(request, { key = getKey(), model = getModel(), s
     if (res.status === 401) throw new Error('Claude rejected the API key. Check it in the key settings.');
     throw new Error(res.status === 429 ? 'Too many requests right now. Wait a moment and try again.' : `Claude returned an error (${res.status}).`);
   }
+  if (onUsage) onUsage(normUsage(data && data.usage));
   const text = ((data && data.content) || []).filter((b) => b && b.type === 'text').map((b) => b.text).join('\n');
   return extractJson(text);
 }
 
 // Free AI: the OneBase server, kind 'map'. -> the mapping object the server filtered, or null.
 export const freeBody = (request) => ({ kind: 'map', model: IMPORT_MODEL, effort: 'low', device: deviceId(), system: IMPORT_SYSTEM, ...request });
-export async function askFree(request, { signal } = {}) {
+export async function askFree(request, { signal, onUsage } = {}) {
   const url = aiEndpoint();
   if (!url) throw new Error('Free AI is off.');
   const res = await timedFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(freeBody(request)) }, signal);
@@ -160,13 +180,15 @@ export async function askFree(request, { signal } = {}) {
     const code = data && data.error && data.error.code;
     throw new Error(IMPORT_ERRORS[code] || `Free AI returned an error (${res.status}). Try again in a moment.`);
   }
+  if (onUsage) onUsage(normUsage(data && data.usage));
   return data && data.mapping && typeof data.mapping === 'object' ? data.mapping : null;
 }
 
 // One question to the AI by whichever path is open. Returns { mapping } (unchecked: the caller validates it) or throws.
-export async function askMapping(request, { path = importAiPath(), signal } = {}) {
-  if (path === 'own') return { mapping: await askOwnKey(request, { signal }) };
-  if (path === 'free') return { mapping: await askFree(request, { signal }) };
+// `onUsage({ input_tokens, output_tokens })` hears the token counts the reply carried (for the import metrics).
+export async function askMapping(request, { path = importAiPath(), signal, onUsage } = {}) {
+  if (path === 'own') return { mapping: await askOwnKey(request, { signal, onUsage }) };
+  if (path === 'free') return { mapping: await askFree(request, { signal, onUsage }) };
   throw new Error('AI isn\'t available.');
 }
 

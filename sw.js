@@ -25,6 +25,7 @@ const FILES = [
   'js/import-store.js',
   'js/import-ai.js',
   'js/ai-consent.js',
+  'js/ai-prices.js',
   'js/lock.js',
   'js/recipes.js',
   'js/lint.js',

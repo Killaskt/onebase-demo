@@ -344,3 +344,72 @@ test('New app from this file sends the description to the builder on its own, th
   expect(seen[0].messages[0].content).toContain('Zebra (text), Quux (text)');
   expect(JSON.stringify(seen[0])).not.toContain('foo'); // the rows never go to the builder
 });
+
+// ---- 0.9.0: the cost question and the import metrics (L11) ----
+const WIDE_CSV = (extra = 40) => `Date,${Array.from({ length: extra - 1 }, (_, i) => `Field ${i + 1}`).join(',')}\n2024-06-01,${Array(extra - 1).fill('x').join(',')}\n2024-06-02,${Array(extra - 1).fill('y').join(',')}`;
+const DAY_ONLY = { target: { interfaceId: 'igym', table: 'lifts' }, columns: { Date: { to: 'day', as: 'date', dateFormat: 'YMD' } } };
+async function mockOwn(page, usage = { input_tokens: 2500, output_tokens: 250 }) {
+  const direct = [];
+  await page.route(FREE, (route) => route.abort());
+  await page.route(API, async (route) => {
+    direct.push(JSON.parse(route.request().postData()));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(DAY_ONLY) }], usage }) });
+  });
+  return direct;
+}
+async function pasteWide(page) {
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill(WIDE_CSV());
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+}
+
+test('a call that may cost over 2 cents asks first; "Use the device\'s guess" sends nothing', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('onebase.model', 'claude-opus-5-5'));
+  await setup(page, { key: true });
+  const direct = await mockOwn(page);
+  await pasteWide(page);
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  const ask = sheet(page).locator('.imp-ask');
+  await expect(ask).toContainText(/This import may cost about \d(\.\d)?¢|\$/);
+  await expect(ask).toContainText('Continue?');
+  await expect(ask).toContainText('billed to your API key');
+  expect(direct).toHaveLength(0);
+  await ask.locator('[data-act="import-cost-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('Nothing was sent');
+  expect(direct).toHaveLength(0);
+  // The device's guess still imports, and no AI cost is recorded.
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 2');
+  const calls = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT COUNT(*) AS n FROM _ob_import_ai')[0].n);
+  expect(calls).toBe(0);
+});
+
+test('Continue makes the call; the cost lands in the import history with the success rate and average cost', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('onebase.model', 'claude-opus-5-5'));
+  await setup(page, { key: true });
+  const direct = await mockOwn(page);
+  await pasteWide(page);
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await sheet(page).locator('[data-act="import-cost-yes"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('The AI refined this guess');
+  expect(direct).toHaveLength(1);
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 2');
+  // 2500 in and 250 out on Opus = 4*2500/1e6 + 20*250/1e6 = $0.015
+  await page.getByRole('button', { name: 'My Data' }).click();
+  await page.locator('.scroll [data-act="import-history"]').click();
+  await expect(sheet(page).locator('.imp-stats')).toContainText('100% kept · 1 import, 0 undone · average AI cost 1.5¢');
+  await expect(sheet(page).locator('.imp-hist').first()).toContainText('AI about 1.5¢');
+  await sheet(page).locator('.imp-hist [data-act="import-undo"]').click();
+  await expect(sheet(page).locator('.imp-stats')).toContainText('0% kept · 1 import, 1 undone');
+});
+
+test('a cheap call does not ask: no cost question for a small file on the free server', async ({ page }) => {
+  await setup(page);
+  const m = await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-yes"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('The AI refined this guess');
+  await expect(sheet(page).locator('[data-act="import-cost-yes"]')).toHaveCount(0);
+  expect(m.sent).toHaveLength(1);
+});

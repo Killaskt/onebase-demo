@@ -141,7 +141,7 @@ describe('the loader', () => {
     assert.deepEqual(listImports(), []);
     ensureImportTables(); ensureImportTables();
     for (const n of ['_ob_import_mappings', '_ob_imports', '_ob_import_rows']) assert.equal(rows('SELECT name FROM sqlite_master WHERE name = ?', [n]).length, 1);
-    assert.equal(IMPORT_SQL.length, 4);
+    assert.equal(IMPORT_SQL.length, 5);
   });
   test('a few thousand rows load in one batch without trouble', () => {
     const p = prepare();

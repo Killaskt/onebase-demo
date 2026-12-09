@@ -6,6 +6,9 @@
 //   _ob_import_mappings  every confirmed mapping, found again by a hash of the file's column names and the target
 //   _ob_imports          one row per import (history); status 'active' or 'undone'
 //   _ob_import_rows      the rows an import added: table, rowid and a hash of the values as imported
+//   _ob_import_ai        (0.9.0) every AI call made for importing: model, tokens and estimated cost; linked to its import
+//                        when the import is finished (a call whose import was never finished keeps import_id NULL).
+//                        Local only: nothing here is ever sent anywhere.
 import { query, batch, qi, validIdent, columns } from './db.js';
 import { canWrite } from './spec.js';
 import { installedInterfaces, deleteImpact, deleteRows } from './rows.js';
@@ -16,7 +19,8 @@ export const IMPORT_MAPPINGS_SQL = 'CREATE TABLE IF NOT EXISTS _ob_import_mappin
 export const IMPORTS_SQL = 'CREATE TABLE IF NOT EXISTS _ob_imports (id TEXT PRIMARY KEY, created_at TEXT, source TEXT, kind TEXT, target_iface TEXT, target_table TEXT, mapping_id TEXT, rows_added INTEGER, rows_skipped INTEGER, status TEXT, cols TEXT, kept INTEGER DEFAULT 0)';
 export const IMPORT_ROWS_SQL = 'CREATE TABLE IF NOT EXISTS _ob_import_rows (import_id TEXT, tbl TEXT, row_id INTEGER, hash TEXT)';
 export const IMPORT_ROWS_INDEX_SQL = 'CREATE INDEX IF NOT EXISTS _ob_import_rows_by_import ON _ob_import_rows (import_id)';
-export const IMPORT_SQL = [IMPORT_MAPPINGS_SQL, IMPORTS_SQL, IMPORT_ROWS_SQL, IMPORT_ROWS_INDEX_SQL];
+export const IMPORT_AI_SQL = 'CREATE TABLE IF NOT EXISTS _ob_import_ai (id TEXT PRIMARY KEY, at TEXT, import_id TEXT, kind TEXT, path TEXT, model TEXT, tokens_in INTEGER, tokens_out INTEGER, cost_usd REAL)';
+export const IMPORT_SQL = [IMPORT_MAPPINGS_SQL, IMPORTS_SQL, IMPORT_ROWS_SQL, IMPORT_ROWS_INDEX_SQL, IMPORT_AI_SQL];
 
 export function ensureImportTables() { batch((exec) => IMPORT_SQL.forEach((s) => exec(s))); }
 
@@ -93,8 +97,8 @@ export function findSavedMapping(headers, targets, { iface = null } = {}) {
 
 // Apply a confirmed mapping to a parsed file and write the rows: one database batch, so it is all or nothing.
 // With `save`, the mapping is saved for next time (same batch). With `mappingId` (a saved mapping used as it was), it is
-// only linked in the history. Returns { importId, added, duplicates, blank, badCells, saved }.
-export function runImport({ parsed, mapping, source, targets, save = false, mappingId = null, now = new Date() }) {
+// only linked in the history. `aiCalls` are the ids recordImportAi() gave the AI calls made for this import (linked in the same batch). Returns { importId, added, duplicates, blank, badCells, saved }.
+export function runImport({ parsed, mapping, source, targets, save = false, mappingId = null, aiCalls = [], now = new Date() }) {
   const v = validateMapping(mapping, parsed.headers, targets);
   if (!v.ok) throw new Error(`That mapping can't be used: ${v.errors[0]}`);
   const target = v.target;
@@ -113,9 +117,44 @@ export function runImport({ parsed, mapping, source, targets, save = false, mapp
       exec('INSERT INTO _ob_import_rows (import_id, tbl, row_id, hash) VALUES (?, ?, last_insert_rowid(), ?)', [importId, target.table, r.hash]);
     }
     exec('INSERT INTO _ob_imports (id, created_at, source, kind, target_iface, target_table, mapping_id, rows_added, rows_skipped, status, cols, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
-      [importId, at, String(source.name || 'Pasted text').slice(0, 120), source.kind === 'file' ? 'file' : 'paste', target.interfaceId, target.table, usedMapping, fresh.length, prepared.duplicates, 'active', JSON.stringify(cols)]);
+      [importId, at, String(source.name || 'Pasted text').slice(0, 120), source.kind === 'file' || source.kind === 'photo' ? source.kind : 'paste', target.interfaceId, target.table, usedMapping, fresh.length, prepared.duplicates, 'active', JSON.stringify(cols)]);
+    for (const id of aiCalls) exec('UPDATE _ob_import_ai SET import_id = ? WHERE id = ? AND import_id IS NULL', [importId, id]);
   });
   return { importId, added: fresh.length, duplicates: prepared.duplicates, blank: prepared.blank, badCells: prepared.badCells, saved, target };
+}
+
+// ---------- metrics (0.9.0, L11): on this device only ----------
+
+// Remember one AI call made for importing (kind 'map' or 'photo'): its tokens and what they cost at the price map in
+// js/ai-prices.js. Returns the id to hand to runImport({ aiCalls }) once the import is finished.
+export function recordImportAi({ kind, path, model, usage, costUsd, now = new Date() }) {
+  const id = newId('ai');
+  const u = usage || {};
+  batch((exec) => {
+    exec(IMPORT_AI_SQL);
+    exec('INSERT INTO _ob_import_ai (id, at, import_id, kind, path, model, tokens_in, tokens_out, cost_usd) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)',
+      [id, now.toISOString(), kind === 'photo' ? 'photo' : 'map', path === 'own' ? 'own' : 'free', String(model || '').slice(0, 64), Number(u.input_tokens) || 0, Number(u.output_tokens) || 0, Number(costUsd) || 0]);
+  });
+  return id;
+}
+
+// Imports finished vs undone, and what the AI cost. successRate is the share of imports that were not undone (null before
+// the first import); avgCost is every AI call's cost (including calls whose import was never finished) per import.
+export function importStats() {
+  const z = { total: 0, undone: 0, finished: 0, successRate: null, aiCalls: 0, aiCost: 0, avgCost: null };
+  try {
+    const a = query("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'undone' THEN 1 ELSE 0 END), 0) AS undone FROM _ob_imports")[0];
+    const b = query('SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost FROM _ob_import_ai')[0];
+    const total = Number(a.total) || 0; const undone = Number(a.undone) || 0;
+    const aiCost = Number(b.cost) || 0;
+    return { total, undone, finished: total - undone, successRate: total ? (total - undone) / total : null, aiCalls: Number(b.calls) || 0, aiCost, avgCost: total ? aiCost / total : null };
+  } catch { return z; }
+}
+// The estimated AI cost of each finished import: Map(import id -> USD).
+export function importCosts() {
+  const m = new Map();
+  try { for (const r of query('SELECT import_id, SUM(cost_usd) AS cost FROM _ob_import_ai WHERE import_id IS NOT NULL GROUP BY import_id')) m.set(r.import_id, Number(r.cost) || 0); } catch { /* no table yet */ }
+  return m;
 }
 
 // ---------- history ----------

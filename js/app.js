@@ -19,8 +19,9 @@ import { availableTools, toolDefinition, previewTool, executeTool, undoAction, l
 import { ensureAiConsent, setConsentAsker, hasAiConsent, setAiConsent, AI_CONSENT_COPY } from './ai-consent.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
 import { parseSource, inferColumns, guessMapping, validateMapping, setColumn, fillDateFormats, targetKey, localeDateFormat, describeForBuilder, DATE_FORMATS, DATE_FORMAT_LABEL, MAX_BYTES, sizeMessage } from './import.js';
-import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables } from './import-store.js';
-import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS } from './import-ai.js';
+import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables, recordImportAi, importStats, importCosts } from './import-store.js';
+import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, estimateMapCost } from './import-ai.js';
+import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
 const $app = document.getElementById('app');
@@ -1814,7 +1815,7 @@ function beginImport({ parsed, source, preferIface = null }) {
     } catch (e) { console.error('saved mapping failed, asking again', e); }
   }
   const g = guessFor(parsed, cols, targets, { preferIface, fmt });
-  state.sheet = { kind: 'import', fresh: !(state.sheet && state.sheet.kind === 'import-src'), source, parsed, cols, targets, fmt, preferIface, mapping: g.mapping, guessed: g.guessed, ai: { status: 'idle' }, sampleChoice: null, follow: '', error: null, ctl: null };
+  state.sheet = { kind: 'import', fresh: !(state.sheet && state.sheet.kind === 'import-src'), source, parsed, cols, targets, fmt, preferIface, mapping: g.mapping, guessed: g.guessed, ai: { status: 'idle' }, sampleChoice: null, aiCalls: [], follow: '', error: null, ctl: null };
   render();
   importAskAi();
 }
@@ -1839,6 +1840,10 @@ function importMapSheet(s) {
     ? `<div class="card imp-ask" role="group" aria-label="Sample rows"><p><b>Send ${sample === SAMPLE_ROWS ? SAMPLE_ROWS : sample} sample row${sample === 1 ? '' : 's'} to help the AI read this file?</b></p>
         <p class="hint">The AI gets your column names and your apps' table names either way. Sample rows are the first ${sample === 1 ? 'row' : `${sample} rows`} of the file. Never the whole file.</p>
         <div class="sheet-actions"><button class="btn" data-act="import-samples-no">Just column names</button><button class="btn primary" data-act="import-samples-yes">Yes</button></div></div>` : '';
+  const costAsk = a.status === 'ask-cost'
+    ? `<div class="card imp-ask" role="group" aria-label="AI cost"><p><b>This import may cost about ${esc(formatCost(a.estimate))}. Continue?</b></p>
+        <p class="hint">${a.free ? 'It comes out of this device\'s free AI for the month.' : 'It is billed to your API key.'} The device's own guess is free.</p>
+        <div class="sheet-actions"><button class="btn" data-act="import-cost-no">Use the device's guess</button><button class="btn primary" data-act="import-cost-yes">Continue</button></div></div>` : '';
   const targetOpts = s.targets.map((x) => `<option value="${esc(targetKey(x))}" ${t && targetKey(x) === targetKey(t) ? 'selected' : ''}>${esc(targetLabel(x))}</option>`).join('');
   const colRows = t ? s.parsed.headers.map((h, i) => {
     const m = s.mapping.columns[h];
@@ -1852,7 +1857,7 @@ function importMapSheet(s) {
   const follow = importAiPath() ? `<form class="imp-follow" data-form="import-follow"><input type="text" name="note" data-input="import-follow" value="${esc(s.follow || '')}" maxlength="300" placeholder="Ask the agent, e.g. the date column is day/month" autocomplete="off" autocapitalize="off" aria-label="Ask the agent about this file"><button class="btn small" type="submit" ${a.status === 'thinking' ? 'disabled' : ''}>Ask</button></form>` : '';
   return `<div class="sheet-head"><div><h2>How should we read this?</h2><p>${esc(s.source.name)} · ${rowsText(n)} · ${s.parsed.headers.length} columns</p></div></div>
     <p class="hint imp-ai" role="status">${esc(line)}</p>
-    ${ask}
+    ${ask}${costAsk}
     ${s.targets.length ? `<div class="card"><label class="row field"><span class="field-label">Into</span><select data-change="import-target" aria-label="Which table">${targetOpts}<option value="__new__">New app from this file…</option></select></label></div>` : '<p class="hint">None of your apps can take new rows yet.</p>'}
     ${t ? `<div class="card imp-cols">${colRows}</div>` : ''}
     ${follow}
@@ -1881,7 +1886,7 @@ function importChange(c, el) {
 
 // Ask the AI to refine the mapping. Order: AI available? -> the one-time consent -> the per-import tap for sample rows
 // -> the request. A follow-up question (note) asks again with the same limits and the choice already made.
-async function importAskAi(note = '') {
+async function importAskAi(note = '', { costOk = false } = {}) {
   const s = state.sheet;
   if (!s || s.kind !== 'import' || !s.mapping) return;
   const path = importAiPath();
@@ -1889,12 +1894,18 @@ async function importAskAi(note = '') {
   if (!(await ensureAiConsent())) { if (state.sheet === s) { s.ai = { status: 'declined' }; render(); } return; }
   if (state.sheet !== s) return;
   if (s.sampleChoice === null && s.parsed.rows.length) { s.ai = { status: 'ask-samples', note }; render(); return; }
+  const request = buildMapRequest({ parsed: s.parsed, cols: s.cols, targets: s.targets, sendSamples: s.sampleChoice === true, note, current: note ? s.mapping : null, prefer: targetKey(s.mapping.target) });
+  // L11: a call that would cost more than 2 cents asks first. (The device's remaining free AI is only known to the server, so
+  // the "more than a third of what is left" rule has nothing to read yet: remainingFreeUsd stays null.)
+  const est = estimateMapCost(request, { path });
+  if (!costOk && needsCostConfirm({ estimateUsd: est.usd, remainingFreeUsd: null })) { s.ai = { status: 'ask-cost', note, estimate: est.usd, free: path === 'free' }; render(); return; }
   s.ai = { status: 'thinking' };
   s.ctl = new AbortController();
   render();
   try {
-    const request = buildMapRequest({ parsed: s.parsed, cols: s.cols, targets: s.targets, sendSamples: s.sampleChoice === true, note, current: note ? s.mapping : null, prefer: targetKey(s.mapping.target) });
-    const out = await askMapping(request, { path, signal: s.ctl.signal });
+    let usage = null;
+    const out = await askMapping(request, { path, signal: s.ctl.signal, onUsage: (u) => { usage = u; } });
+    if (usage) noteAiCall(s, { kind: 'map', path, model: est.model, usage });
     if (state.sheet !== s) return;
     const v = validateMapping(fillDateFormats(out.mapping, s.cols, s.fmt), s.parsed.headers, s.targets);
     if (v.ok) { s.mapping = v.mapping; s.guessed = true; s.ai = { status: 'done' }; }
@@ -1904,6 +1915,22 @@ async function importAskAi(note = '') {
     s.ai = { status: 'failed', text: `${(e && e.message) || 'The AI couldn\'t be reached.'} This is the guess made on your device.` };
   }
   render();
+}
+
+// Remember what an AI call cost, on this device only (js/import-store.js importStats). Never blocks the import.
+function noteAiCall(s, { kind, path, model, usage }) {
+  try {
+    if (!isWritable()) return;
+    s.aiCalls.push(recordImportAi({ kind, path, model, usage, costUsd: costUsd(model, usage.input_tokens, usage.output_tokens) }));
+  } catch (e) { console.error('import metrics', e); }
+}
+
+function importCost(yes) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import' || s.ai.status !== 'ask-cost') return;
+  const note = s.ai.note || '';
+  if (yes) importAskAi(note, { costOk: true });
+  else { s.ai = { status: 'declined' }; render(); }
 }
 
 function importSamples(choice) {
@@ -1935,7 +1962,7 @@ function importConfirm() {
   if (!s || s.kind !== 'import' || !s.mapping) return;
   if (!isWritable()) { toast('OneBase is open in another tab'); return; }
   try {
-    const r = runImport({ parsed: s.parsed, mapping: s.mapping, source: s.source, targets: s.targets, save: true });
+    const r = runImport({ parsed: s.parsed, mapping: s.mapping, source: s.source, targets: s.targets, save: true, aiCalls: s.aiCalls });
     if (s.ctl) s.ctl.abort();
     state.sheet = null;
     finishImport(r);
@@ -1944,10 +1971,13 @@ function importConfirm() {
 
 function importHistorySheet(s) {
   const list = listImports();
+  const costs = importCosts();
+  const st = importStats();
   const rows = list.map((imp) => {
     const app = getIface(imp.target_iface);
     const where = `${app ? app.spec.name : imp.target_table} · ${imp.target_table}`;
-    const stat = `Added ${imp.rows_added}, skipped ${dupText(imp.rows_skipped)}${imp.status === 'undone' && imp.kept ? ` · kept ${imp.kept} you changed` : ''}`;
+    const cost = costs.get(imp.id);
+    const stat = `Added ${imp.rows_added}, skipped ${dupText(imp.rows_skipped)}${imp.status === 'undone' && imp.kept ? ` · kept ${imp.kept} you changed` : ''}${cost ? ` · AI about ${formatCost(cost)}` : ''}`;
     const btn = imp.status === 'undone' ? '<span class="get done">Undone</span>' : imp.rows_added ? `<button class="get" data-act="import-undo" data-id="${esc(imp.id)}">Undo</button>` : '';
     return `<div class="row imp-hist" data-import="${esc(imp.id)}"><span class="item-main"><span class="item-title">${esc(imp.source)}</span><span class="item-sub">${esc(relTime(imp.created_at))} · ${esc(where)}</span><span class="item-sub">${esc(stat)}</span></span>${btn}</div>`;
   }).join('');
@@ -1957,7 +1987,9 @@ function importHistorySheet(s) {
       ${c.gone ? `<p class="hint">${c.gone} ${c.gone === 1 ? 'row was' : 'rows were'} already deleted.</p>` : ''}
       ${c.children ? `<p class="hint">${c.children} linked ${c.children === 1 ? 'row' : 'rows'} in other tables go with them.</p>` : ''}
       <div class="sheet-actions"><button class="btn" data-act="import-undo-cancel">Cancel</button>${c.edited ? '<button class="btn danger" data-act="import-undo-all">Remove them too</button><button class="btn primary" data-act="import-undo-keep">Keep them</button>' : '<button class="btn primary" data-act="import-undo-keep">Undo import</button>'}</div></div>` : '';
+  const metrics = st.total ? `<p class="hint imp-stats" role="status">${Math.round(st.successRate * 100)}% kept · ${st.total} import${st.total === 1 ? '' : 's'}, ${st.undone} undone · average AI cost ${esc(formatCost(st.avgCost))}. Counted on this device only.</p>` : '';
   return `<div class="sheet-head"><div><h2>Import history</h2><p>Undo removes exactly the rows an import added.</p></div></div>
+    ${metrics}
     ${panel}
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     ${rows ? `<div class="card">${rows}</div>` : '<p class="hint center">No imports yet.</p>'}
@@ -2373,6 +2405,8 @@ const actions = {
   },
   'import-samples-yes'() { importSamples(true); },
   'import-samples-no'() { importSamples(false); },
+  'import-cost-yes'() { importCost(true); },
+  'import-cost-no'() { importCost(false); },
   'import-new-app'() { importNewApp(); },
   'import-confirm'() { importConfirm(); },
   'import-undo'(el) { importUndoTap(el.dataset.id, false); },

@@ -18,6 +18,9 @@ import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, 
 import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isThirdParty, ensureOriginColumn, ORIGIN_COLUMN_SQL, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
 import { ensureAiConsent, setConsentAsker, hasAiConsent, setAiConsent, AI_CONSENT_COPY } from './ai-consent.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
+import { parseSource, inferColumns, guessMapping, validateMapping, setColumn, fillDateFormats, targetKey, localeDateFormat, describeForBuilder, DATE_FORMATS, DATE_FORMAT_LABEL, MAX_BYTES, sizeMessage } from './import.js';
+import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables } from './import-store.js';
+import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS } from './import-ai.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
 const $app = document.getElementById('app');
@@ -106,6 +109,7 @@ const ICON = {
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   homeLine: svg('<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/>'),
   trash: svg('<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>'),
+  import: svg('<path d="M12 4v10M8 10.5l4 4 4-4"/><path d="M5 16v3h14v-3"/>'),
   minus: svg('<path d="M5 12h14"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 'class="sm"'),
@@ -265,7 +269,7 @@ function homeScreen() {
     </div>
     ${list.length ? '' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
     ${recentChats(list)}
-    <div class="sec-h"><h2 class="cap">Your database</h2><button class="sec-link" data-act="export">Export</button></div>
+    <div class="sec-h"><h2 class="cap">Your database</h2><span class="sec-links"><button class="sec-link" data-act="import-open">Import</button><button class="sec-link" data-act="export">Export</button></span></div>
     ${dbCard()}
     <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
   </main>${resume}`;
@@ -384,6 +388,8 @@ function dataScreen() {
     ${storageCard()}
     ${appearanceCard()}
     <button class="btn wide" data-act="export">Export database</button>
+    <button class="btn wide" data-act="import-open">Import data…</button>
+    <button class="btn wide" data-act="import-history">Import history</button>
     <label class="btn wide file-btn">Restore from a .sqlite file…<input type="file" data-change="restore-file" hidden></label>
     <p class="hint center">Restore replaces everything on this device. A backup of your current data downloads first.</p>
     ${feedbackCard()}
@@ -656,7 +662,7 @@ function drawerSheet(s) {
   const access = [...new Set(Object.values(i.bindings).map((b) => accessLabel(b.access).toLowerCase()))].join(', ');
   let rows = 0;
   for (const t of tables) { try { rows += rowCount(t); } catch { /* table gone: counts as 0 */ } }
-  const row = (act, icon, label, sub = '') => `<button class="drawer-row" data-act="${act}">${icon}<span class="dr-main"><span class="dr-label">${label}</span>${sub ? `<span class="dr-sub">${sub}</span>` : ''}</span>${ICON.chev}</button>`;
+  const row = (act, icon, label, sub = '', attrs = '') => `<button class="drawer-row" data-act="${act}" ${attrs}>${icon}<span class="dr-main"><span class="dr-label">${label}</span>${sub ? `<span class="dr-sub">${sub}</span>` : ''}</span>${ICON.chev}</button>`;
   const live = !!liveFlow(i);
   return `<div class="drawer-head"><span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span><div class="drawer-title"><h2>${esc(i.spec.name)}</h2><p class="mono">v${vs.length}${last ? ` · edited ${esc(relTime(last.at).toLowerCase())}` : ''}</p></div></div>
     <button class="drawer-agent" data-act="agent-open"><span class="drawer-agent-h">${ICON.edit}Edit with agent</span><span class="drawer-prompt"><span>Describe a change…</span><span class="drawer-send" aria-hidden="true">${ICON.send}</span></span></button>
@@ -664,6 +670,8 @@ function drawerSheet(s) {
       ${row('back', ICON.homeLine, 'Home')}
       ${row('menu-bind', ICON.link, 'Data &amp; bindings', `<span class="mono">${esc(tables.join(', ') || 'no tables')}${access ? ` · ${esc(access)}` : ''}</span>`)}
       ${row('menu-history', ICON.history, 'Version history', `${vs.length} version${vs.length === 1 ? '' : 's'} · restore any`)}
+      ${row('import-open', ICON.import, 'Import data…', 'CSV, TSV or JSON into this app', `data-iface="${esc(i.id)}"`)}
+      ${row('import-history', ICON.history, 'Import history', 'Undo an import')}
       ${row('feedback', ICON.chat, 'Send feedback')}
     </div>
     <section class="drawer-sec" aria-labelledby="dr-provider"><h3 class="cap" id="dr-provider">Provider</h3>
@@ -1308,6 +1316,7 @@ function menuSheet(s) {
   return `<div class="sheet-head">${appIcon(i.spec)}<div><h2>${esc(i.spec.name)}</h2><p>${esc(i.spec.description || '')}</p></div></div>
     <div class="card"><button class="row action" data-act="menu-bind">Change data bindings</button>
     <button class="row action" data-act="menu-history">Version history</button>
+    <button class="row action" data-act="import-open" data-iface="${esc(i.id)}">Import data…</button>
     <button class="row action danger" data-act="menu-uninstall">Uninstall</button></div>
     <button class="btn wide" data-act="close-sheet">Cancel</button>`;
 }
@@ -1420,6 +1429,12 @@ function sheetHtml() {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ai-consent ${fresh}" role="dialog" aria-modal="true" aria-labelledby="ai-consent-h" aria-describedby="ai-consent-b" tabindex="-1"><div class="grabber"></div>${aiConsentSheet()}</div>`;
+  }
+  if (s.kind === 'import-src' || s.kind === 'import' || s.kind === 'import-history') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    const body = s.kind === 'import-src' ? importSrcSheet(s) : s.kind === 'import' ? importMapSheet(s) : importHistorySheet(s);
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit import ${fresh}" role="dialog" aria-label="Import data"><div class="grabber"></div>${body}</div>`;
   }
   if (s.kind === 'drawer') {
     const fresh = s.fresh ? 'enter' : '';
@@ -1685,7 +1700,8 @@ function showUndo(captured, label = 'Deleted') {
   state.undo = { captured, label, ifaceId: state.view && state.view.type === 'iface' ? state.view.id : null };
   undoTimer = setTimeout(dropUndo, UNDO_MS);
 }
-const undoHtml = () => (state.undo ? `<div class="toast undo" role="status"><span>${esc(state.undo.label)}</span><span class="undo-dot" aria-hidden="true">·</span><button type="button" class="undo-btn" data-act="undo-delete">Undo</button></div>` : '');
+const undoHtml = () => (state.undo ? `<div class="toast undo" role="status"><span>${esc(state.undo.label)}</span><span class="undo-dot" aria-hidden="true">·</span><button type="button" class="undo-btn" data-act="undo-delete">Undo</button></div>`
+  : state.importUndo ? `<div class="toast undo" role="status"><span>${esc(state.importUndo.label)}</span>${state.importUndo.id ? `<span class="undo-dot" aria-hidden="true">·</span><button type="button" class="undo-btn" data-act="undo-import">Undo</button>` : ''}</div>` : '');
 
 let toastTimer;
 function toast(text) {
@@ -1702,6 +1718,269 @@ function savedToast(ok, text) {
   let t = $app.querySelector('.toast:not(.undo)');
   if (!t) { t = document.createElement('div'); t.className = 'toast'; $app.appendChild(t); }
   t.textContent = state.toast;
+}
+
+// ---------- import (0.8.0, story S1): CSV, TSV or JSON into an app's table ----------
+// Flow: source sheet (file or paste) -> read on the device (js/import.js) -> a saved mapping goes straight in, otherwise
+// the "How should we read this?" sheet opens with the device's guess, which the AI refines when it is available and
+// the person has agreed (consent gate, then a separate tap for sample rows). The fixed loader (js/import-store.js)
+// writes the rows. Every import is in the history with an Undo.
+let pendingImport = null; // a parsed file waiting for the app being built from it ("New app from this file")
+const IMPORT_UNDO_MS = 10000;
+let importUndoTimer;
+function dropImportUndo() {
+  clearTimeout(importUndoTimer);
+  importUndoTimer = null;
+  if (!state.importUndo) return;
+  state.importUndo = null;
+  const t = $app.querySelector('.toast.undo');
+  if (t) t.remove();
+}
+function showImportUndo(label, id) {
+  dropUndo();
+  clearTimeout(importUndoTimer);
+  state.importUndo = { label, id };
+  importUndoTimer = setTimeout(dropImportUndo, IMPORT_UNDO_MS);
+}
+const dupText = (n) => `${n} duplicate${n === 1 ? '' : 's'}`;
+
+function openImportSource(iface = null) {
+  if (!isWritable()) { toast('OneBase is open in another tab'); return; }
+  dropImportUndo(); // its Undo would sit on top of the sheet
+  state.sheet = { kind: 'import-src', fresh: true, iface, text: '', error: null };
+  render();
+}
+
+function importSrcSheet(s) {
+  const app = s.iface ? getIface(s.iface) : null;
+  return `<div class="sheet-head"><div><h2>Import data</h2><p>${app ? `Into ${esc(app.spec.name)}, or another app if the columns fit better. ` : ''}A CSV, TSV or JSON file. It is read on this device.</p></div></div>
+    <label class="btn wide primary file-btn">Choose a file…<input type="file" accept=".csv,.tsv,.json,text/csv,application/json" data-change="import-file" hidden></label>
+    <div class="card"><label class="row paste"><textarea name="paste" rows="5" data-input="import-paste" placeholder="…or paste CSV, TSV or JSON here" autocapitalize="off" autocomplete="off" spellcheck="false">${esc(s.text || '')}</textarea></label></div>
+    ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+    <p class="hint">Up to 10 MB or 50,000 rows. Rows already in the table are skipped, and every import can be undone.</p>
+    <div class="sheet-actions"><button class="btn" data-act="import-history">History</button><button class="btn primary" data-act="import-paste-go" ${(s.text || '').trim() ? '' : 'disabled'}>Read pasted text</button></div>`;
+}
+
+async function pickImportFile(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  const s = state.sheet;
+  if (!file || !s || s.kind !== 'import-src') return;
+  if (file.size > MAX_BYTES) { s.error = sizeMessage(file.size); render(); return; }
+  let text;
+  try {
+    const buf = await file.arrayBuffer();
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
+  } catch { s.error = 'Couldn\'t read that file.'; render(); return; }
+  startImport(text, { name: file.name, kind: 'file', preferIface: s.iface });
+}
+
+function startImport(text, { name, kind, preferIface = null }) {
+  const s = state.sheet;
+  const r = parseSource(text, { name });
+  if (!r.ok) { if (s && s.kind === 'import-src') { s.error = r.error; render(); } return; }
+  beginImport({ parsed: { headers: r.headers, rows: r.rows, format: r.format }, source: { name, kind }, preferIface });
+}
+
+const blankMapping = (t, headers) => ({ target: { interfaceId: t.interfaceId, table: t.table }, columns: Object.fromEntries(headers.map((h) => [h, null])) });
+function guessFor(parsed, cols, targets, { preferIface = null, preferKey = null, fmt }) {
+  const pool = preferKey ? targets : preferIface ? targets.filter((t) => t.interfaceId === preferIface) : targets;
+  let g = guessMapping(parsed.headers, cols, pool, { prefer: preferKey, defaultDateFormat: fmt });
+  if (!g.mapping && !preferKey && pool.length !== targets.length) g = guessMapping(parsed.headers, cols, targets, { defaultDateFormat: fmt });
+  if (g.mapping) return { mapping: g.mapping, guessed: true };
+  const t = preferKey ? targets.find((x) => targetKey(x) === preferKey) : pool[0] || targets[0];
+  return { mapping: t ? blankMapping(t, parsed.headers) : null, guessed: false };
+}
+
+function finishImport(r) {
+  const label = `Imported ${r.added}, skipped ${dupText(r.duplicates)}${r.badCells ? ` · ${r.badCells} cell${r.badCells === 1 ? '' : 's'} left empty` : ''}`;
+  showImportUndo(label, r.added ? r.importId : null);
+  render();
+  r.saved.then((ok) => { if (ok) requestPersistence(); else render(); });
+}
+
+function beginImport({ parsed, source, preferIface = null }) {
+  const targets = importTargets();
+  const cols = inferColumns(parsed.headers, parsed.rows);
+  const fmt = localeDateFormat(navigator.language || '');
+  // The same columns into the same place as before: straight in, with an Undo toast and no questions.
+  const saved = targets.length ? findSavedMapping(parsed.headers, targets, { iface: preferIface }) : null;
+  if (saved) {
+    try {
+      const r = runImport({ parsed, mapping: saved.mapping, source, targets, mappingId: saved.id });
+      state.sheet = null;
+      finishImport(r);
+      return;
+    } catch (e) { console.error('saved mapping failed, asking again', e); }
+  }
+  const g = guessFor(parsed, cols, targets, { preferIface, fmt });
+  state.sheet = { kind: 'import', fresh: !(state.sheet && state.sheet.kind === 'import-src'), source, parsed, cols, targets, fmt, preferIface, mapping: g.mapping, guessed: g.guessed, ai: { status: 'idle' }, sampleChoice: null, follow: '', error: null, ctl: null };
+  render();
+  importAskAi();
+}
+
+const curTarget = (s) => (s.mapping ? s.targets.find((t) => t.interfaceId === s.mapping.target.interfaceId && t.table === s.mapping.target.table) : null);
+const targetLabel = (t) => `${t.name} · ${t.table}`;
+
+function importMapSheet(s) {
+  const t = curTarget(s);
+  const mapped = s.mapping ? Object.values(s.mapping.columns).filter(Boolean).length : 0;
+  const n = s.parsed.rows.length;
+  const a = s.ai || {};
+  const sample = sampleRows(s.parsed.rows).length;
+  let line = '';
+  if (a.status === 'thinking') line = 'Asking the AI to read it…';
+  else if (a.status === 'done') line = 'The AI refined this guess. Check it, then import.';
+  else if (a.status === 'failed') line = a.text;
+  else if (a.status === 'declined') line = 'Nothing was sent. This is the guess made on your device.';
+  else if (s.guessed) line = 'Matched on your device from the column names.';
+  else line = 'No good match yet. Pick the columns yourself, or make a new app from this file.';
+  const ask = a.status === 'ask-samples'
+    ? `<div class="card imp-ask" role="group" aria-label="Sample rows"><p><b>Send ${sample === SAMPLE_ROWS ? SAMPLE_ROWS : sample} sample row${sample === 1 ? '' : 's'} to help the AI read this file?</b></p>
+        <p class="hint">The AI gets your column names and your apps' table names either way. Sample rows are the first ${sample === 1 ? 'row' : `${sample} rows`} of the file. Never the whole file.</p>
+        <div class="sheet-actions"><button class="btn" data-act="import-samples-no">Just column names</button><button class="btn primary" data-act="import-samples-yes">Yes</button></div></div>` : '';
+  const targetOpts = s.targets.map((x) => `<option value="${esc(targetKey(x))}" ${t && targetKey(x) === targetKey(t) ? 'selected' : ''}>${esc(targetLabel(x))}</option>`).join('');
+  const colRows = t ? s.parsed.headers.map((h, i) => {
+    const m = s.mapping.columns[h];
+    const c = s.cols[i];
+    const first = s.parsed.rows.find((r) => r[i] !== null && r[i] !== '');
+    const eg = first ? String(first[i]).slice(0, 22) : '';
+    const opts = `<option value="">Skip</option>${t.columns.map((x) => `<option value="${esc(x.name)}" ${m && m.to === x.name ? 'selected' : ''}>${esc(x.name)} (${esc(x.kind)})</option>`).join('')}`;
+    const fmt = m && m.as === 'date' ? `<label class="row field imp-fmt"><span class="field-label">Dates are</span><select data-change="import-fmt" data-i="${i}" aria-label="Date order for ${esc(h)}">${DATE_FORMATS.map((f) => `<option value="${f}" ${m.dateFormat === f ? 'selected' : ''}>${esc(DATE_FORMAT_LABEL[f])}</option>`).join('')}</select></label>` : '';
+    return `<div class="imp-col"><label class="row field"><span class="field-label"><span>${esc(h)}</span><small>${esc(c.type)}${eg ? ` · ${esc(eg)}` : ''}</small></span><select data-change="import-col" data-i="${i}" aria-label="${esc(h)} goes to">${opts}</select></label>${fmt}</div>`;
+  }).join('') : '';
+  const follow = importAiPath() ? `<form class="imp-follow" data-form="import-follow"><input type="text" name="note" data-input="import-follow" value="${esc(s.follow || '')}" maxlength="300" placeholder="Ask the agent, e.g. the date column is day/month" autocomplete="off" autocapitalize="off" aria-label="Ask the agent about this file"><button class="btn small" type="submit" ${a.status === 'thinking' ? 'disabled' : ''}>Ask</button></form>` : '';
+  return `<div class="sheet-head"><div><h2>How should we read this?</h2><p>${esc(s.source.name)} · ${rowsText(n)} · ${s.parsed.headers.length} columns</p></div></div>
+    <p class="hint imp-ai" role="status">${esc(line)}</p>
+    ${ask}
+    ${s.targets.length ? `<div class="card"><label class="row field"><span class="field-label">Into</span><select data-change="import-target" aria-label="Which table">${targetOpts}<option value="__new__">New app from this file…</option></select></label></div>` : '<p class="hint">None of your apps can take new rows yet.</p>'}
+    ${t ? `<div class="card imp-cols">${colRows}</div>` : ''}
+    ${follow}
+    ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+    <div class="sheet-actions">${s.targets.length ? '<button class="btn" data-act="import-history">History</button>' : '<button class="btn" data-act="close-sheet">Cancel</button>'}${t ? `<button class="btn primary" data-act="import-confirm" ${mapped ? '' : 'disabled'}>Import ${rowsText(n)}</button>` : '<button class="btn primary" data-act="import-new-app">New app from this file</button>'}</div>`;
+}
+
+function importChange(c, el) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import') return;
+  if (c === 'import-target') {
+    if (el.value === '__new__') { importNewApp(); return; }
+    const g = guessFor(s.parsed, s.cols, s.targets, { preferKey: el.value, fmt: s.fmt });
+    s.mapping = g.mapping; s.guessed = g.guessed; s.ai = { status: 'idle' };
+  } else if (c === 'import-col') {
+    const i = Number(el.dataset.i);
+    s.mapping = setColumn(s.mapping, s.parsed.headers[i], el.value, curTarget(s), { dateFormat: s.cols[i].dateFormat || s.fmt });
+  } else if (c === 'import-fmt') {
+    const h = s.parsed.headers[Number(el.dataset.i)];
+    const m = s.mapping.columns[h];
+    if (m) s.mapping = { ...s.mapping, columns: { ...s.mapping.columns, [h]: { ...m, dateFormat: el.value } } };
+  }
+  s.error = null;
+  render();
+}
+
+// Ask the AI to refine the mapping. Order: AI available? -> the one-time consent -> the per-import tap for sample rows
+// -> the request. A follow-up question (note) asks again with the same limits and the choice already made.
+async function importAskAi(note = '') {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import' || !s.mapping) return;
+  const path = importAiPath();
+  if (!path) { s.ai = { status: 'idle' }; return; }
+  if (!(await ensureAiConsent())) { if (state.sheet === s) { s.ai = { status: 'declined' }; render(); } return; }
+  if (state.sheet !== s) return;
+  if (s.sampleChoice === null && s.parsed.rows.length) { s.ai = { status: 'ask-samples', note }; render(); return; }
+  s.ai = { status: 'thinking' };
+  s.ctl = new AbortController();
+  render();
+  try {
+    const request = buildMapRequest({ parsed: s.parsed, cols: s.cols, targets: s.targets, sendSamples: s.sampleChoice === true, note, current: note ? s.mapping : null, prefer: targetKey(s.mapping.target) });
+    const out = await askMapping(request, { path, signal: s.ctl.signal });
+    if (state.sheet !== s) return;
+    const v = validateMapping(fillDateFormats(out.mapping, s.cols, s.fmt), s.parsed.headers, s.targets);
+    if (v.ok) { s.mapping = v.mapping; s.guessed = true; s.ai = { status: 'done' }; }
+    else s.ai = { status: 'failed', text: 'The AI\'s answer didn\'t fit your tables, so this is still the guess made on your device.' };
+  } catch (e) {
+    if (state.sheet !== s || (e && e.name === 'AbortError')) return;
+    s.ai = { status: 'failed', text: `${(e && e.message) || 'The AI couldn\'t be reached.'} This is the guess made on your device.` };
+  }
+  render();
+}
+
+function importSamples(choice) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import' || s.ai.status !== 'ask-samples') return;
+  const note = s.ai.note || '';
+  s.sampleChoice = choice;
+  importAskAi(note);
+}
+
+// "New app from this file": the builder gets a description made from the column names and types, and the file waits
+// in memory. When the app is installed, the import sheet opens on its table.
+function importNewApp() {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import') return;
+  if (s.ctl) s.ctl.abort();
+  pendingImport = { parsed: s.parsed, source: s.source, viewId: null };
+  const text = describeForBuilder(s.source.name, s.cols);
+  state.sheet = null;
+  actions.new();
+  pendingImport.viewId = state.view.id;
+  state.drafts.new = text;
+  toast('Check the description, then send it. Your file goes into the new app.');
+  render();
+}
+
+function importConfirm() {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import' || !s.mapping) return;
+  if (!isWritable()) { toast('OneBase is open in another tab'); return; }
+  try {
+    const r = runImport({ parsed: s.parsed, mapping: s.mapping, source: s.source, targets: s.targets, save: true });
+    if (s.ctl) s.ctl.abort();
+    state.sheet = null;
+    finishImport(r);
+  } catch (e) { s.error = e.message; render(); }
+}
+
+function importHistorySheet(s) {
+  const list = listImports();
+  const rows = list.map((imp) => {
+    const app = getIface(imp.target_iface);
+    const where = `${app ? app.spec.name : imp.target_table} · ${imp.target_table}`;
+    const stat = `Added ${imp.rows_added}, skipped ${dupText(imp.rows_skipped)}${imp.status === 'undone' && imp.kept ? ` · kept ${imp.kept} you changed` : ''}`;
+    const btn = imp.status === 'undone' ? '<span class="get done">Undone</span>' : imp.rows_added ? `<button class="get" data-act="import-undo" data-id="${esc(imp.id)}">Undo</button>` : '';
+    return `<div class="row imp-hist" data-import="${esc(imp.id)}"><span class="item-main"><span class="item-title">${esc(imp.source)}</span><span class="item-sub">${esc(relTime(imp.created_at))} · ${esc(where)}</span><span class="item-sub">${esc(stat)}</span></span>${btn}</div>`;
+  }).join('');
+  const c = s.confirm;
+  const panel = c ? `<div class="card imp-confirm" role="alertdialog" aria-label="Undo this import">
+      ${c.edited ? `<p><b>${c.edited} ${c.edited === 1 ? 'row was' : 'rows were'} changed since import</b> — keep them or remove them too?</p>` : `<p><b>Undo this import?</b></p>`}
+      ${c.gone ? `<p class="hint">${c.gone} ${c.gone === 1 ? 'row was' : 'rows were'} already deleted.</p>` : ''}
+      ${c.children ? `<p class="hint">${c.children} linked ${c.children === 1 ? 'row' : 'rows'} in other tables go with them.</p>` : ''}
+      <div class="sheet-actions"><button class="btn" data-act="import-undo-cancel">Cancel</button>${c.edited ? '<button class="btn danger" data-act="import-undo-all">Remove them too</button><button class="btn primary" data-act="import-undo-keep">Keep them</button>' : '<button class="btn primary" data-act="import-undo-keep">Undo import</button>'}</div></div>` : '';
+  return `<div class="sheet-head"><div><h2>Import history</h2><p>Undo removes exactly the rows an import added.</p></div></div>
+    ${panel}
+    ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+    ${rows ? `<div class="card">${rows}</div>` : '<p class="hint center">No imports yet.</p>'}
+    <div class="sheet-actions"><button class="btn" data-act="close-sheet">Done</button><button class="btn primary" data-act="import-open">Import data…</button></div>`;
+}
+
+function importUndoTap(id, removeEdited, confirmed = false) {
+  const s = state.sheet;
+  if (!isWritable()) { toast('OneBase is open in another tab'); return; }
+  try {
+    if (!confirmed) {
+      const p = previewUndo(id);
+      if (p.blockedBy) { s.error = `${p.blockedBy} Nothing was removed.`; render(); return; }
+      if (p.edited.length || p.children) { s.confirm = { id, edited: p.edited.length, gone: p.gone, children: p.children }; s.error = null; render(); return; }
+    }
+    const r = undoImport(id, { removeEdited });
+    if (s && s.kind === 'import-history') { s.confirm = null; s.error = null; }
+    toast(`Removed ${rowsText(r.removed)}${r.kept ? `, kept ${r.kept} you changed` : ''}`);
+    r.saved.then((ok) => { if (!ok) render(); });
+  } catch (e) {
+    if (s && s.kind === 'import-history') { s.confirm = null; s.error = e.message; } else toast(e.message);
+  }
+  render();
 }
 
 // ---------- agent flows ----------
@@ -2085,6 +2364,28 @@ const actions = {
     render();
   },
   'key-clear'() { setKey(''); state.sheet = null; toast('Key removed'); render(); },
+  'import-open'(el) { openImportSource(el.dataset.iface || null); },
+  'import-history'() { dropImportUndo(); state.sheet = { kind: 'import-history', fresh: !state.sheet || state.sheet.kind !== 'import-history', confirm: null, error: null }; render(); },
+  'import-paste-go'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'import-src' || !(s.text || '').trim()) return;
+    startImport(s.text, { name: 'Pasted text', kind: 'paste', preferIface: s.iface });
+  },
+  'import-samples-yes'() { importSamples(true); },
+  'import-samples-no'() { importSamples(false); },
+  'import-new-app'() { importNewApp(); },
+  'import-confirm'() { importConfirm(); },
+  'import-undo'(el) { importUndoTap(el.dataset.id, false); },
+  'import-undo-keep'() { const c = state.sheet && state.sheet.confirm; if (c) importUndoTap(c.id, false, true); },
+  'import-undo-all'() { const c = state.sheet && state.sheet.confirm; if (c) importUndoTap(c.id, true, true); },
+  'import-undo-cancel'() { state.sheet.confirm = null; state.sheet.error = null; render(); },
+  'undo-import'() {
+    const u = state.importUndo;
+    if (!u || !u.id) return;
+    dropImportUndo();
+    try { const r = undoImport(u.id); toast(r.removed ? `Removed ${rowsText(r.removed)}` : 'Nothing to remove'); } catch (err) { toast(err.message); }
+    render();
+  },
   'ai-consent-yes'() { closeAiConsent(true); },
   'ai-consent-no'() { closeAiConsent(false); },
   'ai-consent-toggle'() {
@@ -2095,6 +2396,7 @@ const actions = {
   'close-sheet'() {
     const s = state.sheet;
     if (s && s.kind === 'ai-consent') { closeAiConsent(false); return; }
+    if (s && s.kind === 'import' && s.ctl) s.ctl.abort();
     if (s && s.kind === 'agent-chat') { focusFab = true; state.agent.always = false; denyAllConsents(); }
     state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
@@ -2184,6 +2486,8 @@ const actions = {
       state.tab = 'home';
       state.view = { type: 'iface', id };
       toast(`${s.spec.name} installed`);
+      // "New app from this file" hand-off: the app just built from a file's columns gets the file.
+      if (pendingImport && s.draftId && pendingImport.viewId === s.draftId) { const p = pendingImport; pendingImport = null; beginImport({ ...p, preferIface: id }); return; }
     } else {
       if (s.mode === 'respec') {
         const before = getIface(s.ifaceId);
@@ -2805,6 +3109,7 @@ $app.addEventListener('submit', (e) => {
   const form = e.target;
   const kind = form.dataset.form;
   if (kind === 'key') { actions['key-save'](); return; }
+  if (kind === 'import-follow') { const s = state.sheet; const note = (new FormData(form).get('note') || '').trim(); if (s && s.kind === 'import' && note && s.ai.status !== 'thinking') { s.follow = ''; importAskAi(note); } return; }
   if (kind === 'chat' && form.dataset.chat === 'agent') {
     const text = new FormData(form).get('msg').trim();
     if (!text || state.agent.busy) return;
@@ -2854,6 +3159,8 @@ $app.addEventListener('change', (e) => {
   if (c === 'model') { setModel(el.value); return; }
   if (c === 'restore-file') { pickRestoreFile(el); return; }
   if (c === 'fb-files') { pickFeedbackFiles(el); return; }
+  if (c === 'import-file') { pickImportFile(el); return; }
+  if (c === 'import-target' || c === 'import-col' || c === 'import-fmt') { importChange(c, el); return; }
   if (c === 'bind-table') { state.sheet.choice[el.dataset.slot].table = el.value; state.sheet.error = null; render(); }
   if (c === 'rule-sort') { const [col, dir] = el.value.split(':'); changeRule(el.dataset.block, (b) => { b.sort = { col, dir }; }); }
   if (c === 'rule-filter') changeRule(el.dataset.block, (b) => { b.filter = el.value === '' ? null : { col: el.dataset.col, value: el.value }; });
@@ -2879,6 +3186,12 @@ $app.addEventListener('input', (e) => {
   }
   if (state.sheet && state.sheet.kind === 'edit-row' && el.name && el.closest('form[data-form="edit-row"]')) { state.sheet.values[el.name] = el.value; return; }
   if (el.dataset.input === 'bind-name') state.sheet.choice[el.dataset.slot].newName = el.value;
+  if (el.dataset.input === 'import-paste' && state.sheet && state.sheet.kind === 'import-src') {
+    state.sheet.text = el.value;
+    const go = $app.querySelector('[data-act="import-paste-go"]');
+    if (go) go.disabled = !el.value.trim();
+  }
+  if (el.dataset.input === 'import-follow' && state.sheet && state.sheet.kind === 'import') state.sheet.follow = el.value;
 });
 
 // Long-press (or right-click) an interface tile for its menu.
@@ -3102,6 +3415,7 @@ async function becomeWriter() {
     if (fresh) seed(installInterface);
     else if (!isSeeded()) ensureMeta();
     ensureOriginColumn();
+    try { ensureImportTables(); } catch (e) { console.error('import tables', e); }
     state.block = null;
     state.view = null;
     state.sheet = null;

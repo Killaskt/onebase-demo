@@ -22,6 +22,7 @@ import { parseSource, inferColumns, guessMapping, validateMapping, setColumn, fi
 import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables, recordImportAi, importStats, importCosts } from './import-store.js';
 import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, estimateMapCost } from './import-ai.js';
 import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
+import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
 import { preparePhoto, buildPhotoRequest, askPhoto, estimatePhotoCost, tableToParsed } from './import-photo.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
@@ -1977,6 +1978,46 @@ function importConfirm() {
   } catch (e) { s.error = e.message; render(); }
 }
 
+// ---------- share to OneBase (0.9.0, L6): Android's share sheet -> the import sheet ----------
+// The service worker caught the share (sw.js, js/share-core.js) and sent the app to ./?share=1. Photos go to the photo path
+// (with its per-send tap), files and text to the usual reader. Nothing is sent anywhere by this step.
+const SHARE_MESSAGES = {
+  link: 'That is a link. OneBase can\'t open links yet. Share a CSV, TSV, JSON or text file, pasted text, or a photo.',
+  unsupported: 'OneBase reads CSV, TSV, JSON and text files, and photos. That file isn\'t one of those.',
+  empty: 'Nothing was shared.',
+};
+async function handleShareLanding() {
+  let flag = null;
+  try {
+    const u = new URL(location.href);
+    flag = u.searchParams.get('share');
+    if (flag === null) return false;
+    u.searchParams.delete('share');
+    history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
+  } catch { return false; }
+  if (flag !== '1') { toast('Couldn\'t read what was shared.'); render(); return true; }
+  if (!isWritable()) { toast('OneBase is open in another tab'); render(); return true; }
+  let rec = null;
+  try { rec = await globalThis.OneBaseShare.takeShare(); } catch (e) { console.error('share', e); }
+  if (!rec) { toast('Couldn\'t read what was shared.'); render(); return true; }
+  const pick = globalThis.OneBaseShare.classifyShare(rec);
+  if (pick.kind === 'none') { toast(SHARE_MESSAGES[pick.why] || SHARE_MESSAGES.unsupported); render(); return true; }
+  openImportSource();
+  if (pick.kind === 'photo') { openPhoto(pick.file.blob.type ? pick.file.blob : new Blob([pick.file.blob], { type: pick.file.type || 'image/jpeg' })); return true; }
+  if (pick.kind === 'file') {
+    if (pick.file.size > MAX_BYTES) { state.sheet.error = sizeMessage(pick.file.size); render(); return true; }
+    let text;
+    try {
+      const buf = await pick.file.blob.arrayBuffer();
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
+    } catch { state.sheet.error = 'Couldn\'t read that file.'; render(); return true; }
+    startImport(text, { name: pick.file.name || 'Shared file', kind: 'file' });
+    return true;
+  }
+  startImport(pick.text, { name: pick.name, kind: 'paste' });
+  return true;
+}
+
 // ---------- photo import (0.9.0, L5): a photo of a receipt or a handwritten log, read by the AI into rows ----------
 // Flow: pick or take a photo -> shrunk on the device (js/import-photo.js; EXIF gone) -> a sheet with the photo, the table it
 // should go into and "Send this photo to the AI to read it?" (asked EVERY time, after the one-time disclosure) -> the rows come
@@ -3580,7 +3621,8 @@ async function becomeWriter() {
     await refreshStorage();
     render();
     if (isStandalone()) requestPersistence();
-    if (feedbackConfigured() && inboxConsent() == null) openInboxConsent();
+    const shared = await handleShareLanding();
+    if (!shared && feedbackConfigured() && inboxConsent() == null) openInboxConsent();
     else syncInBackground();
     restoreShake();
   } catch (e) {

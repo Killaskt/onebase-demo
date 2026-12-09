@@ -137,7 +137,7 @@ test('starter ideas: cards on an empty New interface chat, a tap sends the scrip
 });
 
 test('starter ideas with a key: all six, a tap fills the composer without sending', async ({ page }) => {
-  await page.addInitScript(() => { localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'); localStorage.setItem('onebase.aiConsent', '1'); });
+  await page.addInitScript(() => { localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'); localStorage.setItem('onebase.aiConsent', '2'); });
   await page.goto('/');
   await page.locator('[data-act="new"]').first().click();
   await expect(page.locator('.starter')).toHaveCount(6);

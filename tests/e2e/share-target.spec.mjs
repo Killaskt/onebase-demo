@@ -19,7 +19,7 @@ const AI_MAPPING = { target: { interfaceId: 'igym', table: 'lifts' }, columns: {
 const CSV = 'Date,Exercise Name,Weight,Reps\n2024-03-01,Squat,100,5\n2024-03-01,Bench Press,62.5,6\n';
 
 async function setup(page) {
-  await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; localStorage.setItem('onebase.aiConsent', '1'); }, FREE);
+  await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; localStorage.setItem('onebase.aiConsent', '2'); }, FREE);
   await page.route(API, (route) => route.abort());
   await page.route(FREE, async (route) => {
     const body = JSON.parse(route.request().postData());

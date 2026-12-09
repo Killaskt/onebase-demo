@@ -70,7 +70,7 @@ test('free building: asks first on a fresh device; Not now sends nothing; Contin
   await expect(page.locator('.draft .item-title')).toHaveText('Stock What-If', { timeout: 15_000 });
   expect(seen.free).toHaveLength(1);
   expect(seen.api).toHaveLength(0);
-  expect(await page.evaluate(() => localStorage.getItem('onebase.aiConsent'))).toBe('1');
+  expect(await page.evaluate(() => localStorage.getItem('onebase.aiConsent'))).toBe('2');
 
   // A second AI action goes straight through.
   await page.locator(MSG).fill('make the worth three times');
@@ -133,7 +133,7 @@ test('free chat: asks before the first summary goes to the server', async ({ pag
 });
 
 test('settings: the AI data sharing row shows On/Off, turning it off asks again, turning it on shows the copy', async ({ page }) => {
-  await page.addInitScript(() => { localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'); localStorage.setItem('onebase.aiConsent', '1'); });
+  await page.addInitScript(() => { localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'); localStorage.setItem('onebase.aiConsent', '2'); });
   const seen = await mocks(page);
   await page.goto('/');
   await page.locator('[data-act="key"]').first().click();
@@ -161,7 +161,7 @@ test('settings: the AI data sharing row shows On/Off, turning it off asks again,
   await expect(dlg).toBeVisible();
   await dlg.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('switch', { name: /AI data sharing: On/ })).toHaveAttribute('aria-checked', 'true');
-  expect(await page.evaluate(() => localStorage.getItem('onebase.aiConsent'))).toBe('1');
+  expect(await page.evaluate(() => localStorage.getItem('onebase.aiConsent'))).toBe('2');
 });
 
 test('an older consent version is asked again; Reduce Motion drops the sheet animation; Tab stays inside the dialog', async ({ page }) => {

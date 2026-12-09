@@ -24,7 +24,7 @@ const AI_MAPPING = {
 
 async function setup(page, { key = false, consent = true } = {}) {
   await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
-  if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '1'));
+  if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '2'));
   if (key) await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();

@@ -1062,3 +1062,8 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .glass-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; margin-top: 8px; text-align: left; color: var(--ink); font-size: 15px; font-weight: 500; }
 .glass-label { display: flex; flex-direction: column; gap: 1px; }
 .glass-row .switch { flex: none; }
+
+/* ---------- 0.7.3: AI disclosure sheet. Reuses .sheet; no motion of its own, so Reduce Motion needs nothing extra. ---------- */
+.sheet.ai-consent { outline: none; }
+.ai-consent-body { display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-size: 15px; line-height: 1.4; }
+.ai-consent-body p { margin: 0; }

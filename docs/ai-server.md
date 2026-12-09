@@ -42,6 +42,27 @@ per day, `CHAT_PER_DAY`; an IP gets `ip_multiplier` times that); every step's co
 global spend as builds, so the $0.30 per device per month cap covers chat too. Migration:
 `supabase/migrations/20261208_free_chat.sql`. Prompt hash: `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --chat`.
 
+## AI consent gate (0.7.3)
+
+Apple guideline 5.1.2(i): before data goes to a third-party AI, say who receives it and what is sent, and get an OK.
+`js/ai-consent.js` holds one gate, `ensureAiConsent()` (Promise<boolean>). `js/app.js` awaits it before every call into
+the AI modules: free and own-key building (`ask()` before `askModel`), and the agent chat (`sendAgent()` before
+`runChat`, which covers both the free summary-only chat and the own-key chat). `agent.js`, `chat.js` and
+`free-chat.js` are the only files that call `fetch` on `AI_SERVER.endpoint` or `api.anthropic.com`, and the app reaches them
+only through those two entry points (a unit test checks the gate comes first). A new AI entry point must call the gate too.
+
+- **Copy** (`AI_CONSENT_COPY`): "Before you use AI". What you type, and the details the AI needs (app names, columns and
+  counts; rows only if you use your own key and approve each read), is sent to Anthropic's Claude to answer. OneBase
+  doesn't store your prompts on its server. With your own key, requests go straight from your device to Anthropic.
+  Buttons: Continue, Not now.
+- **Storage**: `localStorage['onebase.aiConsent']` holds the accepted version (`AI_CONSENT_VERSION`, now 1), beside the key
+  and model settings. A lower or missing value asks again, so changing the copy and bumping the version re-asks everyone.
+- **Not now** (also Escape or a tap outside): no request is made, nothing is saved, and the app falls back to what it does
+  with AI unavailable (the scripted replies). The next attempt asks again.
+- **Settings**: the key sheet and the interface menu show "AI data sharing: On/Off". Turning it off removes the stored
+  version, so the next AI use asks again; turning it on shows the same copy.
+- **Not covered here**: per-send taps for sample rows and photos: see L1 and L5.
+
 ## Settings: `ops_config` (one row, id = 1)
 
 | Field | Default | Meaning |

@@ -30,10 +30,11 @@
 //         'Sports Stats only has read access to sets.', or
 //       - rows are linked deeper than 3 levels.
 //
-//   deleteRows(plan, { confirm }) -> { table, rows: captured[], count, children, saved }
+//   deleteRows(plan, { confirm, also }) -> { table, rows: captured[], count, children, saved }
 //     Deletes leaves first in ONE db batch (one transaction). Throws when plan.blockedBy is set,
 //     and throws 'Deleting needs confirmation.' when plan.total > 0 unless confirm === true
 //     (forced confirm: a row with children is never deleted unasked). `saved` is the save promise.
+//     `also(exec)` runs more statements inside the same transaction (the import undo marks its batch undone there).
 //
 //   restoreRows(captured) -> { count, saved }
 //     Re-inserts captured rows with their ORIGINAL ids, parents first, in ONE batch. Throws (and
@@ -196,6 +197,7 @@ export function deleteRows(plan, opts = {}) {
       const r = plan.rows[i];
       exec(`DELETE FROM ${qi(r.table)} WHERE rowid = ?`, [r.id]);
     }
+    if (typeof opts.also === 'function') opts.also(exec);
   });
   return { table: plan.table, rows: plan.rows, count: plan.rows.length, children: plan.total, saved };
 }

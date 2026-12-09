@@ -7,7 +7,9 @@
 // The acceptance is a version number in localStorage, next to the other settings (key, model, theme). Bump
 // AI_CONSENT_VERSION when the copy changes in a way people should see again; older acceptances then ask again.
 //
-// Per-send taps for sample rows and photos: see L1 and L5 (they get their own tap; this screen is not that).
+// Per-send taps are separate from this screen. Sample rows of an imported file: the "Send 5 sample rows to help the AI read
+// this file?" card (Yes / Just column names), asked once per import in js/app.js importAskAi() and honoured by
+// buildMapRequest() in js/import-ai.js, which sends no rows unless the answer was Yes and never more than 5. Photos: see L5.
 export const AI_CONSENT_VERSION = 1;
 export const AI_CONSENT_STORE = 'onebase.aiConsent';
 

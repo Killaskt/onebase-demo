@@ -1,7 +1,7 @@
 // Offline support. Everything the app needs is precached on install.
 // Requests go network-first so a new deploy shows up immediately when online,
 // and fall back to the cache when offline.
-const CACHE = 'onebase-0.7.3'; // keep in step with VERSION in js/version.js
+const CACHE = 'onebase-0.8.0'; // keep in step with VERSION in js/version.js
 const FILES = [
   './',
   'index.html',
@@ -21,6 +21,9 @@ const FILES = [
   'js/chat.js',
   'js/tools.js',
   'js/free-chat.js',
+  'js/import.js',
+  'js/import-store.js',
+  'js/import-ai.js',
   'js/ai-consent.js',
   'js/lock.js',
   'js/recipes.js',

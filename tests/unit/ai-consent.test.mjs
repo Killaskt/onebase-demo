@@ -85,15 +85,15 @@ describe('copy and entry points', () => {
   });
   test('every call into the AI modules from app.js waits for ensureAiConsent first', () => {
     const src = readFileSync(new URL('../../js/app.js', import.meta.url), 'utf8');
-    for (const call of ['await askModel(', 'await runChat(']) {
+    for (const call of ['await askModel(', 'await runChat(', 'await askMapping(']) {
       const at = src.indexOf(call);
       assert.ok(at > 0, call);
       const before = src.slice(Math.max(0, at - 2500), at);
       assert.match(before, /await ensureAiConsent\(\)/, `${call} is gated`);
     }
     // And nothing else in the app imports a network sender.
-    for (const f of ['agent.js', 'chat.js', 'free-chat.js']) {
-      const calls = [...src.matchAll(/\b(post|chatRequest|freeChatRequest)\(/g)].length;
+    for (const f of ['agent.js', 'chat.js', 'free-chat.js', 'import-ai.js']) {
+      const calls = [...src.matchAll(/\b(post|chatRequest|freeChatRequest|askOwnKey|askFree)\(/g)].length;
       assert.equal(calls, 0, `app.js calls the senders of ${f} directly`);
     }
   });

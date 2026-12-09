@@ -1,0 +1,319 @@
+// Import (0.8.0, story S1): CSV into an existing app with the free server mocked (no network, no spend). Every request
+// the app sends is checked with the real server validator (supabase/functions/_shared/map.js). Covers: import with the
+// AI's refined guess, a repeat import going straight in (all duplicates), undo from the history and from the toast,
+// edited rows flagged, the paste path, and that declining the sample-rows tap sends no rows. Also the own-key path.
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { checkMapRequest } from '../../supabase/functions/_shared/map.js';
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+const FREE = 'https://free.test/functions/v1/ai';
+const API = 'https://api.anthropic.com/v1/messages';
+const fixture = (n) => path.join(process.cwd(), 'tests/fixtures/import', n);
+const GYM = {
+  name: 'Gym', icon: '🏋️', description: 'Lifts', minVersion: '0.7.0',
+  needs: [{ slot: 'lifts', access: 'delete', columns: [{ key: 'day', kind: 'date' }, { key: 'exercise', kind: 'text' }, { key: 'weight', kind: 'number' }, { key: 'reps', kind: 'number' }, { key: 'note', kind: 'text' }] }],
+  screens: [{ id: 'home', title: 'Lifts', blocks: [{ type: 'list', slot: 'lifts', title: 'Lifts', cols: { title: 'exercise', value: 'reps' } }] }],
+};
+// What the mocked AI answers: it sends "Workout Name" to note and leaves Notes out, so the person can see it was used.
+const AI_MAPPING = {
+  target: { interfaceId: 'igym', table: 'lifts' },
+  columns: { Date: { to: 'day', as: 'date', dateFormat: 'YMD' }, 'Workout Name': { to: 'note', as: 'text' }, 'Exercise Name': { to: 'exercise', as: 'text' }, 'Set Order': null, Weight: { to: 'weight', as: 'number' }, Reps: { to: 'reps', as: 'number' }, Notes: null },
+};
+
+async function setup(page, { key = false, consent = true } = {}) {
+  await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
+  if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '1'));
+  if (key) await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await page.evaluate(async (spec) => {
+    const db = await import('/js/db.js');
+    db.batch((exec) => {
+      exec('CREATE TABLE lifts (id INTEGER PRIMARY KEY AUTOINCREMENT, day DATE, exercise TEXT, weight REAL, reps REAL, note TEXT)');
+      const bindings = { lifts: { table: 'lifts', access: 'delete', columns: { day: 'day', exercise: 'exercise', weight: 'weight', reps: 'reps', note: 'note' } } };
+      exec('INSERT INTO _ob_interfaces (id, spec, bindings, chat, position, source) VALUES (?, ?, ?, ?, ?, ?)', ['igym', JSON.stringify(spec), JSON.stringify(bindings), '[]', 90, null]);
+    });
+    await db.whenSaved();
+  }, GYM);
+  await page.reload();
+  await expect(page.locator('.tile[data-id="igym"]')).toBeVisible();
+}
+
+// The mocked free server: validates each request like the real one, then answers with `mapping`.
+async function mockFree(page, mapping = AI_MAPPING) {
+  const sent = [];
+  const direct = [];
+  await page.route(API, (route) => { direct.push(route.request().postData()); return route.abort(); });
+  await page.route(FREE, async (route) => {
+    const raw = route.request().postData();
+    const body = JSON.parse(raw);
+    let valid = true;
+    try { checkMapRequest(body); } catch { valid = false; }
+    sent.push({ body, raw, valid });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mapping, usage: { input_tokens: 900, output_tokens: 80 } }) });
+  });
+  return { sent, direct };
+}
+
+const rows = (page) => page.evaluate(async () => (await import('/js/db.js')).query('SELECT day, exercise, weight, reps, note FROM lifts ORDER BY id'));
+const sheet = (page) => page.locator('.sheet.import');
+async function chooseFile(page, file) {
+  await page.locator('.home [data-act="import-open"]').click();
+  await expect(sheet(page)).toContainText('Import data');
+  await page.locator('input[data-change="import-file"]').setInputFiles(fixture(file));
+}
+
+test('import a CSV into an existing app: the AI refines the guess after the sample tap, accept, rows appear', async ({ page }) => {
+  await setup(page);
+  const m = await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await expect(sheet(page).locator('h2')).toHaveText('How should we read this?');
+  await expect(sheet(page)).toContainText('strong-workouts.csv · 6 rows · 7 columns');
+  // The device's guess is already filled in (Notes → note), before anything is sent.
+  await expect(sheet(page).locator('[data-change="import-col"][data-i="6"]')).toHaveValue('note');
+  await expect(sheet(page).locator('[data-change="import-target"]')).toHaveValue('igym:lifts');
+  // The separate per-import tap comes first; nothing has been sent yet.
+  await expect(sheet(page).locator('.imp-ask')).toContainText('Send 5 sample rows to help the AI read this file?');
+  expect(m.sent).toHaveLength(0);
+  await sheet(page).locator('[data-act="import-samples-yes"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('The AI refined this guess');
+  expect(m.sent).toHaveLength(1);
+  expect(m.sent[0].valid).toBe(true);
+  expect(m.sent[0].body.kind).toBe('map');
+  expect(m.sent[0].body.samples).toHaveLength(5);
+  expect(m.sent[0].body.samples.every((r) => r.length <= 20)).toBe(true);
+  expect(m.sent[0].raw).not.toContain('He said'); // row 6 of the file is not in the request
+  expect(m.sent[0].body.targets[0]).toMatchObject({ interfaceId: 'igym', table: 'lifts' });
+  expect(m.direct).toEqual([]);
+  // The AI's mapping is what the dropdowns show now.
+  await expect(sheet(page).locator('[data-change="import-col"][data-i="1"]')).toHaveValue('note');
+  await expect(sheet(page).locator('[data-change="import-col"][data-i="6"]')).toHaveValue('');
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6, skipped 0 duplicates');
+  const got = await rows(page);
+  expect(got).toHaveLength(6);
+  expect(got[1]).toEqual({ day: '2024-03-04', exercise: 'Bench Press', weight: 62.5, reps: 6, note: 'Push Day' });
+  // The rows show in the app.
+  await page.locator('.tile[data-id="igym"]').click();
+  await expect(page.getByText('Bench Press').first()).toBeVisible();
+  await expect(page.getByText('Deadlift').first()).toBeVisible();
+});
+
+test('the person can change any column with the dropdowns before importing', async ({ page }) => {
+  await setup(page);
+  await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('refined');
+  await sheet(page).locator('[data-change="import-col"][data-i="4"]').selectOption(''); // skip Weight
+  await sheet(page).locator('[data-change="import-col"][data-i="5"]').selectOption('weight'); // Reps -> weight
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  // Squat sets 1 and 2 now look alike (both "5" in weight, no reps), so one is skipped as a duplicate.
+  await expect(page.locator('.toast.undo')).toContainText('Imported 5, skipped 1 duplicate');
+  const got = await rows(page);
+  expect(got[1].weight).toBe(6);
+  expect(got[1].reps).toBeNull();
+});
+
+test('re-import the same file: straight in with no questions, every row a duplicate; changed columns ask again', async ({ page }) => {
+  await setup(page);
+  const m = await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-yes"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('refined');
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6, skipped 0 duplicates');
+  expect(m.sent).toHaveLength(1);
+  // Same file again.
+  await page.waitForTimeout(100);
+  await chooseFile(page, 'strong-workouts.csv');
+  await expect(page.locator('.toast.undo')).toContainText('Imported 0, skipped 6 duplicates');
+  await expect(sheet(page)).toHaveCount(0); // no sheet, no questions
+  expect(m.sent).toHaveLength(1); // and nothing was sent to the AI
+  expect(await rows(page)).toHaveLength(6);
+  // A file with different columns is not the same file: it asks again.
+  await page.locator('.home [data-act="import-open"]').click();
+  await page.locator('textarea[data-input="import-paste"]').fill('Date,Exercise Name,Weight,Reps,Notes,RPE\n2024-04-01,Row,50,10,,8');
+  await page.locator('[data-act="import-paste-go"]').click();
+  await expect(sheet(page).locator('h2')).toHaveText('How should we read this?');
+});
+
+test('undo from the history removes exactly that import; the toast Undo does too', async ({ page }) => {
+  await setup(page);
+  await mockFree(page);
+  await page.evaluate(async () => { (await import('/js/db.js')).run("INSERT INTO lifts (day, exercise, weight, reps) VALUES ('2020-01-01', 'Mine', 1, 1)"); });
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6');
+  expect(await rows(page)).toHaveLength(7);
+  // History from My Data.
+  await page.getByRole('button', { name: 'My Data' }).click();
+  await page.locator('.scroll [data-act="import-history"]').click();
+  await expect(sheet(page).locator('h2')).toHaveText('Import history');
+  const item = sheet(page).locator('.imp-hist').first();
+  await expect(item).toContainText('strong-workouts.csv');
+  await expect(item).toContainText('Added 6, skipped 0 duplicates');
+  await item.locator('[data-act="import-undo"]').click();
+  await expect(page.locator('.toast').last()).toContainText('Removed 6 rows');
+  await expect(item.locator('.get.done')).toHaveText('Undone');
+  const left = await rows(page);
+  expect(left).toHaveLength(1);
+  expect(left[0].exercise).toBe('Mine');
+  // The toast path: import again (not a duplicate any more), then tap Undo on the toast.
+  await page.locator('[data-act="close-sheet"]').click();
+  await page.getByRole('button', { name: 'Home' }).click();
+  await chooseFile(page, 'strong-workouts.csv');
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6, skipped 0 duplicates');
+  expect(await rows(page)).toHaveLength(7);
+  await page.locator('.toast.undo [data-act="undo-import"]').click();
+  await expect.poll(async () => (await rows(page)).length).toBe(1);
+});
+
+test('rows edited since the import are flagged; the default keeps them', async ({ page }) => {
+  await setup(page);
+  await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6');
+  await page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    db.run('UPDATE lifts SET reps = 99 WHERE id IN (1, 2, 3)');
+    db.run('DELETE FROM lifts WHERE id = 6');
+  });
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('[data-act="import-history"]').click();
+  await sheet(page).locator('[data-act="import-undo"]').click();
+  const panel = sheet(page).locator('.imp-confirm');
+  await expect(panel).toContainText('3 rows were changed since import — keep them or remove them too?');
+  await expect(panel).toContainText('1 row was already deleted');
+  await panel.locator('[data-act="import-undo-keep"]').click();
+  await expect(page.locator('.toast').last()).toContainText('Removed 2 rows, kept 3 you changed');
+  expect((await rows(page)).map((r) => r.reps)).toEqual([99, 99, 99]);
+});
+
+test('the paste path: paste CSV, "Just column names" sends no rows, import', async ({ page }) => {
+  await setup(page);
+  const m = await mockFree(page, { target: { interfaceId: 'igym', table: 'lifts' }, columns: { When: { to: 'day', as: 'date', dateFormat: 'DMY' }, Move: { to: 'exercise', as: 'text' }, Kg: { to: 'weight', as: 'number' } } });
+  await page.locator('.home [data-act="import-open"]').click();
+  await expect(sheet(page).locator('[data-act="import-paste-go"]')).toBeDisabled();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('When;Move;Kg\n03/04/2024;ZQX-PASTE-ONE;40,5\n13/04/2024;ZQX-PASTE-TWO;42');
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+  await expect(sheet(page).locator('h2')).toHaveText('How should we read this?');
+  await expect(sheet(page)).toContainText('Pasted text · 2 rows · 3 columns');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('refined');
+  expect(m.sent).toHaveLength(1);
+  expect(m.sent[0].valid).toBe(true);
+  expect(m.sent[0].body.samples).toBeUndefined();
+  expect(m.sent[0].raw).not.toContain('ZQX-PASTE');
+  expect(m.sent[0].body.columns).toEqual([{ name: 'When', type: 'date', dateFormat: 'DMY' }, { name: 'Move', type: 'text' }, { name: 'Kg', type: 'number' }]);
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 2, skipped 0 duplicates');
+  expect(await rows(page)).toEqual([
+    { day: '2024-04-03', exercise: 'ZQX-PASTE-ONE', weight: 40.5, reps: null, note: null }, // DMY: 3 April
+    { day: '2024-04-13', exercise: 'ZQX-PASTE-TWO', weight: 42, reps: null, note: null },
+  ]);
+  const kind = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT kind, source FROM _ob_imports')[0]);
+  expect(kind).toEqual({ kind: 'paste', source: 'Pasted text' });
+});
+
+test('declining the sample-rows tap sends no rows; the ask is asked once per import (a follow-up reuses the answer)', async ({ page }) => {
+  await setup(page);
+  const m = await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('refined');
+  expect(m.sent).toHaveLength(1);
+  for (const marker of ['Bench Press', 'Squat', 'Push Day', 'Felt heavy', 'Belt on']) expect(m.sent[0].raw).not.toContain(marker);
+  expect(m.sent[0].body.samples).toBeUndefined();
+  // A follow-up question asks again with the same limits and no new tap.
+  await sheet(page).locator('input[data-input="import-follow"]').fill('the date column is day/month');
+  await sheet(page).locator('.imp-follow button[type="submit"]').click();
+  await expect.poll(() => m.sent.length).toBe(2);
+  expect(m.sent[1].valid).toBe(true);
+  expect(m.sent[1].body.samples).toBeUndefined();
+  expect(m.sent[1].body.note).toBe('the date column is day/month');
+  expect(m.sent[1].body.current.target).toEqual({ interfaceId: 'igym', table: 'lifts' });
+  await expect(sheet(page).locator('.imp-ask')).toHaveCount(0);
+  expect(m.sent[1].raw).not.toContain('Bench Press');
+});
+
+test('a declined AI disclosure sends nothing and the device guess still imports', async ({ page }) => {
+  await setup(page, { consent: false });
+  const m = await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await expect(page.locator('.sheet.ai-consent')).toBeVisible();
+  await page.locator('[data-act="ai-consent-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('Nothing was sent');
+  expect(m.sent).toHaveLength(0);
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6');
+  expect((await rows(page))[1]).toMatchObject({ exercise: 'Bench Press', weight: 62.5, note: 'Felt heavy, slow lockout' });
+});
+
+test('own key: straight to Anthropic with the person\'s model, and "Just column names" sends no rows', async ({ page }) => {
+  await setup(page, { key: true });
+  const direct = [];
+  await page.route(FREE, (route) => route.abort());
+  await page.route(API, async (route) => {
+    direct.push(JSON.parse(route.request().postData()));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(AI_MAPPING) }], usage: {} }) });
+  });
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('refined');
+  expect(direct).toHaveLength(1);
+  expect(direct[0]).toMatchObject({ model: 'claude-sonnet-5-5', stream: false, max_tokens: 1024 });
+  const text = direct[0].messages[0].content;
+  expect(text).toContain('"Exercise Name": text');
+  expect(JSON.stringify(direct[0])).not.toContain('Bench Press');
+});
+
+test('a bad file gets a friendly refusal and the sheet stays open; a table with no match offers a new app', async ({ page }) => {
+  await setup(page);
+  await mockFree(page, null);
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('{"a": [1, 2');
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+  await expect(sheet(page).locator('.error')).toContainText("isn't valid JSON");
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('Zebra,Quux\nfoo,bar');
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('No good match');
+  await expect(sheet(page).locator('[data-act="import-confirm"]')).toBeDisabled();
+  // "New app from this file" hands the columns to the builder as a description.
+  await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
+  await expect(page.locator('textarea[name="msg"]')).toHaveValue(/Zebra \(text\), Quux \(text\)/);
+});
+
+test('New app from this file: the builder gets a description, and after install the file imports into the new app\'s table', async ({ page }) => {
+  await page.addInitScript(() => { window.__obAiConfig = { endpoint: '' }; }); // no AI: the builder runs its scripted example
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('When,Distance,Reason\n2024-05-01,12.5,Client visit\n2024-05-02,8,Supplier\n2024-05-03,30,Airport');
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+  await sheet(page).locator('[data-change="import-target"], [data-act="import-new-app"]').first().waitFor();
+  if (await sheet(page).locator('[data-change="import-target"]').count()) await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
+  else await sheet(page).locator('[data-act="import-new-app"]').click();
+  const box = page.locator('textarea[name="msg"]');
+  await expect(box).toHaveValue(/When \(date\), Distance \(number\), Reason \(text\)/);
+  // The person edits the description (here: the scripted mileage example) and sends it.
+  await box.fill('Track my car mileage for work trips');
+  await page.locator('form[data-chat="new"] .send').click();
+  await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-act="draft-bind"]').click();
+  await page.locator('[data-act="bind-allow"]').click();
+  // The app is installed and the file is waiting on its table, guessed by name and type.
+  await expect(sheet(page).locator('h2')).toHaveText('How should we read this?');
+  await expect(sheet(page)).toContainText('Mileage Tracker · trips');
+  await expect(sheet(page).locator('[data-change="import-col"][data-i="0"]')).toHaveValue('date');
+  await expect(sheet(page).locator('[data-change="import-col"][data-i="1"]')).toHaveValue('miles');
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 3, skipped 0 duplicates');
+  const got = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT date, miles FROM trips ORDER BY id'));
+  expect(got).toEqual([{ date: '2024-05-01', miles: 12.5 }, { date: '2024-05-02', miles: 8 }, { date: '2024-05-03', miles: 30 }]);
+});

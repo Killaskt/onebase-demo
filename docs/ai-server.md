@@ -42,6 +42,38 @@ per day, `CHAT_PER_DAY`; an IP gets `ip_multiplier` times that); every step's co
 global spend as builds, so the $0.30 per device per month cap covers chat too. Migration:
 `supabase/migrations/20261208_free_chat.sql`. Prompt hash: `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --chat`.
 
+## Free import mapping (`kind: 'map'`, 0.8.0)
+
+Importing a CSV, TSV or JSON file (`docs/import.md`) asks the AI which table the file belongs in and which column goes
+where. Without an own key this goes to the same function (`js/import-ai.js`, server checks in
+`supabase/functions/_shared/map.js`, modeled on `chat`). The body is
+`{ kind: 'map', model, effort: 'low', device, system, columns, targets, samples?, note?, current? }`:
+
+- `columns`: up to 60, each `{ name, type: number|text|date|boolean, dateFormat? }`.
+- `targets`: up to 12 tables, each `{ interfaceId, name, table, columns: [{ name, kind }] }` (up to 40 columns).
+- `samples`: only after the person tapped Yes for that import: at most 5 rows, at most 20 cells each, each cell a string
+  (200 characters or less), number, boolean or null. More is refused with `rows_not_allowed`, as is any field that looks like
+  the file itself (`rows`, `data`, `file`, `csv`, ...). Any other unknown field is `bad_request`.
+- `note`: what the person typed in a follow-up (300 characters), and `current`: the mapping as it stands (checked against what was offered).
+- The whole body is at most 32 KB (`too_large`).
+
+The system prompt must start with `MAP_MARKER` ("OneBase import mapping.") and its SHA-256 must be in `allowed_prompt_hashes`
+(`node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --map`). The builder kinds (`new`, `edit`) refuse a prompt that
+starts with the map marker, the `chat` kind already refuses anything but its own marker, and the `map` kind refuses every
+prompt but its own. The model is the constant `MAP_MODEL` in `_shared/map.js` (now `claude-sonnet-5-5`; the request's `model`
+must equal it or be left out). To try Haiku later, change that constant and `IMPORT_MODEL` in `js/import-ai.js` together, and
+make sure `model_prices` has the price. The call is not streamed, `max_tokens` 1024 (or `ai_max_tokens` if lower), effort low.
+The reply goes back as `{ mapping, usage }`: `mapping` is the one JSON object found in the model's text, kept only if it names
+a table and columns that were in the request with types that fit (`null` otherwise); nothing else the model said is returned.
+
+**Counting.** A map request counts as an **edit**: it adds 1 to `edit_count` for the device, the IP and the global row, is
+limited by `device_edit_per_day` (and `ip_multiplier` for an IP), and its cost goes to the same per-device month cap, monthly
+and daily budget as everything else. No migration and no new column: `usage_daily` and `bump_usage` are unchanged. A request
+the server refuses, or an upstream failure, is not counted (the count is given back).
+
+Server steps for this release (not done by the code change): add the map prompt hash to `allowed_prompt_hashes` (same SQL as in
+"Each release" below, with the hash from `--map`) and redeploy the `ai` function.
+
 ## AI consent gate (0.7.3)
 
 Apple guideline 5.1.2(i): before data goes to a third-party AI, say who receives it and what is sent, and get an OK.
@@ -61,7 +93,7 @@ only through those two entry points (a unit test checks the gate comes first). A
   with AI unavailable (the scripted replies). The next attempt asks again.
 - **Settings**: the key sheet and the interface menu show "AI data sharing: On/Off". Turning it off removes the stored
   version, so the next AI use asks again; turning it on shows the same copy.
-- **Not covered here**: per-send taps for sample rows and photos: see L1 and L5.
+- **Per-send taps** are separate from this screen. Sample rows of an imported file: the "Send 5 sample rows to help the AI read this file?" card (see `docs/import.md`). Photos: see L5.
 
 ## Settings: `ops_config` (one row, id = 1)
 

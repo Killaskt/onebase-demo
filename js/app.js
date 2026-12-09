@@ -16,6 +16,7 @@ import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js'
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isThirdParty, ensureOriginColumn, ORIGIN_COLUMN_SQL, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
+import { ensureAiConsent, setConsentAsker, hasAiConsent, setAiConsent, AI_CONSENT_COPY } from './ai-consent.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
@@ -667,6 +668,7 @@ function drawerSheet(s) {
     </div>
     <section class="drawer-sec" aria-labelledby="dr-provider"><h3 class="cap" id="dr-provider">Provider</h3>
       <button class="picker" data-act="key"><span>Claude (Anthropic)</span><span class="picker-meta">${getKey() ? 'Own key set' : 'Add your key'}${ICON.chev}</span></button>
+      ${aiConsentRow()}
       <p class="hint builds"><span class="mono">?? of ??</span> builds left this month · cap TBD. Other providers can be added later.</p>
     </section>
     <section class="drawer-sec" aria-labelledby="dr-agent"><h3 class="cap" id="dr-agent">Agent</h3>
@@ -887,7 +889,23 @@ async function sendAgent(text) {
   if (c.busy) return;
   c.items.push({ role: 'user', text });
   forceBottom = true;
-  const free = freeChatOn();
+  let free = freeChatOn();
+  if (getKey() || free) {
+    // The one-time AI disclosure. "Not now" sends nothing and answers with the scripted replies, like no key.
+    c.busy = true;
+    render();
+    const ok = await ensureAiConsent();
+    c.busy = false;
+    if (!ok) {
+      if (state.agent === c) {
+        c.items.push({ role: 'note', text: 'Nothing was sent. AI stays off until you say yes.' });
+        c.items.push({ role: 'agent', text: scriptedChat(text, agentSummaries()) });
+        render();
+      }
+      return;
+    }
+    free = freeChatOn();
+  }
   if (!getKey() && !free) {
     // D4: no key (and no free chat) means scripted replies, worked out on the device. Nothing is sent.
     c.items.push({ role: 'agent', text: scriptedChat(text, agentSummaries()) });
@@ -1074,6 +1092,39 @@ function openInboxConsent({ force } = {}) {
   state.sheet = { kind: 'fb-consent', fresh: true, returnTo: cur && cur.kind !== 'fb-consent' ? cur : null };
   render();
   return true;
+}
+
+// ----- AI disclosure (js/ai-consent.js): one sheet, asked before the first call that sends anything to an AI -----
+function aiConsentSheet() {
+  const t = AI_CONSENT_COPY;
+  return `<div class="sheet-head"><div><h2 id="ai-consent-h">${esc(t.title)}</h2></div></div>
+    <div id="ai-consent-b" class="ai-consent-body">${t.body.map((x) => `<p>${esc(x)}</p>`).join('')}</div>
+    <div class="sheet-actions"><button class="btn" data-act="ai-consent-no">${esc(t.no)}</button><button class="btn primary" data-act="ai-consent-yes">${esc(t.yes)}</button></div>`;
+}
+let aiConsentResolve = null;
+function askAiConsent() {
+  return new Promise((resolve) => {
+    if (aiConsentResolve) aiConsentResolve(false);
+    aiConsentResolve = resolve;
+    const cur = state.sheet;
+    state.sheet = { kind: 'ai-consent', fresh: true, focusIn: true, returnTo: cur && cur.kind !== 'ai-consent' ? cur : null };
+    render();
+  });
+}
+setConsentAsker(askAiConsent);
+function closeAiConsent(ok) {
+  const s = state.sheet;
+  const done = aiConsentResolve;
+  aiConsentResolve = null;
+  state.sheet = s && s.kind === 'ai-consent' ? s.returnTo || null : s;
+  if (ok) setAiConsent(true); else if (done) toast('Nothing was sent');
+  if (done) done(ok);
+  render();
+}
+// A settings row: see whether this device shares prompts with the AI, and take that back.
+function aiConsentRow() {
+  const on = hasAiConsent();
+  return `<button class="glass-row tool-row" role="switch" aria-checked="${on}" data-act="ai-consent-toggle"><span class="glass-label"><span>AI data sharing: ${on ? 'On' : 'Off'}</span><span class="hint">${on ? 'Your prompts and app details go to Anthropic\'s Claude. Turn off to be asked again.' : 'You\'ll be asked before anything goes to the AI.'}</span></span><span class="switch ${on ? 'on' : ''}" aria-hidden="true"><i></i></span></button>`;
 }
 
 function consentSheet() {
@@ -1285,6 +1336,7 @@ function keySheet() {
   return `<div class="sheet-head"><div><h2>Claude API key</h2><p>Optional. With a key, the agent sessions use a live model. Without one they run scripted examples.</p></div></div>
     <form class="card" data-form="key"><label class="row field"><span class="field-label">Key</span><input name="key" type="password" placeholder="sk-ant-…" value="${esc(k)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label></form>
     <p class="hint">Stored only on this device, outside the database, so it is never in an export. Sent only to api.anthropic.com, with your table names and messages. Rows only when you allow a read in the agent chat (up to 25 at a time).</p>
+    ${aiConsentRow()}
     <div class="sheet-actions"><button class="btn" data-act="${k ? 'key-clear' : 'close-sheet'}">${k ? 'Remove key' : 'Cancel'}</button><button class="btn primary" data-act="key-save">Save</button></div>`;
 }
 
@@ -1363,6 +1415,11 @@ function sheetHtml() {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ${fresh}" role="dialog" aria-label="Send feedback to the inbox?"><div class="grabber"></div>${consentSheet()}</div>`;
+  }
+  if (s.kind === 'ai-consent') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ai-consent ${fresh}" role="dialog" aria-modal="true" aria-labelledby="ai-consent-h" aria-describedby="ai-consent-b" tabindex="-1"><div class="grabber"></div>${aiConsentSheet()}</div>`;
   }
   if (s.kind === 'drawer') {
     const fresh = s.fresh ? 'enter' : '';
@@ -1497,7 +1554,11 @@ function render() {
     const fbn = $app.querySelector('textarea[name="fbnote"]');
     if (fbn) fbn.focus({ preventScroll: true });
   }
-  if (state.sheet && state.sheet.kind === 'agent-chat' && state.sheet.focusIn) {
+  if (state.sheet && state.sheet.kind === 'ai-consent' && state.sheet.focusIn) {
+    state.sheet.focusIn = false;
+    const d = $app.querySelector('.sheet.ai-consent');
+    if (d) d.focus({ preventScroll: true });
+  } else if (state.sheet && state.sheet.kind === 'agent-chat' && state.sheet.focusIn) {
     state.sheet.focusIn = false;
     const c = $app.querySelector('.agent-chat-close');
     if (c) c.focus({ preventScroll: true });
@@ -1652,7 +1713,9 @@ const abortableWait = (ms, signal) => new Promise((resolve) => {
 });
 
 async function ask(text, chat, currentSpec, scripted, signal, onProgress) {
-  if (getKey() || serverAvailable()) {
+  // The one-time AI disclosure comes first. "Not now" sends nothing and falls through to the scripted examples.
+  if ((getKey() || serverAvailable()) && await ensureAiConsent()) {
+    if (signal.aborted) return STOPPED;
     try {
       return await askModel({ chat, schema: schemaSummary(), currentSpec, signal, onProgress });
     } catch (e) {
@@ -2022,9 +2085,16 @@ const actions = {
     render();
   },
   'key-clear'() { setKey(''); state.sheet = null; toast('Key removed'); render(); },
+  'ai-consent-yes'() { closeAiConsent(true); },
+  'ai-consent-no'() { closeAiConsent(false); },
+  'ai-consent-toggle'() {
+    if (hasAiConsent()) { setAiConsent(false); toast('AI data sharing is off'); render(); return; }
+    askAiConsent().then((ok) => { if (ok) toast('AI data sharing is on'); });
+  },
   scrim() { actions['close-sheet'](); },
   'close-sheet'() {
     const s = state.sheet;
+    if (s && s.kind === 'ai-consent') { closeAiConsent(false); return; }
     if (s && s.kind === 'agent-chat') { focusFab = true; state.agent.always = false; denyAllConsents(); }
     state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
@@ -2818,10 +2888,10 @@ const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
   // The agent sheet is modal: Escape closes it and Tab cycles inside it.
-  if (state.sheet && state.sheet.kind === 'agent-chat') {
+  if (state.sheet && (state.sheet.kind === 'agent-chat' || state.sheet.kind === 'ai-consent')) {
     if (e.key === 'Escape') { e.preventDefault(); actions['close-sheet'](); return; }
     if (e.key === 'Tab') {
-      const dlg = $app.querySelector('.sheet.agent-chat');
+      const dlg = $app.querySelector(state.sheet.kind === 'ai-consent' ? '.sheet.ai-consent' : '.sheet.agent-chat');
       const items = dlg ? [...dlg.querySelectorAll('button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled) : [];
       if (!items.length) return;
       const i = items.indexOf(document.activeElement);

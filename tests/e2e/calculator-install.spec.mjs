@@ -23,7 +23,7 @@ test('a calculator with no tables installs without a binding step and answers li
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('https://api.anthropic.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' }) }));
-  await page.addInitScript(() => { try { localStorage.setItem('onebase.apiKey', 'sk-ant-test-key'); } catch { /* none */ } });
+  await page.addInitScript(() => { try { localStorage.setItem('onebase.apiKey', 'sk-ant-test-key'); localStorage.setItem('onebase.aiConsent', '1'); } catch { /* none */ } });
   await page.goto('/');
   await page.locator('.tile[data-act="new"]').click();
   await page.locator(MSG).fill('an app to simply calculate stock what ifs');

@@ -23,7 +23,7 @@ const GYM = {
 };
 
 async function setup(page, { key = true, rows = 40, source = null, origin = null } = {}) {
-  if (key) await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
+  if (key) await page.addInitScript(() => { localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'); localStorage.setItem('onebase.aiConsent', '1'); });
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
   await page.evaluate(async ({ spec, rows, source, origin, SENTINEL, INJECTION }) => {
@@ -283,7 +283,7 @@ for (const theme of ['light', 'dark']) {
     await dlg.getByRole('button', { name: 'How many rows are in each table?' }).click();
     await expect(dlg.locator('.msg.them .bubble').last()).toContainText('Scripted');
     await page.screenshot({ path: `${dir}/free-path-scripted-reply-${theme}.png` });
-    await page.evaluate(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
+    await page.evaluate(() => { localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'); localStorage.setItem('onebase.aiConsent', '1'); });
     await page.reload();
     await expect(page.locator('.tile[data-id="igym"]')).toBeVisible();
     await mockModel(page, [use('igym__recent_sets'), say('Your last 12 sets alternate squat and bench; reps climbed from 1 to 12.'), use('igym__delete_sets', { exercise: 'Bench' })]);

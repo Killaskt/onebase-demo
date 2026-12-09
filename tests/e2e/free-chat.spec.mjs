@@ -25,8 +25,9 @@ const GYM = {
   ],
 };
 
-async function setup(page, { key = false, rows = 12, theme = null } = {}) {
+async function setup(page, { key = false, rows = 12, theme = null, consent = true } = {}) {
   await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
+  if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '1')); // the one-time AI disclosure is answered
   if (key) await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
   if (theme) await page.addInitScript((t) => localStorage.setItem('onebase.theme', t), theme);
   await page.goto('/');

@@ -286,7 +286,9 @@ test('a bad file gets a friendly refusal and the sheet stays open; a table with 
   await expect(sheet(page).locator('[data-act="import-confirm"]')).toBeDisabled();
   // "New app from this file" hands the columns to the builder as a description.
   await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
-  await expect(page.locator('textarea[name="msg"]')).toHaveValue(/Zebra \(text\), Quux \(text\)/);
+  // 0.9.0: the description is sent to the builder straight away, as the first message of the chat.
+  await expect(page.locator('.msg.me .bubble').first()).toContainText('Zebra (text), Quux (text)');
+  await expect(page.locator('textarea[name="msg"]')).toHaveValue('');
 });
 
 test('New app from this file: the builder gets a description, and after install the file imports into the new app\'s table', async ({ page }) => {
@@ -294,16 +296,13 @@ test('New app from this file: the builder gets a description, and after install 
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
   await page.locator('.home [data-act="import-open"]').click();
-  await sheet(page).locator('textarea[data-input="import-paste"]').fill('When,Distance,Reason\n2024-05-01,12.5,Client visit\n2024-05-02,8,Supplier\n2024-05-03,30,Airport');
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('When,Mileage,Reason\n2024-05-01,12.5,Client visit\n2024-05-02,8,Supplier\n2024-05-03,30,Airport');
   await sheet(page).locator('[data-act="import-paste-go"]').click();
   await sheet(page).locator('[data-change="import-target"], [data-act="import-new-app"]').first().waitFor();
   if (await sheet(page).locator('[data-change="import-target"]').count()) await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
   else await sheet(page).locator('[data-act="import-new-app"]').click();
-  const box = page.locator('textarea[name="msg"]');
-  await expect(box).toHaveValue(/When \(date\), Distance \(number\), Reason \(text\)/);
-  // The person edits the description (here: the scripted mileage example) and sends it.
-  await box.fill('Track my car mileage for work trips');
-  await page.locator('form[data-chat="new"] .send').click();
+  // 0.9.0: sent on its own (no AI here, so the scripted mileage example answers it); nothing to tap.
+  await expect(page.locator('.msg.me .bubble').first()).toContainText('When (date), Mileage (number), Reason (text)');
   await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-act="draft-bind"]').click();
   await page.locator('[data-act="bind-allow"]').click();
@@ -316,4 +315,32 @@ test('New app from this file: the builder gets a description, and after install 
   await expect(page.locator('.toast.undo')).toContainText('Imported 3, skipped 0 duplicates');
   const got = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT date, miles FROM trips ORDER BY id'));
   expect(got).toEqual([{ date: '2024-05-01', miles: 12.5 }, { date: '2024-05-02', miles: 8 }, { date: '2024-05-03', miles: 30 }]);
+});
+
+test('New app from this file sends the description to the builder on its own, through the free server and behind the AI disclosure', async ({ page }) => {
+  const seen = [];
+  await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
+  await page.route(FREE, async (route) => {
+    const body = JSON.parse(route.request().postData());
+    seen.push(body);
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'paused', message: 'paused' } }) });
+  });
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('Zebra,Quux\nfoo,bar');
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+  await expect(page.getByText('Before you use AI')).toBeVisible();
+  await page.getByRole('button', { name: 'Not now' }).click();
+  await sheet(page).locator('[data-change="import-target"], [data-act="import-new-app"]').first().waitFor();
+  if (await sheet(page).locator('[data-change="import-target"]').count()) await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
+  else await sheet(page).locator('[data-act="import-new-app"]').click();
+  // The one-time disclosure comes first (it was asked for the mapping, and declined): nothing has been sent yet.
+  await expect(page.getByText('Before you use AI')).toBeVisible();
+  expect(seen).toHaveLength(0);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].kind).toBe('new');
+  expect(seen[0].messages[0].content).toContain('Zebra (text), Quux (text)');
+  expect(JSON.stringify(seen[0])).not.toContain('foo'); // the rows never go to the builder
 });

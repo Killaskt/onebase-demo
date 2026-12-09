@@ -1914,8 +1914,9 @@ function importSamples(choice) {
   importAskAi(note);
 }
 
-// "New app from this file": the builder gets a description made from the column names and types, and the file waits
-// in memory. When the app is installed, the import sheet opens on its table.
+// "New app from this file": the builder gets a description made from the column names and types, and it is sent
+// straight away (0.9.0; the same path as typing it and tapping send, so the one-time AI disclosure and the free /
+// own-key choice apply as usual). The file waits in memory. When the app is installed, the import sheet opens on its table.
 function importNewApp() {
   const s = state.sheet;
   if (!s || s.kind !== 'import') return;
@@ -1925,9 +1926,8 @@ function importNewApp() {
   state.sheet = null;
   actions.new();
   pendingImport.viewId = state.view.id;
-  state.drafts.new = text;
-  toast('Check the description, then send it. Your file goes into the new app.');
-  render();
+  state.drafts.new = '';
+  sendNew(text);
 }
 
 function importConfirm() {

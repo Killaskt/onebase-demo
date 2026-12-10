@@ -39,7 +39,7 @@ async function openEditChat(page) {
   await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
-  const sheet = page.locator('.sheet.tall');
+  const sheet = page.locator('.sheet.agent-chat');
   await expect(sheet).toBeVisible();
   return sheet;
 }
@@ -77,7 +77,7 @@ test('free edit: Haiku answers well, it is applied, one request on Haiku, the ca
   expect(seen.free[0].kind).toBe('edit');
   expect(seen.free[0].model).toBe('claude-haiku-5-5');
   expect(seen.api).toEqual([]);
-  await expect(sheet.locator('.version-bar .v-text')).toBeVisible();
+  await expect(card.locator('.changes-head')).toContainText('What changed');
 });
 
 test('free edit that drops a block: redone once on Sonnet, its result is applied, the card says so', async ({ page }) => {

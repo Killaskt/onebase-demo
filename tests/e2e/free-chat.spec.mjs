@@ -97,8 +97,10 @@ test('free chat answers from summaries: one count, after consent; only names and
   expect(m.sent[0].body.summary.find((x) => x.id === 'igym').tables[0]).toMatchObject({ table: 'gym_sets', rows: 12 });
   const names = m.sent[0].body.tools.map((t) => t.name);
   expect(names).toEqual(expect.arrayContaining(['igym__count_sets', 'onebase__list_tools', 'onebase__needs_own_key']));
-  expect(names.some((x) => /recent_sets|add_set|delete_sets|build_interface|edit_interface/.test(x))).toBe(false);
-  expect(m.sent[0].body.tools.every((t) => ['aggregate', 'navigate', 'list_tools', 'needs_own_key'].includes(t.op))).toBe(true);
+  expect(names.some((x) => /recent_sets|add_set|delete_sets/.test(x))).toBe(false);
+  // The hand-off tools and compare are offered since the unified agent; no row tool ever is.
+  expect(names).toEqual(expect.arrayContaining(['onebase__build_interface', 'onebase__edit_interface', 'onebase__compare']));
+  expect(m.sent[0].body.tools.every((t) => ['aggregate', 'navigate', 'list_tools', 'needs_own_key', 'build', 'edit', 'compare'].includes(t.op))).toBe(true);
   expect(JSON.parse(m.sent[1].body.messages.at(-1).content[0].content)).toEqual({ value: 12, table: 'gym_sets' });
   expect(leaks(m.sent)).toEqual([]);
   expect(m.direct).toEqual([]);
@@ -134,7 +136,7 @@ test('a write is blocked: no card, no change, the own-key message', async ({ pag
   await expect(dlg.locator('.consent-card')).toHaveCount(0);
   const count = await page.evaluate(async () => (await import('/js/db.js')).rowCount('gym_sets'));
   expect(count).toBe(4);
-  for (const s of m.sent) expect(s.body.tools.some((t) => /add_set|delete_sets|recent_sets|build_interface|edit_interface/.test(t.name))).toBe(false);
+  for (const s of m.sent) expect(s.body.tools.some((t) => /add_set|delete_sets|recent_sets/.test(t.name))).toBe(false);
   expect(m.sent.every((s) => s.valid)).toBe(true);
 });
 

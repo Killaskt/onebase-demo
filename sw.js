@@ -23,6 +23,7 @@ const FILES = [
   'js/tools.js',
   'js/insight.js',
   'js/free-chat.js',
+  'js/unified.js',
   'js/import.js',
   'js/import-store.js',
   'js/import-ai.js',

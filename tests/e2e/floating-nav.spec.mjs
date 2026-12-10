@@ -334,10 +334,11 @@ test('agent button is on interface screens too, and hidden while the drawer or a
     return !hit.closest('.fnav') && !!hit.closest('.scrim, .drawer');
   });
   expect(covered).toBe(true);
-  // The New-interface chat has no agent button.
+  // The New interface tile opens the same chat sheet (in build mode, unified agent); the button hides while it is open.
   await backHome(page);
   await page.locator('[data-act="new"]').click();
-  await expect(page.locator('.agent-fab')).toHaveCount(0);
+  await expect(page.locator('.sheet.agent-chat')).toBeVisible();
+  await expect(page.locator('.agent-fab')).toBeHidden();
 });
 
 test('edge tab and edge swipe still open the drawer; a swipe starting on the agent button never does', async ({ page }) => {

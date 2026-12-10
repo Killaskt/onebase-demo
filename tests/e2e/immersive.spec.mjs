@@ -20,7 +20,7 @@ test('immersive interface: edge tab, drawer, agent overlay, back to Home', async
   await expect(drawer).toContainText('Deleting this interface keeps the data');
 
   await drawer.locator('[data-act="agent-open"]').click();
-  const sheet = page.locator('.sheet.tall');
+  const sheet = page.locator('.sheet.agent-chat'); // Edit with agent opens the one chat, scoped to this app
   await expect(sheet.locator('form[data-form="chat"] [name="msg"]')).toBeVisible();
   await expect(page.locator('.iface-scroll')).toBeAttached();
 

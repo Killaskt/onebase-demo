@@ -252,7 +252,7 @@ test('stop button ends a pending request; Escape closes the chat', async ({ page
   await expect(page.locator('.agent-fab')).toBeFocused();
 });
 
-test('a build request shows a confirm card with the cost, then hands off to the existing builder', async ({ page }) => {
+test('a build request shows a confirm card with the cost, then hands off to the existing builder inside the same chat', async ({ page }) => {
   await setup(page, { rows: 2 });
   const bodies = await mockModel(page, [use('onebase__build_interface', { request: 'A plant watering log' }), say('<brief>Plants</brief>Which plants do you have?')]);
   const dlg = await openChat(page);
@@ -262,9 +262,9 @@ test('a build request shows a confirm card with the cost, then hands off to the 
   await expect(card.locator('dd')).toHaveText(['A plant watering log']);
   await expect(card.locator('.cc-lines')).toContainText('about 7 to 16 cents');
   await card.locator('[data-act="consent-allow"]').click();
-  await expect(dlg).toHaveCount(0);
-  await expect(page.locator('.msg.me .bubble').first()).toHaveText('A plant watering log');
-  await expect(page.locator('.msg.them .bubble').last()).toContainText('Which plants do you have?');
+  // Unified agent: the builder works in this same chat (no separate screen), and the card shows its reply.
+  await expect(dlg.locator('.build-msg .bubble').last()).toContainText('Which plants do you have?');
+  await expect(dlg).toBeVisible();
   expect(bodies[0].model).toBe('claude-haiku-5-5');
   expect(bodies[1].model).toBe('claude-sonnet-5-5'); // the builder's own request, unchanged
   expect(bodies[1].tools).toBeUndefined();

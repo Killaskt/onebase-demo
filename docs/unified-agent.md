@@ -1,6 +1,6 @@
 # One agent, aware of where you are (design, approved 2026-12-10)
 
-Status: approved by Shaz 2026-12-10. Planned for the release after 0.11.0. Not built on main yet.
+Status: approved by Shaz 2026-12-10. Built on branch claude/unified-agent (from 0.11.0), not deployed, not merged, no version bump. The free server needs a deploy and a new prompt hash before the free path works (see the deploy notes in docs/ask-your-life.md).
 
 ## Why
 

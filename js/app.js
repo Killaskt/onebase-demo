@@ -1,7 +1,7 @@
 import {
   openFromStore, loadSql, claimWriter, setWritable, isWritable, onSaveState, getSaveState, retrySave, whenSaved,
   query, batch, run, userTables, columns, rowCount, schemaSummary, createTable, addColumns, exportBytes, validIdent, qi,
-  NotOwnerError, ExistsError, inspectSqlite, replaceWith,
+  NotOwnerError, ExistsError, inspectSqlite, replaceWith, createPreviewTable, dropPreviewTables,
 } from './db.js';
 import { createWriterLock } from './lock.js';
 import { VERSION } from './version.js';
@@ -9,7 +9,7 @@ import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } 
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
+import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, screensOf, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
 import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
 import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
@@ -27,7 +27,8 @@ import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
 import { wireAgentFab, FAB_DECOR } from './agent-fab.js';
 import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
 import { preparePhoto, buildPhotoRequest, askPhoto, estimatePhotoCost, tableToParsed } from './import-photo.js';
-import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
+import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool, fitCompareForFree } from './free-chat.js';
+import { entryMode, routeMessage, resolveHandoff, draftPin, applyDraftChoice, DRAFT_CHOICES, sceneLine, itemsFromBuilderChat, builderMessages } from './unified.js';
 
 const $app = document.getElementById('app');
 wireAgentFab($app);
@@ -183,7 +184,7 @@ function blockScreen() {
 const MAX_PILL_TABS = 5; // the spec validator caps tabs at 5; never draw more even if one slips through
 function floatingNav(pill = '') {
   const hide = state.sheet ? ' hidden' : '';
-  return `<div class="fnav ${pill ? 'has-pill' : 'no-pill'}">${pill}<button class="agent-fab" data-act="agent-chat" aria-label="Agent chat" aria-haspopup="dialog"${hide}>${ICON.agent}${FAB_DECOR}</button></div>`;
+  return `<div class="fnav ${pill ? 'has-pill' : 'no-pill'}">${pill}<button class="agent-fab" data-act="agent-chat" aria-label="Agent chat" aria-haspopup="dialog"${hide}${draftPin(state.agent.build) ? ' data-draft="1"' : ''}>${ICON.agent}${FAB_DECOR}</button></div>`;
 }
 function tabbar() {
   const tab = (id, label, icon) => `<button class="tab ${state.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${icon}<span class="tab-label">${label}</span></button>`;
@@ -324,23 +325,24 @@ function draftsSheet(s) {
     <button class="btn wide" data-act="close-sheet">Done</button>`;
 }
 
-// Saves the open New interface chat. Only the writer tab saves, and only once something was typed.
-function persistDraft(v) {
-  if (!v || v.type !== 'new' || v.deleted || !isWritable() || state.block) return;
-  Promise.resolve(saveDraft({ id: v.id, chat: v.chat, spec: v.draft })).catch((e) => console.error(e));
-}
+// ---------- the build session: the draft the chat is working on ----------
+// A build session is { id, chat, draft, installedId }: the builder's own transcript for one new app (what the saved
+// draft keeps in _ob_drafts, unchanged since the New interface screen), the app it produced so far, and the installed app
+// id once it is saved. The builder only ever gets this transcript and the draft, never the rest of the agent chat.
 const newDraftId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-// Chats whose request is still running keep their view here, so leaving and coming back finds it.
-const liveDrafts = new Map();
-function viewFromDraft(d) {
-  const live = liveDrafts.get(d.id);
-  if (live) return live;
-  const chat = d.chat;
+const newBuild = () => ({ id: newDraftId(), chat: [], draft: null, installedId: null });
+// Saves the draft. Only the writer tab saves, and only once something was typed.
+function persistBuild(b) {
+  if (!b || b.deleted || !isWritable() || state.block) return;
+  Promise.resolve(saveDraft({ id: b.id, chat: b.chat, spec: b.draft })).catch((e) => console.error(e));
+}
+function buildFromDraft(d) {
+  const chat = d.chat.map((m) => ({ ...m }));
   const last = chat[chat.length - 1];
   // The app was closed before the reply arrived: offer Try again.
   if (last && last.role === 'user') chat.push({ role: 'agent', text: 'I was interrupted before I could reply. Try again?', error: true });
   const inst = d.installed_as && getIface(d.installed_as);
-  return { type: 'new', id: d.id, chat, draft: d.spec, busy: false, installedId: inst ? inst.id : null };
+  return { id: d.id, chat, draft: d.spec, installedId: inst ? inst.id : null };
 }
 
 // iOS Safari keeps a Home Screen web app's storage separate from Safari's, and
@@ -473,27 +475,17 @@ function privacyNote() {
 
 const WELCOME = 'Describe the interface you want. I\'ll write a spec for it, then you choose which of your tables it can use.';
 
-function msgActions(m, i, chat) {
-  const v = state.view;
-  const lastUser = chat.map((x) => x.role).lastIndexOf('user');
-  const btn = (act, icon, label, text = '') => `<button class="act" type="button" data-act="${act}" data-i="${i}" data-keepfocus aria-label="${label}">${icon}${text ? `<span>${text}</span>` : ''}</button>`;
-  const copy = btn('copy', ICON.copy, 'Copy message');
-  if (m.role === 'user') return `<div class="msg-actions">${i === lastUser && !v.busy ? btn('edit-last', ICON.edit, 'Edit message', 'Edit') : ''}${copy}</div>`;
-  const retry = m.error && i === chat.length - 1 && !v.busy ? btn('retry', ICON.retry, 'Try again', 'Try again') : '';
-  return `<div class="msg-actions">${copy}${retry}</div>`;
-}
-
 const STAGES = {
   thinking: 'Thinking\u2026', planning: 'Planning your app\u2026', writing: 'Writing a reply\u2026',
   building: 'Designing screens\u2026', checking: 'Checking quality\u2026', fixing: 'Fixing a few things\u2026', rechecking: 'Double-checking this change\u2026',
 };
-const statusLine = (v) => `<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${esc(STAGES[v.stage] || STAGES.thinking)}</span></div></div>`;
+const statusLine = (c) => `<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${esc(STAGES[c.stage] || STAGES.thinking)}</span></div></div>`;
 // Update the label in place: a full render would drop the composer's focus.
-function setStage(v, stage) {
-  if (v.stage === stage) return;
-  v.stage = stage;
+function setStage(c, stage) {
+  if (c.stage === stage) return;
+  c.stage = stage;
   const el = $app.querySelector('.status .label');
-  if (el && state.view === v && v.busy) el.textContent = STAGES[stage] || STAGES.thinking;
+  if (el && state.agent === c && c.busy && c.running === 'build') el.textContent = STAGES[stage] || STAGES.thinking;
 }
 
 function planBlock(m, i) {
@@ -502,36 +494,70 @@ function planBlock(m, i) {
   return `<details class="plan" data-plan="${esc(key)}" ${state.plans.has(key) ? 'open' : ''}><summary>How I thought about this</summary><div class="plan-body">${esc(m.brief)}</div></details>`;
 }
 
-// Lines of what an agent edit changed, with Undo on the most recent applied change only.
-function changesCard(m, i, chat, cur) {
+// Lines of what an agent edit changed, with Undo on the most recent applied change to that app only.
+function changesCard(m, i, c) {
   if (!m.changes || !m.changes.length) return '';
-  const latest = chat.reduce((acc, x, k) => (x.changes && x.changes.length ? k : acc), -1);
-  const active = cur != null && i === latest && m.version === cur && cur > 1;
-  return `<div class="changes"><div class="changes-head"><b>What changed</b>${active ? '<button class="link" type="button" data-act="undo" data-keepfocus>Undo</button>' : `<span>Version ${esc(String(m.version || ''))}</span>`}</div>
-    <ul>${m.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>${m.model ? `<p class="changes-model">${esc(m.redone ? `Redone with ${m.model} after a check` : `Made with ${m.model}`)}</p>` : ''}</div>`;
+  const cur = versions(m.ifaceId).length;
+  const latest = c.items.reduce((acc, x, k) => (x.role === 'build' && x.ifaceId === m.ifaceId && x.changes && x.changes.length ? k : acc), -1);
+  const active = i === latest && m.version === cur && cur > 1;
+  return `<div class="changes"><div class="changes-head"><b>What changed</b>${active ? `<button class="link" type="button" data-act="build-undo" data-i="${i}" data-keepfocus>Undo</button>` : `<span>Version ${esc(String(m.version || ''))}</span>`}</div>
+    <ul>${m.changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${m.model ? `<p class="changes-model">${esc(m.redone ? `Redone with ${m.model} after a check` : `Made with ${m.model}`)}</p>` : ''}</div>`;
 }
 
-function nextChips(m, i, chat) {
-  if (state.view.busy || i !== chat.length - 1 || m.role !== 'agent' || !(m.suggestions || []).length) return '';
-  return `<div class="next-chips">${m.suggestions.map((c) => `<button class="chip" type="button" data-act="chip" data-text="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
+// Follow-up ideas under the latest build card; one tap sends it to the same builder target.
+function nextChips(m, i, c) {
+  if (c.busy || i !== c.items.length - 1 || !(m.suggestions || []).length) return '';
+  return `<div class="next-chips">${m.suggestions.map((t) => `<button class="chip" type="button" data-act="chip" data-i="${i}" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
 }
 
-function bubbles(chat, cur) {
-  return chat.map((m, i) => `<div class="msg ${m.role === 'user' ? 'me' : 'them'}"><div class="bubble">${esc(m.text)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>
-    ${msgActions(m, i, chat)}${m.role === 'agent' ? planBlock(m, i) + changesCard(m, i, chat, cur) : ''}${m.draft ? draftCard(state.view) : ''}${nextChips(m, i, chat)}</div>`).join('') +
-    (state.view.stopped && !state.view.busy ? '<p class="stopped">Stopped.</p>' : '');
+// The small buttons under a message: Edit (the last one you wrote), Copy, and Try again on a failed build.
+function itemActions(m, i, c) {
+  const btn = (act, icon, label, text = '') => `<button class="act" type="button" data-act="${act}" data-i="${i}" data-keepfocus aria-label="${label}">${icon}${text ? `<span>${text}</span>` : ''}</button>`;
+  const copy = btn('copy', ICON.copy, 'Copy message');
+  if (m.role === 'user') {
+    const lastUser = c.items.map((x) => x.role).lastIndexOf('user');
+    return `<div class="msg-actions">${i === lastUser && !c.busy ? btn('edit-last', ICON.edit, 'Edit message', 'Edit') : ''}${copy}</div>`;
+  }
+  const retry = m.error && m.retry && i === c.items.length - 1 && !c.busy ? btn('build-retry', ICON.retry, 'Try again', 'Try again') : '';
+  return `<div class="msg-actions">${copy}${retry}</div>`;
 }
 
-function draftCard(v) {
-  const spec = v.draft;
+// One builder result in the chat: the reply, the plan (collapsed), the preview of the new app or what changed in the
+// edited one (with Undo and the model note), and follow-up ideas. The same pieces the New interface screen and the
+// Edit with agent sheet had, now inside the one chat.
+function buildItem(m, i, c) {
+  const b = c.build;
+  const showDraft = m.kind === 'new' && m.draft && b && b.id === m.draftId && b.draft;
+  const open = m.kind === 'edit' && m.ifaceId && getIface(m.ifaceId) && !(state.view && state.view.type === 'iface' && state.view.id === m.ifaceId)
+    ? `<div class="build-open"><button class="btn small" type="button" data-act="build-open" data-id="${esc(m.ifaceId)}">Open ${esc(getIface(m.ifaceId).spec.name)}</button></div>` : '';
+  return `<div class="msg them build-msg"><div class="bubble">${esc(m.text)}${m.tag ? `<span class="tag">${esc(m.tag)}</span>` : ''}</div>
+    ${itemActions(m, i, c)}${planBlock(m, i)}${changesCard(m, i, c)}${showDraft ? draftCard(b) : ''}${open}${nextChips(m, i, c)}</div>`;
+}
+
+// The preview card of the app being built. Saving is on the pinned bar at the top of the chat.
+function draftCard(b) {
+  const spec = b.draft;
   if (!spec) return '';
-  const inst = v.installedId ? getIface(v.installedId) : null;
-  const action = inst ? `<button class="btn primary wide" data-act="open" data-id="${esc(inst.id)}">Open ${esc(inst.spec.name)}</button>`
-    : '<button class="btn primary wide" data-act="draft-bind">Choose data & install</button>';
+  const inst = b.installedId ? getIface(b.installedId) : null;
+  const action = inst ? `<button class="btn primary wide" data-act="build-open" data-id="${esc(inst.id)}">Open ${esc(inst.spec.name)}</button>`
+    : '<button class="btn wide" data-act="preview">Preview</button>';
   return `<div class="card draft">
     <div class="row">${appIcon(spec)}<span class="item-main"><span class="item-title">${esc(spec.name)}</span><span class="item-sub">${esc(spec.description || '')}</span><span class="item-needs">${esc(needsLine(spec))}</span></span></div>
     ${action}
   </div>`;
+}
+
+// The unsaved draft, pinned at the top of the chat until it is saved or discarded. It survives asking other things and a reload.
+function pinnedDraft(c) {
+  const pin = draftPin(c.build);
+  if (!pin) return '';
+  const icon = pin.icon ? `<span class="app-icon" aria-hidden="true">${esc(pin.icon)}</span>` : '';
+  if (c.confirmDiscard) {
+    return `<div class="pin-draft" role="group" aria-label="Unsaved draft"><span class="pin-main"><b>Discard ${esc(pin.name)}?</b><span>The draft is deleted. Your data and your apps are not touched.</span></span>
+      <span class="pin-actions"><button class="btn small" type="button" data-act="draft-discard-no">Keep it</button><button class="btn small danger" type="button" data-act="draft-discard-yes">Discard</button></span></div>`;
+  }
+  return `<div class="pin-draft" role="group" aria-label="Unsaved draft">${icon}<span class="pin-main"><b>${esc(pin.name)}</b><span>Unsaved draft${c.mode !== 'build' ? ' · <button class="link" type="button" data-act="mode-build">Keep refining</button>' : ''}</span></span>
+    <span class="pin-actions"><button class="btn small" type="button" data-act="preview">Preview</button><button class="btn small primary" type="button" data-act="draft-bind" ${c.busy ? 'disabled' : ''}>Save</button><button class="btn small" type="button" data-act="draft-discard" ${c.busy ? 'disabled' : ''}>Discard</button></span></div>`;
 }
 
 // Which model the next message uses. With your own key: any of MODELS, for everything. Free building: Sonnet builds new
@@ -574,18 +600,6 @@ const startersHtml = () => {
   const cards = STARTERS.map((s, i) => ({ s, i })).filter(({ s }) => live || s.quick);
   return `<div class="starters" role="group" aria-label="Ideas to start from">${cards.map(({ s, i }) => `<button class="starter" type="button" data-act="starter" data-i="${i}"><span class="starter-icon" aria-hidden="true">${s.icon}</span><b>${esc(s.title)}</b><span>${esc(s.prompt)}</span></button>`).join('')}</div>`;
 };
-
-function newScreen() {
-  const v = state.view;
-  return `<div class="navbar"><button class="nav-back" data-act="back">${ICON.back}Home</button><span class="nav-title">New interface</span><span class="nav-spacer"></span></div>
-  <main class="scroll chat">
-    ${privacyNote()}
-    <div class="msg them"><div class="bubble">${esc(WELCOME)}</div><div class="msg-actions"><button class="act" type="button" data-act="copy" data-i="w" data-keepfocus aria-label="Copy message">${ICON.copy}</button></div></div>
-    ${v.chat.length ? '' : startersHtml()}
-    ${bubbles(v.chat)}${v.busy ? statusLine(v) : ''}
-  </main>
-  ${composer('new', v.draft || getKey() ? [] : SCRIPTED_NEW.map((s) => s.prompt).filter((p) => v.chat.length || !STARTERS.some((x) => x.quick === p)), 'Describe an interface…', v.busy)}`;
-}
 
 // The open interface's screen stack, reset to home when its top screen no longer exists
 // (after an agent edit, undo or restore).
@@ -805,23 +819,31 @@ function drawerSheet(s) {
     <p class="drawer-note">${bound ? `Bound to ${bound}. ` : ''}Deleting this interface keeps the data.</p>`;
 }
 
-// ---------- the agent chat (0.7.0): the sheet the floating agent button opens ----------
-// Own key: a live chat with tools (js/chat.js, js/tools.js). No key: scripted replies only (decision D4).
-// The chat lives in memory: "Always allow" resets on New chat, on close and on reload.
+// ---------- the agent chat (0.7.0, one agent for everything since the unified agent): the one chat sheet ----------
+// The agent button, the New interface tile and Edit with agent all open it (docs/unified-agent.md). Modes: 'any' (ready
+// for anything: questions go to the chat model, which can hand a build or edit to the builder), 'build' (the tile: every
+// message builds or refines the draft) and 'edit' (Edit with agent: every message changes that app).
+// Own key: a live chat with tools (js/chat.js, js/tools.js). Free: summaries, hand-offs and compare over the free server
+// (js/free-chat.js). No key and no free AI: scripted replies only (decision D4).
+// The chat lives in memory: "Always allow" resets on New chat, on close and on reload. The unsaved draft does not: it is
+// kept in _ob_drafts and pinned at the top of the chat.
 const CATALOG_KEYS = new Set(CATALOG.map((c) => c.key));
 // Tables fed by connectors are never read by the chat. There are no connectors yet, so the list is empty.
 const CONNECTOR_TABLES = [];
 // Free summary-only chat (0.7.2): no key, free AI on, and the server has not turned it down this session.
 let freeChatDown = false;
 const freeChatOn = () => chatPath({ key: getKey(), serverOn: serverAvailable(), down: freeChatDown }) === 'free';
-const newAgentChat = () => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, items: [], api: [], freeApi: [], busy: false, ctl: null, always: false, inPlay: new Set(), showTools: false, stream: '', handoff: null });
+const newAgentChat = (o = {}) => ({ id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, items: [], api: [], freeApi: [], busy: false, ctl: null, always: false, inPlay: new Set(), showTools: false, stream: '', handoff: null,
+  mode: 'any', scope: null, build: null, running: null, stage: 'thinking', confirmDiscard: false, pendingBuild: null, seeded: new Set(), ...o });
 state.agent = newAgentChat();
 const consentWaiters = new Map(); // consent card id -> resolve(allowed)
 let consentSeq = 0;
 
 function agentItem(m, i) {
-  if (m.role === 'user') return `<div class="msg me"><div class="bubble">${esc(m.text)}</div></div>`;
-  if (m.role === 'agent') return `<div class="msg them"><div class="bubble">${esc(m.text)}</div></div>`;
+  const c = state.agent;
+  if (m.role === 'user') return `<div class="msg me"><div class="bubble">${esc(m.text)}</div>${itemActions(m, i, c)}</div>`;
+  if (m.role === 'agent') return `<div class="msg them"><div class="bubble">${esc(m.text)}</div>${itemActions(m, i, c)}</div>`;
+  if (m.role === 'build') return buildItem(m, i, c);
   if (m.role === 'note') return `<p class="stopped">${esc(m.text)}</p>`;
   if (m.role === 'own-key') return `<div class="msg them"><div class="bubble agent-own-key">${ICON.lock}<span>${esc(m.text)}</span></div><div class="msg-actions"><button class="act" type="button" data-act="key"><span>Add your key</span></button></div></div>`;
   if (m.role === 'error') {
@@ -833,14 +855,17 @@ function agentItem(m, i) {
   if (m.role === 'consent') {
     const pending = m.status === 'pending';
     const params = m.params && m.params.length ? `<dl class="cc-params">${m.params.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd></div>`).join('')}</dl>` : '';
-    const status = m.status === 'allowed' ? 'Allowed' : m.status === 'denied' ? 'Denied' : m.status === 'auto' ? 'Allowed (always allow is on)' : '';
+    const status = m.chosen ? m.chosen : m.status === 'allowed' ? 'Allowed' : m.status === 'denied' ? 'Denied' : m.status === 'auto' ? 'Allowed (always allow is on)' : '';
+    const buttons = m.choices
+      ? m.choices.map((ch) => `<button class="btn ${ch.primary ? 'primary' : ''}" type="button" data-act="consent-choice" data-id="${m.id}" data-choice="${esc(ch.id)}">${esc(ch.label)}</button>`).join('')
+      : `<button class="btn" type="button" data-act="consent-deny" data-id="${m.id}">Deny</button><button class="btn primary" type="button" data-act="consent-allow" data-id="${m.id}">${esc(m.allowLabel || 'Allow')}</button>`;
     return `<section class="consent-card ${m.kind === 'delete' ? 'danger' : ''}" role="group" aria-labelledby="cc-${m.id}-h">
       <p class="cap cc-where">${esc(m.where)}</p>
       <h3 class="cc-title" id="cc-${m.id}-h">${esc(m.title)}</h3>
       ${params}
       ${m.lines && m.lines.length ? `<ul class="cc-lines">${m.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
       ${m.always ? '<p class="cc-note">Asked even with Always allow: deletes, linked rows, changes to many rows and builds always ask.</p>' : ''}
-      ${pending ? `<div class="cc-actions"><button class="btn" type="button" data-act="consent-deny" data-id="${m.id}">Deny</button><button class="btn primary" type="button" data-act="consent-allow" data-id="${m.id}">${esc(m.allowLabel || 'Allow')}</button></div>` : `<p class="cc-status">${esc(status)}</p>`}
+      ${pending ? `<div class="cc-actions">${buttons}</div>` : `<p class="cc-status">${esc(status)}</p>`}
     </section>`;
   }
   return '';
@@ -860,28 +885,49 @@ function agentChatSheet() {
   const c = state.agent;
   const live = !!getKey();
   const free = !live && freeChatOn();
-  const empty = c.items.length ? '' : `<p class="agent-empty">${live ? 'Ask about your data, log something, or describe an interface to build. I ask before I read rows or change anything.' : free ? 'Ask about your interfaces and how much is in them. I ask before I work anything out.' : esc(NO_KEY_LINE)}</p>`;
-  const chips = live || free || c.busy ? [] : SCRIPTED_CHAT;
+  const scopeIface = c.mode === 'edit' && c.scope ? getIface(c.scope) : null;
+  const here = onScreenId() ? getIface(onScreenId()) : null;
+  const pin = draftPin(c.build);
+  const builder = c.mode === 'build' || !!scopeIface;
+  const line = sceneLine({ mode: scopeIface || c.mode !== 'edit' ? c.mode : 'any', scopeName: scopeIface && scopeIface.spec.name, onScreenName: here && here.spec.name, pin });
+  const lead = builder
+    ? `${privacyNote()}${c.mode === 'build' && !pin && !c.items.some((x) => x.role === 'build') ? `<div class="msg them"><div class="bubble">${esc(WELCOME)}</div><div class="msg-actions"><button class="act" type="button" data-act="copy" data-i="w" data-keepfocus aria-label="Copy message">${ICON.copy}</button></div></div>${c.build && c.build.chat.length ? '' : startersHtml()}` : ''}`
+    : c.items.length ? '' : `<p class="agent-empty">${live ? 'Ask about your data, log something, or describe an interface to build. I ask before I read rows or change anything.' : free ? 'Ask about your interfaces and how much is in them, compare two of them over time, or describe an interface to build. I ask before I work anything out.' : esc(NO_KEY_LINE)}</p>`;
+  let chips = [];
+  let placeholder;
+  if (c.mode === 'build') {
+    if (!pin && !live && !c.busy) chips = SCRIPTED_NEW.map((x) => x.prompt).filter((x) => (c.build && c.build.chat.length) || !STARTERS.some((y) => y.quick === x));
+    placeholder = pin ? 'Refine it, or describe a change…' : 'Describe an interface…';
+  } else if (scopeIface) {
+    if (!live && !c.busy) chips = scriptedSuggestions(scopeIface.spec);
+    placeholder = 'Ask about it or request a change…';
+  } else {
+    chips = live || free || c.busy ? [] : SCRIPTED_CHAT;
+    placeholder = live ? 'Ask about your data…' : free ? 'Ask about your interfaces…' : 'Try an example below…';
+  }
+  const waiting = c.running !== 'build' ? `<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${c.waiting ? 'Waiting for you…' : 'Thinking…'}</span></div></div>` : statusLine(c);
   return `<div class="sheet-head agent-chat-head"><div><h2 id="agent-chat-h">Agent</h2><p>Your assistant for every interface.</p></div>
     <button class="icon-btn agent-new" type="button" data-act="agent-new" aria-label="New chat">${ICON.plus}</button>
     <button class="icon-btn agent-chat-close" data-act="close-sheet" aria-label="Close">${ICON.close}</button></div>
-    <div class="agent-bar">
+    <p class="agent-scene">${esc(line)}${builder ? ' <button class="link" type="button" data-act="mode-any">Ask a question instead</button>' : ''}</p>
+    ${pinnedDraft(c)}
+    ${builder ? '' : `<div class="agent-bar">
       <button class="glass-row always-row" role="switch" aria-checked="${c.always}" data-act="agent-always"><span class="glass-label"><span>Always allow for this chat</span><span class="hint">Reads and small changes. Resets when you close the chat.</span></span><span class="switch ${c.always ? 'on' : ''}" aria-hidden="true"><i></i></span></button>
       <button class="link agent-tools-btn" type="button" data-act="agent-tools" aria-expanded="${c.showTools}" aria-controls="agent-tools-list">Interface tools</button>
-    </div>
-    ${c.showTools ? agentToolsPanel() : ''}
-    ${free ? `<p class="privacy free-chat-note">${ICON.lock}<span>${esc(FREE_CHAT_LINE)}</span></p>` : ''}
-    <main class="scroll chat agent-log" aria-live="polite">${empty}${c.items.map(agentItem).join('')}${c.busy ? `${c.stream ? `<div class="msg them"><div class="bubble agent-stream">${esc(c.stream)}</div></div>` : ''}<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${c.waiting ? 'Waiting for you…' : 'Thinking…'}</span></div></div>` : ''}</main>
-    ${composer('agent', chips, live ? 'Ask about your data…' : free ? 'Ask about your interfaces…' : 'Try an example below…', c.busy, { picker: false })}`;
+    </div>`}
+    ${!builder && c.showTools ? agentToolsPanel() : ''}
+    ${free && !builder ? `<p class="privacy free-chat-note">${ICON.lock}<span>${esc(FREE_CHAT_LINE)}</span></p>` : ''}
+    <main class="scroll chat agent-log" aria-live="polite">${lead}${c.items.map(agentItem).join('')}${c.busy ? `${c.stream ? `<div class="msg them"><div class="bubble agent-stream">${esc(c.stream)}</div></div>` : ''}${waiting}` : ''}</main>
+    ${composer('agent', chips, placeholder, c.busy, { picker: builder })}`;
 }
 
 const agentSummaries = () => loadInterfaces().map((i) => interfaceSummary(i, { enabled: toolsEnabled(i, CATALOG_KEYS), excluded: CONNECTOR_TABLES }));
 // Free chat: the structured summary (names, columns, counts, summary tool names); never row values.
 const freeSummaries = () => loadInterfaces().map((i) => {
   const on = toolsEnabled(i, CATALOG_KEYS);
-  return freeSummary(interfaceSummary(i, { enabled: on, excluded: CONNECTOR_TABLES }), on ? availableTools(i, { excluded: CONNECTOR_TABLES }) : []);
+  return freeSummary(interfaceSummary(i, { enabled: on, excluded: CONNECTOR_TABLES }), on ? availableTools(i, { excluded: CONNECTOR_TABLES }) : [], { onScreen: i.id === onScreenId() });
 });
-const onScreenId = () => (state.view && state.view.type === 'iface' ? state.view.id : null);
+function onScreenId() { return state.view && state.view.type === 'iface' ? state.view.id : null; }
 
 // Tool definitions for one step: built-ins, then the interface on screen, then the ones the model loaded with
 // list_tools; on Home, every interface whose tools are on (up to MAX_TOOLS_PER_TURN in all).
@@ -915,13 +961,16 @@ function askConsent(c, card) {
   c.items.push({ ...card, role: 'consent', id, status: 'pending' });
   c.waiting = id;
   forceBottom = true;
-  agentFocus = `[data-act="consent-allow"][data-id="${id}"]`;
+  agentFocus = `[data-act="${card.choices ? 'consent-choice' : 'consent-allow'}"][data-id="${id}"]`;
   render();
-  return new Promise((resolve) => consentWaiters.set(id, (ok) => {
+  // Resolves true or false for Allow and Deny, or the id of the choice for a card with `choices` (false when it is dismissed).
+  return new Promise((resolve) => consentWaiters.set(id, (v) => {
     const it = c.items.find((x) => x.role === 'consent' && x.id === id);
-    if (it) it.status = ok ? 'allowed' : 'denied';
+    if (it) {
+      if (typeof v === 'string') { it.status = v === 'cancel' ? 'denied' : 'allowed'; it.chosen = (card.choices.find((x) => x.id === v) || {}).label || ''; } else it.status = v ? 'allowed' : 'denied';
+    }
     if (c.waiting === id) c.waiting = null;
-    resolve(ok);
+    resolve(v);
   }));
 }
 function denyAllConsents() {
@@ -946,8 +995,8 @@ async function agentCall(c, name, input, free = false) {
     return { content: JSON.stringify({ interface: i.id, tools: ts.map((t) => ({ name: t.qualified, description: t.description })) }) };
   }
   if (name === 'onebase__compare') {
-    // "Ask your life": aggregates over two interfaces, one consent card. Own key only (free chat never offers it).
-    if (free) { ownKeyNote(c); return { content: 'Needs the person\'s own key: free chat gets summaries only.', isError: true }; }
+    // "Ask your life": aggregates over two interfaces, one consent card. On the free path the result is totals and a
+    // correlation only, shaped and size-capped for the free server (supabase/functions/_shared/chat.js).
     const eligible = all.filter((i) => toolsEnabled(i, CATALOG_KEYS));
     let pv;
     try { pv = previewCompare(input, eligible, { excluded: CONNECTOR_TABLES }); } catch (e) { pv = { error: e.message }; }
@@ -966,7 +1015,7 @@ async function agentCall(c, name, input, free = false) {
       const text = `Compared ${pv.plan.a.name} with ${pv.plan.b.name} by ${pv.plan.bucket}`;
       c.items.push({ role: 'action', text, undo: null, logId: null });
       render();
-      return { content: JSON.stringify(out), summary: text };
+      return { content: JSON.stringify(free ? fitCompareForFree(out) : out), summary: text };
     } catch (e) {
       logIt('failed');
       c.items.push({ role: 'error', text: `compare failed: ${e.message}` });
@@ -975,25 +1024,32 @@ async function agentCall(c, name, input, free = false) {
     }
   }
   if (free && name === 'onebase__needs_own_key') { ownKeyNote(c); return { content: JSON.stringify({ shown: true }) }; }
-  if (free && (name === 'onebase__build_interface' || name === 'onebase__edit_interface')) return { content: 'Building is not available in free chat. Use New interface.', isError: true };
   if (name === 'onebase__build_interface' || name === 'onebase__edit_interface') {
-    const edit = name === 'onebase__edit_interface';
-    const request = String(input.request || '').trim().slice(0, 500);
-    const i = edit ? all.find((x) => x.id === input.interface) : null;
-    if (!request) return { content: 'request is required.', isError: true };
-    if (edit && !i) return { content: 'No installed interface has that id.', isError: true };
+    // The chat model never writes a spec: it hands the request over, the person confirms, and the builder (a different
+    // model call that gets only the request and the current spec, never this chat) does the work in this same chat.
+    const r = resolveHandoff({ tool: name, input, ifaceIds: all.map((x) => x.id), build: c.build });
+    if (!r.ok) return { content: r.error, isError: true };
+    const i = r.kind === 'edit' ? all.find((x) => x.id === r.iface) : null;
     flushStream(c);
-    const ok = await askConsent(c, {
-      kind: 'build', where: edit ? i.spec.name : 'New interface', always: true,
-      title: edit ? `Change ${i.spec.name} with the builder?` : 'Build a new interface with the builder?',
-      params: [['request', request]],
-      lines: [edit ? 'Uses Sonnet with your key, about 2 to 9 cents.' : 'Uses Sonnet with your key, about 7 to 16 cents.', 'You review it and can undo.'],
-      allowLabel: edit ? 'Open the builder' : 'Build it',
-    });
-    logAction({ chat: c.id, iface: i ? i.id : null, tool: name, op: edit ? 'edit' : 'build', params: { request }, status: ok ? 'handed-off' : 'denied' });
-    if (!ok) return { content: 'The person said no to building this.', isError: true };
-    c.handoff = { kind: edit ? 'edit' : 'build', request, iface: i ? i.id : null };
-    return { content: 'Handed to the builder. The person continues there.', handoff: true };
+    const cost = free
+      ? [r.kind === 'edit' ? 'Uses free AI: Haiku first, and Sonnet re-checks the change if it looks off.' : 'Uses free AI: Sonnet builds new apps. It counts toward this month\'s free builds.']
+      : [r.kind === 'edit' ? 'Uses Sonnet with your key, about 2 to 9 cents.' : 'Uses Sonnet with your key, about 7 to 16 cents.'];
+    const card = {
+      kind: 'build', where: i ? i.spec.name : 'New interface', always: true, params: [['request', r.request]], lines: [...cost, 'You review it and can undo.'],
+      title: i ? `Change ${i.spec.name} with the builder?` : 'Build a new interface with the builder?', allowLabel: i ? 'Open the builder' : 'Build it',
+    };
+    let plan;
+    if (r.pin) {
+      // An unsaved draft is pinned: save it first, or replace it (it stays in Recent chats).
+      const answer = await askConsent(c, { ...card, title: `You have an unsaved draft: ${r.pin.name}`, lines: ['Save it first, or replace it with the new app. A replaced draft stays in Recent chats.', ...card.lines],
+        choices: DRAFT_CHOICES.map((ch) => ({ ...ch, primary: ch.id === 'save' })) });
+      plan = applyDraftChoice(answer || 'cancel', r.request);
+    } else plan = (await askConsent(c, card)) ? { action: 'build', request: r.request } : { action: 'none' };
+    if (state.agent !== c) plan = { action: 'none' };
+    logAction({ chat: c.id, iface: i ? i.id : null, tool: name, op: i ? 'edit' : 'build', params: { request: r.request }, status: plan.action === 'none' ? 'denied' : 'handed-off' });
+    if (plan.action === 'none') return { content: 'The person said no to building this.', isError: true };
+    c.handoff = { kind: r.kind, request: r.request, iface: r.iface || null, saveFirst: plan.action === 'save-first' };
+    return { content: JSON.stringify({ status: plan.action === 'save-first' ? 'asked_person' : 'handed_off' }), handoff: true };
   }
   const sp = splitName(name);
   const iface = sp && all.find((x) => x.id === sp.iface);
@@ -1041,6 +1097,11 @@ async function agentCall(c, name, input, free = false) {
 async function sendAgent(text) {
   const c = state.agent;
   if (c.busy) return;
+  // Where the message goes: the builder (build and edit mode) or the chat model (ready for anything).
+  const route = routeMessage({ mode: c.mode, scope: c.scope });
+  if (route.target === 'builder') {
+    if (route.kind === 'edit' && !getIface(route.iface)) { c.mode = 'any'; c.scope = null; } else { await runBuilder(c, { kind: route.kind, text, iface: route.iface }); return; }
+  }
   c.items.push({ role: 'user', text });
   forceBottom = true;
   let free = freeChatOn();
@@ -1106,37 +1167,108 @@ async function sendAgent(text) {
   }
   const h = c.handoff;
   c.handoff = null;
-  if (h && out && out.stopped === 'handoff') { startHandoff(h); return; }
+  if (h && out && out.stopped === 'handoff') { await runHandoff(c, h); return; }
   forceBottom = true;
   render();
 }
 
-// Build or edit through chat: the existing builder pipeline, unchanged (plan, validate, lint, one repair, preview
-// with Keep / Undo). The chat model never writes a spec.
-function startHandoff(h) {
-  state.sheet = null;
-  if (h.kind === 'build') {
-    state.drafts.new = '';
-    state.view = { type: 'new', id: newDraftId(), chat: [], draft: null, busy: false, installedId: null };
-    sendNew(h.request);
-    return;
+// The saved builder transcript of a draft as chat items (a failed last exchange gets its Try again).
+function itemsFromBuild(b) {
+  const items = itemsFromBuilderChat(b.chat, { draftId: b.id });
+  const last = items[items.length - 1];
+  if (last && last.role === 'build' && last.error) {
+    const u = [...items].reverse().find((x) => x.role === 'user');
+    if (u) last.retry = { kind: 'new', text: u.text, fresh: false };
   }
-  const saved = ui.stacks[h.iface];
-  state.view = { type: 'iface', id: h.iface, stack: Array.isArray(saved) ? [...saved] : undefined, stopped: false };
-  state.sheet = { kind: 'agent', id: h.iface, fresh: true };
-  sendIface(h.request);
+  return items;
 }
 
-function agentSheet(s) {
-  const v = state.view;
-  const iface = getIface(s.id);
-  const vs = versions(iface.id);
-  const last = vs[vs.length - 1];
-  return `<div class="agent-top"><div class="grabber"></div><button class="icon-btn agent-close" data-act="close-sheet" aria-label="Close">${ICON.close}</button></div>
-  <div class="version-bar"><span class="v-text"><b>Version ${vs.length}</b> · ${esc(last ? last.note : '')}</span>
-    <button class="link" data-act="undo" ${vs.length < 2 ? 'disabled' : ''}>Undo</button><button class="link" data-act="history">History</button></div>
-  <main class="scroll chat">${privacyNote()}${bubbles(iface.chat, vs.length)}${v.busy ? statusLine(v) : ''}</main>
-  ${composer(s.id, getKey() ? [] : scriptedSuggestions(iface.spec), 'Ask about it or request a change…', v.busy)}`;
+// Opens the one chat sheet by the door the person used (see entryMode in js/unified.js).
+function openChat(entry, { ifaceId = null, draft = null } = {}) {
+  if (state.block) return;
+  let c = state.agent;
+  const em = entryMode(entry, { ifaceId });
+  if (entry === 'draft' && draft && !(c.build && c.build.id === draft.id)) {
+    // A saved New interface chat opens as a chat of its own, with its draft pinned.
+    if (c.ctl) c.ctl.abort();
+    denyAllConsents();
+    const b = buildFromDraft(draft);
+    c = state.agent = newAgentChat({ build: b, items: itemsFromBuild(b) });
+  }
+  c.mode = em.mode;
+  c.scope = em.scope;
+  c.confirmDiscard = false;
+  // The tile starts a new app; an unsaved draft is kept and refined instead.
+  if (entry === 'tile' && !c.busy && !draftPin(c.build)) c.build = null;
+  // Edit with agent shows what was changed in that app before (kept with the app since the edit chat was its own sheet).
+  if (entry === 'edit' && ifaceId && !c.seeded.has(ifaceId)) {
+    c.seeded.add(ifaceId);
+    const i = getIface(ifaceId);
+    const past = i ? itemsFromBuilderChat(i.chat, { ifaceId }) : [];
+    if (past.length) c.items.push({ role: 'note', text: `Earlier in ${i.spec.name}` }, ...past);
+  }
+  state.sheet = { kind: 'agent-chat', fresh: true, focusIn: true };
+  forceBottom = true;
+  render();
+}
+
+// ---------- preview of a draft, full screen ----------
+// The draft is drawn by the same renderer as an installed app, over empty stand-in tables (_ob_pv_*, hidden like the other
+// _ob_ tables and dropped on close and on every start), so nothing of the person's data is read or written. It is not
+// interactive: it is a look at the app. Save is on the bar.
+function openPreview() {
+  const c = state.agent;
+  const b = c.build;
+  if (!b || !b.draft) return;
+  if (!isWritable()) { toast('OneBase is open in another tab'); return; }
+  try {
+    dropPreviewTables();
+    const bindings = {};
+    (b.draft.needs || []).forEach((need, n) => {
+      const name = `_ob_pv_${n}`;
+      createPreviewTable(name, need.columns);
+      bindings[need.slot] = { table: name, access: need.access, columns: Object.fromEntries(need.columns.map((col) => [col.key, col.key])) };
+    });
+    state.preview = { spec: clone(b.draft), bindings, screen: homeScreenId(b.draft), returnChat: !!(state.sheet && state.sheet.kind === 'agent-chat') };
+  } catch (e) { console.error(e); toast('Couldn\'t draw a preview'); return; }
+  state.sheet = null;
+  render();
+}
+function closePreview() {
+  const p = state.preview;
+  if (!p) return;
+  state.preview = null;
+  try { dropPreviewTables(); } catch (e) { console.error(e); }
+  if (p.returnChat) state.sheet = { kind: 'agent-chat', fresh: false };
+  render();
+}
+function previewHtml() {
+  const p = state.preview;
+  if (!p) return '';
+  const spec = p.spec;
+  let body;
+  try {
+    const parts = renderScreenParts({ id: '__preview', spec, bindings: p.bindings }, p.screen, {});
+    body = parts.main + (parts.dock || '');
+  } catch (e) { console.error(e); body = '<p class="hint center">Couldn\'t draw this screen.</p>'; }
+  const screens = screensOf(spec);
+  const chips = screens.length > 1 ? `<div class="pv-screens" role="group" aria-label="Screens">${screens.map((sc) => `<button class="chip ${sc.id === p.screen ? 'on' : ''}" type="button" data-act="preview-screen" data-screen="${esc(sc.id)}" aria-pressed="${sc.id === p.screen}">${esc(sc.title || sc.id)}</button>`).join('')}</div>` : '';
+  return `<div class="preview-full" role="dialog" aria-modal="true" aria-label="Preview of ${esc(spec.name)}">
+    <div class="pv-bar"><button class="nav-back" type="button" data-act="preview-close">${ICON.back}Back</button><span class="pv-title">${esc(spec.name)}</span><button class="btn small primary" type="button" data-act="preview-save">Save</button></div>
+    <p class="pv-note">A look at the app with no data in it. Nothing here is saved.</p>${chips}
+    <main class="scroll pv-body" inert>${body}</main></div>`;
+}
+
+// A hand-off the person confirmed: the builder works in this same chat, with the request and nothing else of the chat.
+async function runHandoff(c, h) {
+  if (state.agent !== c) return;
+  if (h.kind === 'new') {
+    // "Save it first": the draft goes through the install sheet, and the new request is built once it is saved.
+    if (h.saveFirst) { c.pendingBuild = { request: h.request }; actions['draft-bind'](); return; }
+    await runBuilder(c, { kind: 'new', text: h.request, fresh: true, pushUser: false });
+    return;
+  }
+  await runBuilder(c, { kind: 'edit', text: h.request, iface: h.iface, pushUser: false, handoff: true });
 }
 
 // ---------- feedback ----------
@@ -1155,8 +1287,8 @@ state.fbDraft = { kind: 'bug', note: '', images: [] };
 function feedbackContext(prev) {
   const v = state.view;
   const ctx = {
-    tab: state.tab, screen: v ? (v.type === 'new' ? 'new' : null) : state.tab, interface: null, stack: null, spec: null, bindings: null,
-    agentOpen: !!(prev && prev.kind === 'agent'), errors: [...errorRing], online: navigator.onLine !== false, saveState: getSaveState().status,
+    tab: state.tab, screen: v ? null : state.tab, interface: null, stack: null, spec: null, bindings: null,
+    agentOpen: !!(prev && prev.kind === 'agent-chat'), errors: [...errorRing], online: navigator.onLine !== false, saveState: getSaveState().status,
     device: { userAgent: navigator.userAgent || '', viewport: `${window.innerWidth}x${window.innerHeight}`, standalone: isStandalone(), language: navigator.language || '' },
   };
   try {
@@ -1193,7 +1325,7 @@ function feedbackSheet(s) {
 function openFeedback() {
   const cur = state.sheet;
   if (state.block || (cur && (cur.kind === 'feedback' || cur.kind === 'restore'))) return;
-  state.sheet = { kind: 'feedback', fresh: true, focusNote: true, info: false, error: null, busy: false, ctx: feedbackContext(cur), returnTo: cur && cur.kind === 'agent' ? cur : null };
+  state.sheet = { kind: 'feedback', fresh: true, focusNote: true, info: false, error: null, busy: false, ctx: feedbackContext(cur), returnTo: cur && cur.kind === 'agent-chat' ? cur : null };
   render();
 }
 
@@ -1598,11 +1730,6 @@ function sheetHtml() {
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet agent-chat ${fresh}" role="dialog" aria-modal="true" aria-labelledby="agent-chat-h"><div class="grabber"></div>${agentChatSheet()}</div>`;
   }
-  if (s.kind === 'agent') {
-    const fresh = s.fresh ? 'enter' : '';
-    s.fresh = false;
-    return `<div class="scrim light ${fresh}" data-act="scrim"></div><div class="sheet tall ${fresh}" role="dialog" aria-label="Edit with agent">${agentSheet(s)}</div>`;
-  }
   const body = s.kind === 'bind' ? bindSheet(s) : s.kind === 'menu' ? menuSheet(s) : s.kind === 'uninstall' ? uninstallSheet(s)
     : s.kind === 'history' ? historySheet(s) : s.kind === 'key' ? keySheet() : s.kind === 'restore' ? restoreSheet(s) : s.kind === 'drafts' ? draftsSheet(s) : '';
   const fresh = s.fresh ? 'enter' : '';
@@ -1645,7 +1772,7 @@ function scrollChatBottom() {
   const sc = chatScroller();
   if (sc) { sc.scrollTop = sc.scrollHeight; updateToLatest(); }
 }
-const chatId = () => (state.sheet && state.sheet.kind === 'agent' ? state.sheet.id : state.sheet && state.sheet.kind === 'agent-chat' ? 'agent' : state.view && state.view.type === 'new' ? 'new' : null);
+const chatId = () => (state.sheet && state.sheet.kind === 'agent-chat' ? 'agent' : null);
 
 function render() {
   // The undo only lives while the interface it came from is open.
@@ -1684,10 +1811,9 @@ function render() {
   $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
   let body;
   if (v && v.type === 'iface') body = ifaceScreen();
-  else if (v && v.type === 'new') body = newScreen();
   else body = (state.tab === 'home' ? homeScreen() : state.tab === 'market' ? marketScreen() : dataScreen()) + tabbar();
   const immersive = !!(state.view && state.view.type === 'iface');
-  $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
+  $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + previewHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
   applyLook();
   if (state.sheet && state.sheet.kind === 'look') {
     const ls = $app.querySelector('.look-scroll');
@@ -1815,12 +1941,6 @@ function syncTimers() {
   tickTimers();
 }
 document.addEventListener('visibilitychange', () => { if (timerIv !== null) tickTimers(); });
-
-function currentChat() {
-  const v = state.view;
-  if (state.sheet && state.sheet.kind === 'agent') { const i = getIface(state.sheet.id); return i ? i.chat : []; }
-  return v && v.type === 'new' ? v.chat : [];
-}
 
 async function copyText(text) {
   let ok = false;
@@ -2118,10 +2238,11 @@ function importNewApp() {
   pendingImport = { parsed: s.parsed, source: s.source, viewId: null };
   const text = describeForBuilder(s.source.name, s.cols);
   state.sheet = null;
-  actions.new();
-  pendingImport.viewId = state.view.id;
-  state.drafts.new = '';
-  sendNew(text);
+  openChat('tile');
+  const c = state.agent;
+  c.build = newBuild();
+  pendingImport.viewId = c.build.id;
+  runBuilder(c, { kind: 'new', text });
 }
 
 function importConfirm() {
@@ -2370,87 +2491,116 @@ function startRequest(v) {
 const noteGaps = (out, name) => { if (out && out.gaps && out.gaps.length && isWritable()) Promise.resolve(recordGaps(out.gaps, name)).catch((e) => console.error(e)); };
 const extras = (out) => ({ ...(out.brief ? { brief: out.brief } : {}), ...(out.suggestions && out.suggestions.length ? { suggestions: out.suggestions } : {}) });
 
-async function sendNew(text) {
-  const v = state.view;
-  v.chat.push({ role: 'user', text });
-  const ctl = startRequest(v);
-  liveDrafts.set(v.id, v);
-  persistDraft(v);
-  render();
-  const out = await ask(text, v.chat.map(({ role, text: t }) => ({ role, text: t })), v.draft, () => scriptedNew(text), ctl.signal, (st) => setStage(v, st));
-  noteGaps(out, (out.spec && out.spec.name) || (v.draft && v.draft.name) || 'New interface');
-  if (liveDrafts.get(v.id) === v) liveDrafts.delete(v.id);
-  // Stopped: nothing is applied. Left the screen: the reply is still kept in the saved chat below.
-  if (ctl.signal.aborted) return;
-  v.busy = false;
-  v.chat.forEach((m) => { m.draft = false; });
-  const errs = out.spec ? validateSpec(out.spec) : [];
-  if (out.spec && !errs.length) {
-    v.draft = out.spec;
-    v.installedId = null;
-    v.chat.push({ role: 'agent', text: out.reply, draft: true, ...extras(out) });
+// A builder run inside the chat: a new app (or a refinement of the draft) or a change to an installed app. The builder
+// pipeline is unchanged (plan, validate, lint, one repair; free edits Haiku first with the Sonnet retry), it gets only the
+// request and the current draft or spec, and its result lands in the chat as a build card.
+//   kind 'new':  o.fresh starts a new draft (a hand-off); otherwise the open draft is refined.
+//   kind 'edit': o.iface is the app. o.handoff sends the request alone, without the app's earlier edit chat.
+async function runBuilder(c, o) {
+  if (c.busy) return;
+  const { kind, text } = o;
+  if (o.pushUser !== false) c.items.push({ role: 'user', text });
+  let b = null;
+  let iface = null;
+  let chat;
+  let current;
+  if (kind === 'new') {
+    if (o.fresh || !c.build) c.build = newBuild();
+    b = c.build;
+    b.chat.push({ role: 'user', text });
+    chat = builderMessages(b.chat);
+    current = b.draft;
   } else {
-    v.chat.push({ role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, draft: !!v.draft && !out.spec && false, ...(out.error || errs.length ? { error: true } : extras(out)) });
-    if (v.draft) v.chat[v.chat.length - 1].draft = true;
+    iface = getIface(o.iface);
+    if (!iface) { c.items.push({ role: 'error', text: 'That interface is gone.' }); render(); return; }
+    const full = [...iface.chat, { role: 'user', text }];
+    saveChat(iface.id, full);
+    chat = o.handoff ? [{ role: 'user', text }] : builderMessages(full);
+    current = iface.spec;
   }
-  persistDraft(v);
-  // Re-render when this chat is open, or when Home is showing (its Recent chats line changes).
-  if (state.view === v || (!state.view && !state.sheet && !state.block)) render();
-}
-
-async function sendIface(text) {
-  const v = state.view;
-  let iface = getIface(v.id);
-  const chat = [...iface.chat, { role: 'user', text }];
-  saveChat(iface.id, chat);
-  const ctl = startRequest(v);
+  const ctl = new AbortController();
+  c.ctl = ctl;
+  c.busy = true;
+  c.running = 'build';
+  c.stage = 'thinking';
+  c.stream = '';
+  forceBottom = true;
+  if (b) persistBuild(b);
   render();
-  const out = await ask(text, chat.map(({ role, text: t }) => ({ role, text: t })), iface.spec, () => scriptedEdit(text, iface.spec), ctl.signal, (st) => setStage(v, st));
-  noteGaps(out, iface ? iface.spec.name : 'Interface');
-  if (ctl.signal.aborted) return;
-  iface = getIface(v.id);
-  if (!iface) return;
-  v.busy = false;
-  const msg = { role: 'agent', text: out.reply };
-  if (out.error) msg.error = true; else Object.assign(msg, extras(out));
-  if (out.spec) {
-    const errs = validateSpec(out.spec);
-    if (errs.length) {
-      msg.text = `I couldn't apply that (${errs[0]})`;
-      msg.error = true;
-    } else if (JSON.stringify(out.spec) !== JSON.stringify(iface.spec)) {
-      const note = out.note || (text.length > 44 ? `${text.slice(0, 43)}…` : text);
-      const r = reconcile(out.spec, iface.bindings);
-      if (r.missing.length) {
-        msg.text = `${out.reply} This needs access it doesn't have yet, so I've asked you to approve it.`;
-        saveChat(iface.id, [...chat, msg]);
-        if (state.view === v) openBind(out.spec, { mode: 'respec', ifaceId: iface.id, bindings: iface.bindings, note });
-        return;
-      }
-      saveSpec(iface.id, out.spec, note);
-      saveBindings(iface.id, r.bindings);
-      msg.tag = `Applied as version ${versions(iface.id).length}`;
-      const changes = diffSpecs(iface.spec, out.spec);
-      if (changes.length) {
-        msg.changes = changes; msg.version = versions(iface.id).length;
-        // Which model made the change; shown muted under "What changed". Stored in the chat message only (no schema change).
-        if (out.model) { msg.model = out.model; if (out.redone) msg.redone = true; }
+  const out = await ask(text, chat, current, () => (kind === 'new' ? scriptedNew(text) : scriptedEdit(text, iface.spec)), ctl.signal, (st) => setStage(c, st));
+  noteGaps(out, kind === 'new' ? (out.spec && out.spec.name) || (b.draft && b.draft.name) || 'New interface' : iface.spec.name);
+  if (state.agent !== c) return; // New chat: the run was abandoned
+  c.busy = false;
+  c.running = null;
+  c.ctl = null;
+  // Stopped: nothing is applied.
+  if (ctl.signal.aborted) { c.items.push({ role: 'note', text: 'Stopped.' }); render(); return; }
+  if (kind === 'new') {
+    if (b.deleted) return;
+    b.chat.forEach((m) => { m.draft = false; });
+    c.items.forEach((x) => { if (x.role === 'build' && x.draftId === b.id) x.draft = false; });
+    const errs = out.spec ? validateSpec(out.spec) : [];
+    let msg;
+    if (out.spec && !errs.length) {
+      b.draft = out.spec;
+      b.installedId = null;
+      msg = { role: 'agent', text: out.reply, draft: true, ...extras(out) };
+    } else {
+      msg = { role: 'agent', text: errs.length ? `I couldn't build that (${errs[0]})` : out.reply, ...(out.error || errs.length ? { error: true } : extras(out)) };
+      if (b.draft) msg.draft = true;
+    }
+    b.chat.push(msg);
+    persistBuild(b);
+    c.items.push({ ...msg, role: 'build', kind: 'new', draftId: b.id, ...(msg.error ? { retry: { kind, text, fresh: !!o.fresh && b.chat.length <= 2 } } : {}) });
+  } else {
+    iface = getIface(o.iface);
+    if (!iface) { render(); return; }
+    const msg = { role: 'agent', text: out.reply };
+    if (out.error) msg.error = true; else Object.assign(msg, extras(out));
+    let openedBind = false;
+    if (out.spec) {
+      const errs = validateSpec(out.spec);
+      if (errs.length) {
+        msg.text = `I couldn't apply that (${errs[0]})`;
+        msg.error = true;
+      } else if (JSON.stringify(out.spec) !== JSON.stringify(iface.spec)) {
+        const note = out.note || (text.length > 44 ? `${text.slice(0, 43)}…` : text);
+        const r = reconcile(out.spec, iface.bindings);
+        if (r.missing.length) {
+          msg.text = `${out.reply} This needs access it doesn't have yet, so I've asked you to approve it.`;
+          openedBind = true;
+          openBind(out.spec, { mode: 'respec', ifaceId: iface.id, bindings: iface.bindings, note, returnChat: true });
+        } else {
+          saveSpec(iface.id, out.spec, note);
+          saveBindings(iface.id, r.bindings);
+          msg.tag = `Applied as version ${versions(iface.id).length}`;
+          const changes = diffSpecs(iface.spec, out.spec);
+          if (changes.length) {
+            msg.changes = changes; msg.version = versions(iface.id).length;
+            // Which model made the change; shown muted under "What changed". Stored in the chat message only (no schema change).
+            if (out.model) { msg.model = out.model; if (out.redone) msg.redone = true; }
+          }
+        }
       }
     }
+    saveChat(iface.id, [...getIface(iface.id).chat, msg]);
+    c.items.push({ ...msg, role: 'build', kind: 'edit', ifaceId: iface.id, ...(msg.error ? { retry: { kind, text, iface: iface.id, handoff: !!o.handoff } } : {}) });
   }
-  saveChat(iface.id, [...chat, msg]);
-  if (state.view === v) render();
+  forceBottom = true;
+  if (!openedBindNow()) render();
 }
+const openedBindNow = () => !!(state.sheet && state.sheet.kind === 'bind');
 
 function doUndo(id) {
   const res = undoLast(id);
-  if (!res) return;
+  if (!res) return null;
   const iface = getIface(id);
   const r = reconcile(iface.spec, iface.bindings);
   if (!r.missing.length) saveBindings(id, r.bindings);
   saveChat(id, [...iface.chat, { role: 'agent', text: `Undid "${res.note}". Back on version ${res.now}.`, tag: 'Undone' }]);
   toast(`Undone. Back on version ${res.now}`);
   if (r.missing.length) openBind(iface.spec, { mode: 'edit', ifaceId: id, bindings: iface.bindings });
+  return res;
 }
 
 function changeRule(ref, mutate) {
@@ -2557,18 +2707,19 @@ const actions = {
   },
   'agent-chat'() {
     if (state.sheet || state.block) return;
-    if (state.view && state.view.type === 'new') return; // the New-interface chat has no agent button
-    state.sheet = { kind: 'agent-chat', fresh: true, focusIn: true };
-    render();
+    openChat('button');
   },
   'agent-new'() {
     const c = state.agent;
     if (c.ctl) c.ctl.abort();
     denyAllConsents();
-    state.agent = newAgentChat();
+    // A new chat starts the conversation over. An unsaved draft stays pinned (it is not part of the conversation).
+    state.agent = newAgentChat({ mode: c.mode, scope: c.scope, build: draftPin(c.build) ? c.build : null });
     state.drafts.agent = '';
     render();
   },
+  'mode-any'() { const c = state.agent; c.mode = 'any'; c.scope = null; render(); },
+  'mode-build'() { const c = state.agent; c.mode = 'build'; c.scope = null; render(); },
   'agent-always'() { state.agent.always = !state.agent.always; render(); },
   'agent-tools'() { state.agent.showTools = !state.agent.showTools; render(); },
   'agent-tool-switch'(el) {
@@ -2602,42 +2753,65 @@ const actions = {
     if (u && u.role === 'user' && u.text === last.retry) c.items.pop();
     sendAgent(last.retry);
   },
-  'agent-open'() { state.view.stopped = false; state.sheet = { kind: 'agent', id: state.view.id, fresh: true }; render(); },
+  'agent-open'() { if (state.view && state.view.type === 'iface') openChat('edit', { ifaceId: state.view.id }); },
   stop() {
-    if (state.sheet && state.sheet.kind === 'agent-chat') {
-      const c = state.agent;
-      if (c.busy && c.ctl) { c.ctl.abort(); denyAllConsents(); }
-      return;
-    }
-    const v = state.view;
-    if (!v || !v.busy || !v.ctl) return;
-    v.ctl.abort();
-    v.busy = false;
-    v.stopped = true;
-    forceBottom = true;
+    const c = state.agent;
+    if (c.busy && c.ctl) { c.ctl.abort(); denyAllConsents(); }
+  },
+  copy(el) { const m = el.dataset.i === 'w' ? WELCOME : (state.agent.items[Number(el.dataset.i)] || {}).text; if (m) copyText(m); },
+  'edit-last'(el) {
+    const c = state.agent;
+    const m = c.items[Number(el.dataset.i)];
+    if (!m || c.busy) return;
+    state.drafts.agent = m.text;
+    pendingFocus = { id: 'agent' };
     render();
   },
-  copy(el) { const m = el.dataset.i === 'w' ? WELCOME : (currentChat()[Number(el.dataset.i)] || {}).text; if (m) copyText(m); },
-  'edit-last'() {
-    const id = chatId();
-    const chat = currentChat();
-    const i = chat.map((x) => x.role).lastIndexOf('user');
-    if (i < 0 || state.view.busy) return;
-    state.drafts[id] = chat[i].text;
-    pendingFocus = { id };
+  'consent-choice'(el) { const r = consentWaiters.get(Number(el.dataset.id)); if (r) { consentWaiters.delete(Number(el.dataset.id)); r(el.dataset.choice); render(); } },
+  // Try the failed build again: the failed exchange comes out of the builder's transcript and the same request is sent.
+  'build-retry'() {
+    const c = state.agent;
+    const last = c.items[c.items.length - 1];
+    if (c.busy || !last || last.role !== 'build' || !last.error || !last.retry) return;
+    const r = last.retry;
+    c.items.pop();
+    const u = c.items[c.items.length - 1];
+    const popUser = !!(u && u.role === 'user' && u.text === r.text);
+    if (popUser) c.items.pop();
+    if (r.kind === 'new') { const b = c.build; if (b) { b.chat.pop(); b.chat.pop(); } } else { const i = getIface(r.iface); if (i) saveChat(i.id, i.chat.slice(0, -2)); }
+    runBuilder(c, { kind: r.kind, text: r.text, iface: r.iface, handoff: r.handoff, fresh: r.fresh, pushUser: popUser });
+  },
+  'build-undo'(el) {
+    const c = state.agent;
+    const m = c.items[Number(el.dataset.i)];
+    if (!m || !m.ifaceId) return;
+    if (!isWritable()) { toast('OneBase is open in another tab'); render(); return; }
+    try {
+      const res = doUndo(m.ifaceId);
+      if (res) c.items.push({ role: 'build', kind: 'edit', ifaceId: m.ifaceId, text: `Undid "${res.note}". Back on version ${res.now}.`, tag: 'Undone' });
+    } catch (e) { toast(e.message); }
     render();
   },
-  retry() {
-    const v = state.view;
-    const chat = currentChat();
-    const last = chat[chat.length - 1];
-    if (v.busy || !last || !last.error) return;
-    const rest = chat.slice(0, -1);
-    const u = rest.length && rest[rest.length - 1].role === 'user' ? rest.pop() : null;
-    if (!u) return;
-    if (v.type === 'new') v.chat = rest; else saveChat(v.id, rest);
-    v.type === 'new' ? sendNew(u.text) : sendIface(u.text);
+  'build-open'(el) { actions['close-sheet'](); actions.open(el); },
+  'draft-discard'() { const c = state.agent; if (c.busy) return; c.confirmDiscard = true; render(); },
+  'draft-discard-no'() { state.agent.confirmDiscard = false; render(); },
+  async 'draft-discard-yes'() {
+    const c = state.agent;
+    const b = c.build;
+    c.confirmDiscard = false;
+    if (!b || c.busy) { render(); return; }
+    if (!isWritable()) { toast('OneBase is open in another tab'); render(); return; }
+    b.deleted = true;
+    c.build = null;
+    c.items.push({ role: 'note', text: `Draft discarded: ${b.draft ? b.draft.name : 'new app'}.` });
+    render();
+    try { await deleteDraft(b.id); } catch (e) { console.error(e); }
+    render();
   },
+  preview() { openPreview(); },
+  'preview-save'() { closePreview(); actions['draft-bind'](); },
+  'preview-close'() { closePreview(); },
+  'preview-screen'(el) { if (state.preview) { state.preview.screen = el.dataset.screen; render(); } },
   'clear-draft'(el) {
     const form = el.closest('form');
     const ta = form.querySelector('textarea');
@@ -2647,15 +2821,12 @@ const actions = {
     ta.focus({ preventScroll: true });
   },
   'to-latest'() { const sc = chatScroller(); if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
-  new() { state.drafts.new = ''; state.view = { type: 'new', id: newDraftId(), chat: [], draft: null, busy: false, installedId: null }; render(); },
+  new() { openChat('tile'); },
   'draft-open'(el) {
     const d = getDraft(el.dataset.id);
     if (!d) { state.sheet = null; toast('That chat no longer exists'); render(); return; }
-    state.drafts.new = '';
     state.sheet = null;
-    state.view = viewFromDraft(d);
-    forceBottom = true;
-    render();
+    openChat('draft', { draft: d });
   },
   'drafts-all'() { state.sheet = { kind: 'drafts', fresh: true, confirm: null }; render(); },
   'draft-del'(el) { state.sheet.confirm = el.dataset.id; render(); },
@@ -2663,8 +2834,8 @@ const actions = {
   async 'draft-del-yes'(el) {
     if (!isWritable()) { toast('OneBase is open in another tab'); render(); return; }
     const id = el.dataset.id;
-    const live = liveDrafts.get(id);
-    if (live) { live.deleted = true; if (live.ctl) live.ctl.abort(); liveDrafts.delete(id); }
+    const c = state.agent;
+    if (c.build && c.build.id === id) { c.build.deleted = true; if (c.busy && c.ctl) c.ctl.abort(); c.build = null; }
     const sheet = state.sheet;
     sheet.confirm = null;
     sheet.deleting = id;
@@ -2675,18 +2846,27 @@ const actions = {
     render();
   },
   starter(el) {
-    const v = state.view;
+    const c = state.agent;
     const st = STARTERS[Number(el.dataset.i)];
-    if (!st || v.busy || v.chat.length) return;
-    if (!getKey()) { if (st.quick) sendNew(st.quick); return; }
+    if (!st || c.busy || (c.build && c.build.chat.length)) return;
+    if (!getKey()) { if (st.quick) sendAgent(st.quick); return; }
     // With a key the idea goes into the box, so the user can adjust it before sending.
-    state.drafts.new = st.prompt;
-    pendingFocus = { id: 'new' };
+    state.drafts.agent = st.prompt;
+    pendingFocus = { id: 'agent' };
     render();
   },
   chip(el) {
-    if (state.sheet && state.sheet.kind === 'agent-chat') { if (!state.agent.busy) sendAgent(el.dataset.text); return; }
-    if (state.view.busy) return; state.view.type === 'new' ? sendNew(el.dataset.text) : sendIface(el.dataset.text); },
+    const c = state.agent;
+    if (c.busy) return;
+    const m = el.dataset.i !== undefined ? c.items[Number(el.dataset.i)] : null;
+    const text = el.dataset.text;
+    // A follow-up idea under a build card goes straight to that card's builder target, whatever mode the chat is in.
+    if (m && m.role === 'build') {
+      if (m.kind === 'new' && c.build && c.build.id === m.draftId) { runBuilder(c, { kind: 'new', text }); return; }
+      if (m.kind === 'edit' && getIface(m.ifaceId)) { runBuilder(c, { kind: 'edit', text, iface: m.ifaceId }); return; }
+    }
+    sendAgent(text);
+  },
   key() { state.sheet = { kind: 'key', fresh: true }; render(); },
   feedback() { openFeedback(); },
   'fb-kind'(el) { state.fbDraft.kind = el.dataset.kind; render(); },
@@ -2789,8 +2969,13 @@ const actions = {
     if (s && s.kind === 'ai-consent') { closeAiConsent(false); return; }
     if (s && (s.kind === 'import' || s.kind === 'import-photo') && s.ctl) s.ctl.abort();
     if (s && s.kind === 'import-photo') dropPhotoPreview(s);
-    if (s && s.kind === 'agent-chat') { focusFab = true; state.agent.always = false; denyAllConsents(); }
+    if (s && s.kind === 'agent-chat') { focusFab = true; state.agent.always = false; state.agent.confirmDiscard = false; denyAllConsents(); }
     state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
+    // A bind sheet opened from the chat (Save, or an edit that needs access) goes back to the chat.
+    if (s && s.kind === 'bind' && s.returnChat) {
+      state.sheet = { kind: 'agent-chat', fresh: false };
+      if (s.mode === 'install' && state.agent.pendingBuild) { state.agent.pendingBuild = null; state.agent.items.push({ role: 'note', text: 'Not saved, so the new app was not started.' }); }
+    }
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
     render();
   },
@@ -2832,8 +3017,10 @@ const actions = {
     openBind(clone(item.spec), { mode: 'install', chat: clone(item.chat), source: item.key });
   },
   'draft-bind'() {
-    const v = state.view;
-    openBind(clone(v.draft), { mode: 'install', draftId: v.id, chat: v.chat.map(({ role, text, brief, suggestions }) => ({ role, text, ...(brief ? { brief } : {}), ...(suggestions ? { suggestions } : {}) })) });
+    const c = state.agent;
+    const b = c.build;
+    if (!b || !b.draft || b.installedId || c.busy) return;
+    openBind(clone(b.draft), { mode: 'install', draftId: b.id, chat: b.chat.map(({ role, text, brief, suggestions }) => ({ role, text, ...(brief ? { brief } : {}), ...(suggestions ? { suggestions } : {}) })), returnChat: true });
   },
   'bind-deny'() { actions['close-sheet'](); },
   'bind-allow'() {
@@ -2874,10 +3061,22 @@ const actions = {
     state.sheet = null;
     if (s.mode === 'install') {
       const id = installInterface(s.spec, bindings, s.chat, s.source);
-      if (s.draftId) { Promise.resolve(markInstalled(s.draftId, id)).catch((e) => console.error(e)); const lv = liveDrafts.get(s.draftId); if (lv) lv.installedId = id; }
+      const c = state.agent;
+      if (s.draftId) { Promise.resolve(markInstalled(s.draftId, id)).catch((e) => console.error(e)); if (c.build && c.build.id === s.draftId) { c.build = null; c.items.forEach((x) => { if (x.draftId === s.draftId) x.draft = false; }); } }
       state.tab = 'home';
       state.view = { type: 'iface', id };
       toast(`${s.spec.name} installed`);
+      // "Save it first, then build the new one": the saved app is open behind the chat, which comes back and builds the request.
+      if (c.pendingBuild && !(pendingImport && s.draftId && pendingImport.viewId === s.draftId)) {
+        const p = c.pendingBuild;
+        c.pendingBuild = null;
+        c.mode = 'any';
+        c.scope = null;
+        state.sheet = { kind: 'agent-chat', fresh: true };
+        render();
+        runBuilder(c, { kind: 'new', text: p.request, fresh: true, pushUser: false });
+        return;
+      }
       // "New app from this file" hand-off: the app just built from a file's columns gets the file.
       if (pendingImport && s.draftId && pendingImport.viewId === s.draftId) { const p = pendingImport; pendingImport = null; beginImport({ ...p, preferIface: id }); return; }
     } else {
@@ -2888,9 +3087,11 @@ const actions = {
         const changes = before ? diffSpecs(before.spec, s.spec) : [];
         if (changes.length) { note.changes = changes; note.version = versions(s.ifaceId).length; }
         saveChat(s.ifaceId, [...(before || getIface(s.ifaceId)).chat, note]);
+        state.agent.items.push({ ...note, role: 'build', kind: 'edit', ifaceId: s.ifaceId });
       }
       saveBindings(s.ifaceId, bindings);
       toast(s.mode === 'respec' ? 'Change applied' : 'Bindings updated');
+      if (s.returnChat) state.sheet = { kind: 'agent-chat', fresh: false };
     }
     render();
   },
@@ -3509,13 +3710,6 @@ $app.addEventListener('submit', (e) => {
     sendAgent(text);
     return;
   }
-  if (kind === 'chat') {
-    const text = new FormData(form).get('msg').trim();
-    if (!text || state.view.busy) return;
-    state.drafts[form.dataset.chat] = '';
-    state.view.type === 'new' ? sendNew(text) : sendIface(text);
-    return;
-  }
   if (kind === 'edit-row') {
     const s = state.sheet;
     if (!s || s.kind !== 'edit-row') return;
@@ -3725,17 +3919,21 @@ function loadUi() {
       if (o.stacks && typeof o.stacks === 'object') {
         for (const [k, st] of Object.entries(o.stacks)) if (Array.isArray(st) && st.every((x) => typeof x === 'string')) stacks[k] = st;
       }
-      return { open: typeof o.open === 'string' ? o.open : null, draft: typeof o.draft === 'string' ? o.draft : null, stacks };
+      return { open: typeof o.open === 'string' ? o.open : null, draft: typeof o.draft === 'string' ? o.draft : null, chat: o.chat === true, stacks };
     }
   } catch { /* no storage or bad JSON */ }
-  return { open: null, draft: null, stacks: {} };
+  return { open: null, draft: null, chat: false, stacks: {} };
 }
 const ui = loadUi();
 let uiSaved = JSON.stringify(ui);
 function syncUi() {
   const v = state.view;
   ui.open = v && v.type === 'iface' ? v.id : null;
-  ui.draft = v && v.type === 'new' && v.chat.some((m) => m.role === 'user') ? v.id : null;
+  // The unsaved draft (and the chat while it is open on a build) comes back after a reload.
+  const b = state.agent.build;
+  const open = !!(state.sheet && state.sheet.kind === 'agent-chat' && state.agent.mode === 'build');
+  ui.draft = b && b.chat.some((m) => m.role === 'user') && (draftPin(b) || open) ? b.id : null;
+  ui.chat = !!(open && ui.draft);
   if (ui.open && Array.isArray(v.stack)) ui.stacks[v.id] = [...v.stack];
   const json = JSON.stringify(ui);
   if (json === uiSaved) return;
@@ -3823,8 +4021,16 @@ async function becomeWriter() {
     state.sheet = null;
     // Resume the interface that was open, on its saved screen (if it still exists).
     if (ui.open && getIface(ui.open)) state.view = { type: 'iface', id: ui.open, stack: ui.stacks[ui.open] ? [...ui.stacks[ui.open]] : undefined };
-    // Or the New interface chat that was open (if it was saved and still exists).
-    if (!state.view && ui.draft) { const d = getDraft(ui.draft); if (d) state.view = viewFromDraft(d); }
+    // The unsaved draft is pinned again, and the build chat that was open comes back with it (if it was saved and still exists).
+    try { dropPreviewTables(); } catch (e) { console.error('preview tables', e); }
+    if (ui.draft) {
+      const d = getDraft(ui.draft);
+      if (d) {
+        const b = buildFromDraft(d);
+        state.agent = newAgentChat({ mode: ui.chat ? 'build' : 'any', build: b, items: itemsFromBuild(b) });
+        if (ui.chat) state.sheet = { kind: 'agent-chat', fresh: false };
+      }
+    }
     await refreshStorage();
     render();
     if (isStandalone()) requestPersistence();

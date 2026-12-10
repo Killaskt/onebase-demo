@@ -303,7 +303,7 @@ test('New app from this file: the builder gets a description, and after install 
   else await sheet(page).locator('[data-act="import-new-app"]').click();
   // 0.9.0: sent on its own (no AI here, so the scripted mileage example answers it); nothing to tap.
   await expect(page.locator('.msg.me .bubble').first()).toContainText('When (date), Mileage (number), Reason (text)');
-  await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.pin-draft [data-act="draft-bind"]')).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-act="draft-bind"]').click();
   await page.locator('[data-act="bind-allow"]').click();
   // The app is installed and the file is waiting on its table, guessed by name and type.

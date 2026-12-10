@@ -73,6 +73,7 @@ A clickable demo, built as an installable, offline web app. It uses the on-devic
 - **Marketplace:** three working interfaces and three "Soon" placeholders (Mileage Tracker, Habit Streaks, Reading List).
 - **My Data:** the raw tables and rows, which interfaces use each table, and "Export database" (downloads a SQLite file).
 - **Interface view:** a flip control between using the interface and its agent session; a menu for bindings, history and uninstall.
+- **App look (S2, in progress):** an app can carry `spec.look`, five closed choices (colour, mood, surface, shape, density). It is then drawn in layout B: an app-colour header with the title and the screen's one main action, and the body on one sheet, on cards or flat. Apps without a look keep the plain look. See docs/app-look.md.
 
 ### Seeded interfaces
 
@@ -138,7 +139,7 @@ Every query goes through `js/db.js`, which is the natural seam for a cloud mode.
 ## Known limits
 
 - Only the on-device mode exists. There is no cloud database support and no way to switch modes.
-- No connectors or import of any kind; all data is typed in or seeded.
+- No connectors yet. Import exists since 0.8.0/0.9.0: CSV, TSV and JSON files, photos, and Android share (see docs/import.md).
 - The "Offline · on this device" indicator is hard-coded, so it would be wrong in cloud mode.
 - Interfaces can add rows but not edit or delete them.
 - The only user-editable algorithm is list ranking (sort, one filter, count). Scoring formulas, categorisation rules and custom calculations are not expressible yet.

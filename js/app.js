@@ -10,8 +10,9 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
+import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
+import { normalizeLook, lookStyle, lookClasses, lookTokens } from './look.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
@@ -629,14 +630,40 @@ function ifaceScreen() {
   const live = liveFlow(iface);
   const onFlow = live && live.screen === top.id;
   const liveTag = onFlow ? `<span class="flow-live" title="In progress"><span class="live-dot" aria-hidden="true"></span><span class="mono">${esc(fmtMinutes(live.minutes))}</span></span>` : '';
+  // App look (S2): layout B. The root screen's header takes the app colour and the screen's first primary button.
+  const look = normalizeLook(iface.spec.look);
+  let lift = '';
+  let skip = null;
+  if (look && stack.length === 1) {
+    const html = liftedAction((screen.blocks || [])[0]);
+    if (html) { lift = html; skip = new Set([`${screen.id}.0`]); }
+  }
   const head = stack.length > 1
     ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`
-    : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
+    : `<div class="iface-head${look ? ' look-head' : ''}"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}${lift}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top);
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true, skip });
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
-  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
+  const body = look ? `<div class="look-body">${parts.main}</div>` : parts.main;
+  const html = `${saveBanner()}<main class="scroll iface-scroll ${look ? lookClasses(look) : ''} ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${body}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
+  return html;
+}
+
+// The open app's look goes on #app itself (its CSS variables), so the screen, the floating nav, the edge tab and the
+// app's sheets all draw in it. Home, Data and the new-app screen keep the plain OneBase look. The browser bar
+// (theme-color) follows the app's header colour while it is open.
+function applyLook() {
+  const v = state.view;
+  const iface = v && v.type === 'iface' && !state.block ? getIface(v.id) : null;
+  const look = iface && !openProblem(iface.spec) ? normalizeLook(iface.spec.look) : null;
+  const t = THEME();
+  const scheme = t && t.resolved ? t.resolved() : 'light';
+  const style = look ? lookStyle(look, scheme) : '';
+  if ($app.getAttribute('style') !== (style || null)) { if (style) $app.setAttribute('style', style); else $app.removeAttribute('style'); }
+  if (style) $app.dataset.look = '1'; else delete $app.dataset.look;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', look ? lookTokens(look, scheme).head : (t && t.BAR ? t.BAR[scheme] : meta.getAttribute('content')));
 }
 
 // The interface's own tabs, drawn in the floating pill: only on a tab screen at the root of the stack.
@@ -1503,6 +1530,7 @@ function render() {
   if (state.undo && (state.block || !state.view || state.view.type !== 'iface' || state.view.id !== state.undo.ifaceId)) dropUndo();
   if (state.block) {
     $app.innerHTML = blockScreen();
+    applyLook();
     $app.classList.remove('has-fnav');
     lastKey = '';
     return;
@@ -1536,6 +1564,7 @@ function render() {
   else body = (state.tab === 'home' ? homeScreen() : state.tab === 'market' ? marketScreen() : dataScreen()) + tabbar();
   const immersive = !!(state.view && state.view.type === 'iface');
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
+  applyLook();
   $app.classList.toggle('has-fnav', !!$app.querySelector(':scope > .fnav'));
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;

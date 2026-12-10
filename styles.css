@@ -1091,3 +1091,50 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .imp-preview .row { min-height: 0; padding-top: 8px; padding-bottom: 8px; }
 .imp-preview .hint { margin: 0; padding: 4px 14px 8px; }
 .imp-stats { margin: 0 0 6px; }
+
+/* ---- App look (S2): layout B, set by js/look.js from spec.look ----
+   #app[data-look] carries the look's colours as inline variables (the Ledger names re-pointed, plus --look-*).
+   main.look carries the surface, shape, density and mood classes. An app without a look never gets any of this. */
+#app[data-look] {
+  color: var(--text); background: var(--bg);
+  /* Variables built from others at :root resolve there, so the look re-derives them from its own colours. */
+  --bar: color-mix(in srgb, var(--paper) 92%, transparent);
+  --glass-bg: color-mix(in srgb, var(--surface) 85%, transparent);
+  --glass-border: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.iface-scroll.look { --look-gap: 18px; display: flex; flex-direction: column; background: var(--paper); }
+#app .iface-scroll.look { padding-bottom: 0; }
+.iface-scroll.look-sheet { background: var(--look-head); }
+.look-soft { --look-r-sheet: 28px; --look-r-card: 20px; --look-r-btn: 999px; --r-md: 12px; --r-lg: 16px; --r-xl: 24px; }
+.look-sharp { --look-r-sheet: 10px; --look-r-card: 6px; --look-r-btn: 6px; --r-sm: 3px; --r-md: 6px; --r-lg: 8px; --r-xl: 10px; }
+.look-roomy { --look-gap: 22px; }
+.look-compact { --look-gap: 12px; }
+.look-roomy .row { min-height: 56px; padding-top: 14px; padding-bottom: 14px; }
+.look-compact .row { min-height: 42px; padding-top: 8px; padding-bottom: 8px; }
+
+/* The header band: app colour, the title and the screen's one action. Bleeds past the scroller's padding. */
+.look-head { margin: calc(-1 * (env(safe-area-inset-top) + 14px)) -28px 0 -20px; padding: calc(env(safe-area-inset-top) + 20px) 28px 22px 20px; background: var(--look-head); color: var(--look-head-ink); gap: 4px; }
+.look-head .date-cap { color: var(--look-head-sub); }
+.look-head .large-title { color: var(--look-head-ink); font-size: 36px; line-height: 1.05; font-weight: 700; letter-spacing: -0.035em; white-space: normal; }
+.look-sharp .look-head .large-title { text-transform: uppercase; font-weight: 800; letter-spacing: -0.02em; }
+.look-head .flow-live { color: var(--look-head-ink); }
+.btn.look-act { margin-top: 14px; min-height: 50px; background: var(--look-act); color: var(--look-act-ink); box-shadow: none; border-radius: var(--look-r-btn); }
+.look-sharp .btn.look-act { text-transform: uppercase; letter-spacing: 0.04em; font-size: 14.5px; }
+#app[data-look] .btn { border-radius: var(--look-r-btn, var(--r-md)); }
+#app[data-look] .btn.primary { background: var(--accent); color: var(--look-on-accent); }
+
+/* The body: one sheet, cards or flat. It takes over the scroller's bottom padding so a sheet reaches the bottom. */
+.look-body { flex: 1 0 auto; margin: 0 -28px 0 -20px; padding: 8px 28px calc(env(safe-area-inset-bottom) + 28px) 20px; }
+.has-fnav > .iface-scroll.look .look-body { padding-bottom: calc(var(--nav-clear) + 12px); }
+.has-fnav > .iface-scroll.look.has-bar .look-body, .has-fnav > .iface-scroll.look.has-dock .look-body { padding-bottom: 16px; }
+.look-sheet .look-body { background: var(--surface); border-radius: var(--look-r-sheet) var(--look-r-sheet) 0 0; padding-top: 14px; }
+.look-cards .look-body .card { border-radius: var(--look-r-card); box-shadow: none; }
+.look-cards .look-body > .block { margin-top: var(--look-gap); }
+.look-flat .look-body { border-top: 1px solid var(--line); margin-top: 0; }
+/* Sheet and flat: no card per block. Blocks sit on one surface, split by hairlines. */
+.look-sheet .look-body .card, .look-flat .look-body .card { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+.look-sheet .look-body .card.pad, .look-flat .look-body .card.pad { padding-left: 0; padding-right: 0; }
+.look-sheet .look-body .card > .row, .look-flat .look-body .card > .row { padding-left: 0; padding-right: 0; }
+.look-sheet .look-body .card > .row + .row::before, .look-flat .look-body .card > .row + .row::before { left: 0; }
+.look-sheet .look-body > .block + .block, .look-flat .look-body > .block + .block { margin-top: var(--look-gap); padding-top: var(--look-gap); border-top: 1px solid var(--line); }
+.look-sheet .look-body > .block:first-child, .look-flat .look-body > .block:first-child { margin-top: 4px; }

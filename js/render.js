@@ -770,6 +770,13 @@ function searchBlock(b, ref, h, ctx) {
 }
 
 // A run of consecutive link buttons shares one grouped card, like an iOS settings list.
+// Layout B (S2): the header's one action. The button for a primary `button` block, else null.
+export function liftedAction(b) {
+  if (!b || b.type !== 'button' || (b.style || 'primary') !== 'primary') return null;
+  const attrs = b.action ? `data-act="flow-${esc(b.action)}" data-slot="${esc(b.slot)}"` : `data-act="go" data-to="${esc(b.to)}"`;
+  return `<button class="btn look-act wide" ${attrs}>${esc(b.label)}</button>`;
+}
+
 function buttonBlock(b, group) {
   const style = b.style || 'primary';
   const attrs = b.action ? `data-act="flow-${esc(b.action)}" data-slot="${esc(b.slot)}"` : `data-act="go" data-to="${esc(b.to)}"`;
@@ -1536,6 +1543,8 @@ export function renderScreenParts(iface, screenId, opts = {}) {
     const ref = `${screen.id}.${i}`;
     // opts.only: just these blocks (a search updates the blocks it filters in place); each comes back tagged with its ref.
     if (opts.only && !opts.only.has(ref)) return;
+    // opts.skip: blocks drawn elsewhere (an app with a look lifts its first primary button into the header).
+    if (opts.skip && opts.skip.has(ref)) return;
     const push = (html) => { const t = opts.tag ? html.replace('<section class="block"', `<section class="block" data-bref="${esc(ref)}"`) : html; blocks[ref] = t; out.push(t); };
     try {
       if (b.type === 'button' && b.style === 'link') { (links ||= []).push(buttonBlock(b)); return; }

@@ -3,6 +3,7 @@
 import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
+import { validateLook } from './look.js';
 
 export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration'];
 // Phase 2a (0.5.0) section A: form field controls, choice limits, durations.
@@ -434,6 +435,8 @@ export function validateSpec(spec) {
     if (!Array.isArray(spec.screens) || spec.screens.length === 0) errs.push('screens must list at least one screen.');
     else if (spec.screens.length > MAX_SCREENS) errs.push(`At most ${MAX_SCREENS} screens are allowed.`);
   } else if (!Array.isArray(spec.blocks) || spec.blocks.length === 0) errs.push('blocks must list at least one block.');
+  // The app look (S2): five closed choices, never CSS. Older builds ignore the key and draw the plain look.
+  errs.push(...validateLook(spec.look));
   if (errs.length) return errs;
 
   const slots = {};

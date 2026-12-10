@@ -26,6 +26,7 @@ const FILES = [
   'js/import-store.js',
   'js/import-ai.js',
   'js/import-photo.js',
+  'js/look.js',
   'js/share-core.js',
   'js/ai-consent.js',
   'js/ai-prices.js',

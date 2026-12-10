@@ -19,8 +19,11 @@ import { availableTools, toolDefinition, previewTool, executeTool, undoAction, l
 import { ensureAiConsent, setConsentAsker, hasAiConsent, setAiConsent, AI_CONSENT_COPY } from './ai-consent.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
 import { parseSource, inferColumns, guessMapping, validateMapping, setColumn, fillDateFormats, targetKey, localeDateFormat, describeForBuilder, DATE_FORMATS, DATE_FORMAT_LABEL, MAX_BYTES, sizeMessage } from './import.js';
-import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables } from './import-store.js';
-import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS } from './import-ai.js';
+import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables, recordImportAi, importStats, importCosts } from './import-store.js';
+import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, estimateMapCost } from './import-ai.js';
+import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
+import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
+import { preparePhoto, buildPhotoRequest, askPhoto, estimatePhotoCost, tableToParsed } from './import-photo.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
 const $app = document.getElementById('app');
@@ -1430,10 +1433,10 @@ function sheetHtml() {
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit fb ai-consent ${fresh}" role="dialog" aria-modal="true" aria-labelledby="ai-consent-h" aria-describedby="ai-consent-b" tabindex="-1"><div class="grabber"></div>${aiConsentSheet()}</div>`;
   }
-  if (s.kind === 'import-src' || s.kind === 'import' || s.kind === 'import-history') {
+  if (s.kind === 'import-src' || s.kind === 'import' || s.kind === 'import-history' || s.kind === 'import-photo') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
-    const body = s.kind === 'import-src' ? importSrcSheet(s) : s.kind === 'import' ? importMapSheet(s) : importHistorySheet(s);
+    const body = s.kind === 'import-src' ? importSrcSheet(s) : s.kind === 'import' ? importMapSheet(s) : s.kind === 'import-photo' ? importPhotoSheet(s) : importHistorySheet(s);
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit import ${fresh}" role="dialog" aria-label="Import data"><div class="grabber"></div>${body}</div>`;
   }
   if (s.kind === 'drawer') {
@@ -1755,9 +1758,11 @@ function importSrcSheet(s) {
   const app = s.iface ? getIface(s.iface) : null;
   return `<div class="sheet-head"><div><h2>Import data</h2><p>${app ? `Into ${esc(app.spec.name)}, or another app if the columns fit better. ` : ''}A CSV, TSV or JSON file. It is read on this device.</p></div></div>
     <label class="btn wide primary file-btn">Choose a file…<input type="file" accept=".csv,.tsv,.json,text/csv,application/json" data-change="import-file" hidden></label>
+    <div class="imp-photo-pick"><label class="btn wide file-btn">Take a photo<input type="file" accept="image/*" capture="environment" data-change="import-photo" hidden></label>
+    <label class="btn wide file-btn">Choose a photo…<input type="file" accept="image/*" data-change="import-photo" hidden></label></div>
     <div class="card"><label class="row paste"><textarea name="paste" rows="5" data-input="import-paste" placeholder="…or paste CSV, TSV or JSON here" autocapitalize="off" autocomplete="off" spellcheck="false">${esc(s.text || '')}</textarea></label></div>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
-    <p class="hint">Up to 10 MB or 50,000 rows. Rows already in the table are skipped, and every import can be undone.</p>
+    <p class="hint">Up to 10 MB or 50,000 rows. Rows already in the table are skipped, and every import can be undone. A photo of a receipt or a handwritten log is read by the AI, and you are asked before it is sent.</p>
     <div class="sheet-actions"><button class="btn" data-act="import-history">History</button><button class="btn primary" data-act="import-paste-go" ${(s.text || '').trim() ? '' : 'disabled'}>Read pasted text</button></div>`;
 }
 
@@ -1799,12 +1804,14 @@ function finishImport(r) {
   r.saved.then((ok) => { if (ok) requestPersistence(); else render(); });
 }
 
-function beginImport({ parsed, source, preferIface = null }) {
+function beginImport({ parsed, source, preferIface = null, preferKey = null, aiCalls = [] }) {
   const targets = importTargets();
   const cols = inferColumns(parsed.headers, parsed.rows);
   const fmt = localeDateFormat(navigator.language || '');
+  const photo = source.kind === 'photo';
   // The same columns into the same place as before: straight in, with an Undo toast and no questions.
-  const saved = targets.length ? findSavedMapping(parsed.headers, targets, { iface: preferIface }) : null;
+  // Not for a photo: what the AI read from it is always shown first.
+  const saved = !photo && targets.length ? findSavedMapping(parsed.headers, targets, { iface: preferIface }) : null;
   if (saved) {
     try {
       const r = runImport({ parsed, mapping: saved.mapping, source, targets, mappingId: saved.id });
@@ -1813,10 +1820,10 @@ function beginImport({ parsed, source, preferIface = null }) {
       return;
     } catch (e) { console.error('saved mapping failed, asking again', e); }
   }
-  const g = guessFor(parsed, cols, targets, { preferIface, fmt });
-  state.sheet = { kind: 'import', fresh: !(state.sheet && state.sheet.kind === 'import-src'), source, parsed, cols, targets, fmt, preferIface, mapping: g.mapping, guessed: g.guessed, ai: { status: 'idle' }, sampleChoice: null, follow: '', error: null, ctl: null };
+  const g = guessFor(parsed, cols, targets, { preferIface, preferKey, fmt });
+  state.sheet = { kind: 'import', fresh: !(state.sheet && (state.sheet.kind === 'import-src' || state.sheet.kind === 'import-photo')), source, parsed, cols, targets, fmt, preferIface, mapping: g.mapping, guessed: g.guessed, ai: { status: 'idle' }, sampleChoice: null, aiCalls: [...aiCalls], follow: '', error: null, ctl: null };
   render();
-  importAskAi();
+  if (!photo) importAskAi(); // a photo's columns are the table's own: no second AI question
 }
 
 const curTarget = (s) => (s.mapping ? s.targets.find((t) => t.interfaceId === s.mapping.target.interfaceId && t.table === s.mapping.target.table) : null);
@@ -1833,12 +1840,17 @@ function importMapSheet(s) {
   else if (a.status === 'done') line = 'The AI refined this guess. Check it, then import.';
   else if (a.status === 'failed') line = a.text;
   else if (a.status === 'declined') line = 'Nothing was sent. This is the guess made on your device.';
+  else if (s.source.kind === 'photo') line = 'Read from your photo by the AI. Check the rows and the columns, then import.';
   else if (s.guessed) line = 'Matched on your device from the column names.';
   else line = 'No good match yet. Pick the columns yourself, or make a new app from this file.';
   const ask = a.status === 'ask-samples'
     ? `<div class="card imp-ask" role="group" aria-label="Sample rows"><p><b>Send ${sample === SAMPLE_ROWS ? SAMPLE_ROWS : sample} sample row${sample === 1 ? '' : 's'} to help the AI read this file?</b></p>
         <p class="hint">The AI gets your column names and your apps' table names either way. Sample rows are the first ${sample === 1 ? 'row' : `${sample} rows`} of the file. Never the whole file.</p>
         <div class="sheet-actions"><button class="btn" data-act="import-samples-no">Just column names</button><button class="btn primary" data-act="import-samples-yes">Yes</button></div></div>` : '';
+  const costAsk = a.status === 'ask-cost'
+    ? `<div class="card imp-ask" role="group" aria-label="AI cost"><p><b>This import may cost about ${esc(formatCost(a.estimate))}. Continue?</b></p>
+        <p class="hint">${a.free ? 'It comes out of this device\'s free AI for the month.' : 'It is billed to your API key.'} The device's own guess is free.</p>
+        <div class="sheet-actions"><button class="btn" data-act="import-cost-no">Use the device's guess</button><button class="btn primary" data-act="import-cost-yes">Continue</button></div></div>` : '';
   const targetOpts = s.targets.map((x) => `<option value="${esc(targetKey(x))}" ${t && targetKey(x) === targetKey(t) ? 'selected' : ''}>${esc(targetLabel(x))}</option>`).join('');
   const colRows = t ? s.parsed.headers.map((h, i) => {
     const m = s.mapping.columns[h];
@@ -1849,10 +1861,12 @@ function importMapSheet(s) {
     const fmt = m && m.as === 'date' ? `<label class="row field imp-fmt"><span class="field-label">Dates are</span><select data-change="import-fmt" data-i="${i}" aria-label="Date order for ${esc(h)}">${DATE_FORMATS.map((f) => `<option value="${f}" ${m.dateFormat === f ? 'selected' : ''}>${esc(DATE_FORMAT_LABEL[f])}</option>`).join('')}</select></label>` : '';
     return `<div class="imp-col"><label class="row field"><span class="field-label"><span>${esc(h)}</span><small>${esc(c.type)}${eg ? ` · ${esc(eg)}` : ''}</small></span><select data-change="import-col" data-i="${i}" aria-label="${esc(h)} goes to">${opts}</select></label>${fmt}</div>`;
   }).join('') : '';
-  const follow = importAiPath() ? `<form class="imp-follow" data-form="import-follow"><input type="text" name="note" data-input="import-follow" value="${esc(s.follow || '')}" maxlength="300" placeholder="Ask the agent, e.g. the date column is day/month" autocomplete="off" autocapitalize="off" aria-label="Ask the agent about this file"><button class="btn small" type="submit" ${a.status === 'thinking' ? 'disabled' : ''}>Ask</button></form>` : '';
+  const rowsPreview = s.source.kind === 'photo' ? `<div class="card imp-preview" aria-label="Rows read from the photo">${s.parsed.rows.slice(0, 5).map((r) => `<div class="row"><span class="item-main"><span class="item-sub">${esc(r.map((c) => (c === null ? '–' : String(c))).join(' · ').slice(0, 160))}</span></span></div>`).join('')}${n > 5 ? `<p class="hint">…and ${n - 5} more.</p>` : ''}</div>` : '';
+  const follow = importAiPath() && s.source.kind !== 'photo' ? `<form class="imp-follow" data-form="import-follow"><input type="text" name="note" data-input="import-follow" value="${esc(s.follow || '')}" maxlength="300" placeholder="Ask the agent, e.g. the date column is day/month" autocomplete="off" autocapitalize="off" aria-label="Ask the agent about this file"><button class="btn small" type="submit" ${a.status === 'thinking' ? 'disabled' : ''}>Ask</button></form>` : '';
   return `<div class="sheet-head"><div><h2>How should we read this?</h2><p>${esc(s.source.name)} · ${rowsText(n)} · ${s.parsed.headers.length} columns</p></div></div>
     <p class="hint imp-ai" role="status">${esc(line)}</p>
-    ${ask}
+    ${ask}${costAsk}
+    ${rowsPreview}
     ${s.targets.length ? `<div class="card"><label class="row field"><span class="field-label">Into</span><select data-change="import-target" aria-label="Which table">${targetOpts}<option value="__new__">New app from this file…</option></select></label></div>` : '<p class="hint">None of your apps can take new rows yet.</p>'}
     ${t ? `<div class="card imp-cols">${colRows}</div>` : ''}
     ${follow}
@@ -1881,7 +1895,7 @@ function importChange(c, el) {
 
 // Ask the AI to refine the mapping. Order: AI available? -> the one-time consent -> the per-import tap for sample rows
 // -> the request. A follow-up question (note) asks again with the same limits and the choice already made.
-async function importAskAi(note = '') {
+async function importAskAi(note = '', { costOk = false } = {}) {
   const s = state.sheet;
   if (!s || s.kind !== 'import' || !s.mapping) return;
   const path = importAiPath();
@@ -1889,12 +1903,18 @@ async function importAskAi(note = '') {
   if (!(await ensureAiConsent())) { if (state.sheet === s) { s.ai = { status: 'declined' }; render(); } return; }
   if (state.sheet !== s) return;
   if (s.sampleChoice === null && s.parsed.rows.length) { s.ai = { status: 'ask-samples', note }; render(); return; }
+  const request = buildMapRequest({ parsed: s.parsed, cols: s.cols, targets: s.targets, sendSamples: s.sampleChoice === true, note, current: note ? s.mapping : null, prefer: targetKey(s.mapping.target) });
+  // L11: a call that would cost more than 2 cents asks first. (The device's remaining free AI is only known to the server, so
+  // the "more than a third of what is left" rule has nothing to read yet: remainingFreeUsd stays null.)
+  const est = estimateMapCost(request, { path });
+  if (!costOk && needsCostConfirm({ estimateUsd: est.usd, remainingFreeUsd: null })) { s.ai = { status: 'ask-cost', note, estimate: est.usd, free: path === 'free' }; render(); return; }
   s.ai = { status: 'thinking' };
   s.ctl = new AbortController();
   render();
   try {
-    const request = buildMapRequest({ parsed: s.parsed, cols: s.cols, targets: s.targets, sendSamples: s.sampleChoice === true, note, current: note ? s.mapping : null, prefer: targetKey(s.mapping.target) });
-    const out = await askMapping(request, { path, signal: s.ctl.signal });
+    let usage = null;
+    const out = await askMapping(request, { path, signal: s.ctl.signal, onUsage: (u) => { usage = u; } });
+    if (usage) noteAiCall(s, { kind: 'map', path, model: est.model, usage });
     if (state.sheet !== s) return;
     const v = validateMapping(fillDateFormats(out.mapping, s.cols, s.fmt), s.parsed.headers, s.targets);
     if (v.ok) { s.mapping = v.mapping; s.guessed = true; s.ai = { status: 'done' }; }
@@ -1906,6 +1926,22 @@ async function importAskAi(note = '') {
   render();
 }
 
+// Remember what an AI call cost, on this device only (js/import-store.js importStats). Never blocks the import.
+function noteAiCall(s, { kind, path, model, usage }) {
+  try {
+    if (!isWritable()) return;
+    s.aiCalls.push(recordImportAi({ kind, path, model, usage, costUsd: costUsd(model, usage.input_tokens, usage.output_tokens) }));
+  } catch (e) { console.error('import metrics', e); }
+}
+
+function importCost(yes) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import' || s.ai.status !== 'ask-cost') return;
+  const note = s.ai.note || '';
+  if (yes) importAskAi(note, { costOk: true });
+  else { s.ai = { status: 'declined' }; render(); }
+}
+
 function importSamples(choice) {
   const s = state.sheet;
   if (!s || s.kind !== 'import' || s.ai.status !== 'ask-samples') return;
@@ -1914,8 +1950,9 @@ function importSamples(choice) {
   importAskAi(note);
 }
 
-// "New app from this file": the builder gets a description made from the column names and types, and the file waits
-// in memory. When the app is installed, the import sheet opens on its table.
+// "New app from this file": the builder gets a description made from the column names and types, and it is sent
+// straight away (0.9.0; the same path as typing it and tapping send, so the one-time AI disclosure and the free /
+// own-key choice apply as usual). The file waits in memory. When the app is installed, the import sheet opens on its table.
 function importNewApp() {
   const s = state.sheet;
   if (!s || s.kind !== 'import') return;
@@ -1925,9 +1962,8 @@ function importNewApp() {
   state.sheet = null;
   actions.new();
   pendingImport.viewId = state.view.id;
-  state.drafts.new = text;
-  toast('Check the description, then send it. Your file goes into the new app.');
-  render();
+  state.drafts.new = '';
+  sendNew(text);
 }
 
 function importConfirm() {
@@ -1935,19 +1971,170 @@ function importConfirm() {
   if (!s || s.kind !== 'import' || !s.mapping) return;
   if (!isWritable()) { toast('OneBase is open in another tab'); return; }
   try {
-    const r = runImport({ parsed: s.parsed, mapping: s.mapping, source: s.source, targets: s.targets, save: true });
+    const r = runImport({ parsed: s.parsed, mapping: s.mapping, source: s.source, targets: s.targets, save: true, aiCalls: s.aiCalls });
     if (s.ctl) s.ctl.abort();
     state.sheet = null;
     finishImport(r);
   } catch (e) { s.error = e.message; render(); }
 }
 
+// ---------- share to OneBase (0.9.0, L6): Android's share sheet -> the import sheet ----------
+// The service worker caught the share (sw.js, js/share-core.js) and sent the app to ./?share=1. Photos go to the photo path
+// (with its per-send tap), files and text to the usual reader. Nothing is sent anywhere by this step.
+const SHARE_MESSAGES = {
+  link: 'That is a link. OneBase can\'t open links yet. Share a CSV, TSV, JSON or text file, pasted text, or a photo.',
+  unsupported: 'OneBase reads CSV, TSV, JSON and text files, and photos. That file isn\'t one of those.',
+  empty: 'Nothing was shared.',
+};
+async function handleShareLanding() {
+  let flag = null;
+  try {
+    const u = new URL(location.href);
+    flag = u.searchParams.get('share');
+    if (flag === null) return false;
+    u.searchParams.delete('share');
+    history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
+  } catch { return false; }
+  if (flag !== '1') { toast('Couldn\'t read what was shared.'); render(); return true; }
+  if (!isWritable()) { toast('OneBase is open in another tab'); render(); return true; }
+  let rec = null;
+  try { rec = await globalThis.OneBaseShare.takeShare(); } catch (e) { console.error('share', e); }
+  if (!rec) { toast('Couldn\'t read what was shared.'); render(); return true; }
+  const pick = globalThis.OneBaseShare.classifyShare(rec);
+  if (pick.kind === 'none') { toast(SHARE_MESSAGES[pick.why] || SHARE_MESSAGES.unsupported); render(); return true; }
+  openImportSource();
+  if (pick.kind === 'photo') { openPhoto(pick.file.blob.type ? pick.file.blob : new Blob([pick.file.blob], { type: pick.file.type || 'image/jpeg' })); return true; }
+  if (pick.kind === 'file') {
+    if (pick.file.size > MAX_BYTES) { state.sheet.error = sizeMessage(pick.file.size); render(); return true; }
+    let text;
+    try {
+      const buf = await pick.file.blob.arrayBuffer();
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
+    } catch { state.sheet.error = 'Couldn\'t read that file.'; render(); return true; }
+    startImport(text, { name: pick.file.name || 'Shared file', kind: 'file' });
+    return true;
+  }
+  startImport(pick.text, { name: pick.name, kind: 'paste' });
+  return true;
+}
+
+// ---------- photo import (0.9.0, L5): a photo of a receipt or a handwritten log, read by the AI into rows ----------
+// Flow: pick or take a photo -> shrunk on the device (js/import-photo.js; EXIF gone) -> a sheet with the photo, the table it
+// should go into and "Send this photo to the AI to read it?" (asked EVERY time, after the one-time disclosure) -> the rows come
+// back as data, checked against the table's columns -> the usual "How should we read this?" confirm, duplicates and Undo.
+const photoName = () => `Photo ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+function dropPhotoPreview(s) {
+  if (s && s.previewUrl) { try { URL.revokeObjectURL(s.previewUrl); } catch { /* gone */ } s.previewUrl = null; }
+}
+
+async function pickImportPhoto(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  const s = state.sheet;
+  if (!file || !s || s.kind !== 'import-src') return;
+  openPhoto(file, { iface: s.iface });
+}
+
+// Also the way in for a photo shared to OneBase (js/app.js openShared). Shows the sheet at once, with the photo being prepared.
+async function openPhoto(file, { iface = null } = {}) {
+  const back = state.sheet && state.sheet.kind === 'import-src' ? state.sheet : null;
+  const fail = (msg) => {
+    if (back && state.sheet === ps) { back.error = msg; back.fresh = false; state.sheet = back; } else toast(msg);
+    render();
+  };
+  if (!importAiPath()) {
+    if (back) { back.error = 'Reading a photo needs AI. Add your own key in the key settings, or turn free AI on.'; render(); } else toast('Reading a photo needs AI. Add your own key in the key settings.');
+    return;
+  }
+  const targets = importTargets();
+  const ps = { kind: 'import-photo', fresh: !back, iface, targets, targetKey: null, image: null, previewUrl: null, status: 'preparing', error: null, ctl: null, aiCalls: [] };
+  const first = (iface && targets.find((t) => t.interfaceId === iface)) || targets[0];
+  ps.targetKey = first ? targetKey(first) : null;
+  state.sheet = ps;
+  render();
+  try {
+    const image = await preparePhoto(file);
+    if (state.sheet !== ps) return;
+    ps.image = image;
+    ps.previewUrl = URL.createObjectURL(image.blob);
+    ps.status = 'ready';
+    render();
+  } catch (e) {
+    if (state.sheet !== ps) return;
+    fail((e && e.message) || 'Couldn\'t open that photo.');
+  }
+}
+
+const photoTarget = (s) => s.targets.find((t) => targetKey(t) === s.targetKey) || null;
+function photoEstimate(s) {
+  const t = photoTarget(s);
+  if (!t || !s.image) return null;
+  const path = importAiPath();
+  if (!path) return null;
+  return estimatePhotoCost({ image: s.image, request: buildPhotoRequest({ image: s.image, target: t }) }, { path });
+}
+
+function importPhotoSheet(s) {
+  const t = photoTarget(s);
+  const est = s.status === 'ready' ? photoEstimate(s) : null;
+  const pricey = est && needsCostConfirm({ estimateUsd: est.usd, remainingFreeUsd: null });
+  const opts = s.targets.map((x) => `<option value="${esc(targetKey(x))}" ${t && targetKey(x) === targetKey(t) ? 'selected' : ''}>${esc(targetLabel(x))}</option>`).join('');
+  let main;
+  if (s.status === 'preparing') main = '<p class="hint imp-ai" role="status">Preparing the photo on your device…</p>';
+  else if (s.status === 'thinking') main = '<p class="hint imp-ai" role="status">Reading the photo…</p>';
+  else main = `<div class="card imp-ask" role="group" aria-label="Send this photo">
+      <p><b>Send this photo to the AI to read it? It leaves your device.</b></p>
+      <p class="hint">Only the photo, shrunk and with its location and camera details removed, and the column names of the table below are sent. Nothing else. ${pricey ? `<b>This may cost about ${esc(formatCost(est.usd))}.</b>` : ''}</p>
+      <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="import-photo-send" ${t ? '' : 'disabled'}>Send</button></div></div>`;
+  return `<div class="sheet-head"><div><h2>Read a photo</h2><p>The AI reads the rows it can see. You check them before anything is added.</p></div></div>
+    ${s.previewUrl ? `<img class="imp-photo-preview" src="${esc(s.previewUrl)}" alt="The photo to read">` : ''}
+    ${s.targets.length ? `<div class="card"><label class="row field"><span class="field-label">Into</span><select data-change="import-photo-target" aria-label="Which table" ${s.status === 'thinking' ? 'disabled' : ''}>${opts}</select></label></div>` : '<p class="hint">None of your apps can take new rows yet.</p>'}
+    ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
+    ${main}
+    ${s.status === 'thinking' ? '<div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button></div>' : ''}`;
+}
+
+async function importPhotoSend() {
+  const s = state.sheet;
+  if (!s || s.kind !== 'import-photo' || s.status !== 'ready') return;
+  const t = photoTarget(s);
+  if (!t) return;
+  const path = importAiPath();
+  if (!path) { s.error = 'Reading a photo needs AI. Add your own key in the key settings.'; render(); return; }
+  // This tap is the per-photo OK. The one-time disclosure comes first; "Not now" sends nothing.
+  if (!(await ensureAiConsent())) { if (state.sheet === s) { s.error = 'Nothing was sent.'; render(); } return; }
+  if (state.sheet !== s) return;
+  s.status = 'thinking'; s.error = null;
+  s.ctl = new AbortController();
+  render();
+  const request = buildPhotoRequest({ image: s.image, target: t });
+  const est = estimatePhotoCost({ image: s.image, request }, { path });
+  try {
+    let usage = null;
+    const out = await askPhoto(request, { path, signal: s.ctl.signal, onUsage: (u) => { usage = u; } });
+    if (usage) noteAiCall(s, { kind: 'photo', path, model: est.model, usage });
+    if (state.sheet !== s) return;
+    if (!out.table) { s.status = 'ready'; s.error = 'No rows could be read from that photo. Try a closer, brighter, flatter one.'; render(); return; }
+    const calls = s.aiCalls;
+    dropPhotoPreview(s);
+    beginImport({ parsed: tableToParsed(out.table), source: { name: photoName(), kind: 'photo' }, preferIface: t.interfaceId, preferKey: targetKey(t), aiCalls: calls });
+  } catch (e) {
+    if (state.sheet !== s || (e && e.name === 'AbortError')) return;
+    s.status = 'ready';
+    s.error = (e && e.message) || 'The AI couldn\'t be reached.';
+    render();
+  }
+}
+
 function importHistorySheet(s) {
   const list = listImports();
+  const costs = importCosts();
+  const st = importStats();
   const rows = list.map((imp) => {
     const app = getIface(imp.target_iface);
     const where = `${app ? app.spec.name : imp.target_table} · ${imp.target_table}`;
-    const stat = `Added ${imp.rows_added}, skipped ${dupText(imp.rows_skipped)}${imp.status === 'undone' && imp.kept ? ` · kept ${imp.kept} you changed` : ''}`;
+    const cost = costs.get(imp.id);
+    const stat = `Added ${imp.rows_added}, skipped ${dupText(imp.rows_skipped)}${imp.status === 'undone' && imp.kept ? ` · kept ${imp.kept} you changed` : ''}${cost ? ` · AI about ${formatCost(cost)}` : ''}`;
     const btn = imp.status === 'undone' ? '<span class="get done">Undone</span>' : imp.rows_added ? `<button class="get" data-act="import-undo" data-id="${esc(imp.id)}">Undo</button>` : '';
     return `<div class="row imp-hist" data-import="${esc(imp.id)}"><span class="item-main"><span class="item-title">${esc(imp.source)}</span><span class="item-sub">${esc(relTime(imp.created_at))} · ${esc(where)}</span><span class="item-sub">${esc(stat)}</span></span>${btn}</div>`;
   }).join('');
@@ -1957,7 +2144,9 @@ function importHistorySheet(s) {
       ${c.gone ? `<p class="hint">${c.gone} ${c.gone === 1 ? 'row was' : 'rows were'} already deleted.</p>` : ''}
       ${c.children ? `<p class="hint">${c.children} linked ${c.children === 1 ? 'row' : 'rows'} in other tables go with them.</p>` : ''}
       <div class="sheet-actions"><button class="btn" data-act="import-undo-cancel">Cancel</button>${c.edited ? '<button class="btn danger" data-act="import-undo-all">Remove them too</button><button class="btn primary" data-act="import-undo-keep">Keep them</button>' : '<button class="btn primary" data-act="import-undo-keep">Undo import</button>'}</div></div>` : '';
+  const metrics = st.total ? `<p class="hint imp-stats" role="status">${Math.round(st.successRate * 100)}% kept · ${st.total} import${st.total === 1 ? '' : 's'}, ${st.undone} undone · average AI cost ${esc(formatCost(st.avgCost))}. Counted on this device only.</p>` : '';
   return `<div class="sheet-head"><div><h2>Import history</h2><p>Undo removes exactly the rows an import added.</p></div></div>
+    ${metrics}
     ${panel}
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     ${rows ? `<div class="card">${rows}</div>` : '<p class="hint center">No imports yet.</p>'}
@@ -2371,8 +2560,11 @@ const actions = {
     if (!s || s.kind !== 'import-src' || !(s.text || '').trim()) return;
     startImport(s.text, { name: 'Pasted text', kind: 'paste', preferIface: s.iface });
   },
+  'import-photo-send'() { importPhotoSend(); },
   'import-samples-yes'() { importSamples(true); },
   'import-samples-no'() { importSamples(false); },
+  'import-cost-yes'() { importCost(true); },
+  'import-cost-no'() { importCost(false); },
   'import-new-app'() { importNewApp(); },
   'import-confirm'() { importConfirm(); },
   'import-undo'(el) { importUndoTap(el.dataset.id, false); },
@@ -2396,7 +2588,8 @@ const actions = {
   'close-sheet'() {
     const s = state.sheet;
     if (s && s.kind === 'ai-consent') { closeAiConsent(false); return; }
-    if (s && s.kind === 'import' && s.ctl) s.ctl.abort();
+    if (s && (s.kind === 'import' || s.kind === 'import-photo') && s.ctl) s.ctl.abort();
+    if (s && s.kind === 'import-photo') dropPhotoPreview(s);
     if (s && s.kind === 'agent-chat') { focusFab = true; state.agent.always = false; denyAllConsents(); }
     state.sheet = s && s.kind === 'feedback' && s.returnTo ? s.returnTo : null;
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
@@ -3160,6 +3353,8 @@ $app.addEventListener('change', (e) => {
   if (c === 'restore-file') { pickRestoreFile(el); return; }
   if (c === 'fb-files') { pickFeedbackFiles(el); return; }
   if (c === 'import-file') { pickImportFile(el); return; }
+  if (c === 'import-photo') { pickImportPhoto(el); return; }
+  if (c === 'import-photo-target') { const s = state.sheet; if (s && s.kind === 'import-photo') { s.targetKey = el.value; s.error = null; render(); } return; }
   if (c === 'import-target' || c === 'import-col' || c === 'import-fmt') { importChange(c, el); return; }
   if (c === 'bind-table') { state.sheet.choice[el.dataset.slot].table = el.value; state.sheet.error = null; render(); }
   if (c === 'rule-sort') { const [col, dir] = el.value.split(':'); changeRule(el.dataset.block, (b) => { b.sort = { col, dir }; }); }
@@ -3426,7 +3621,8 @@ async function becomeWriter() {
     await refreshStorage();
     render();
     if (isStandalone()) requestPersistence();
-    if (feedbackConfigured() && inboxConsent() == null) openInboxConsent();
+    const shared = await handleShareLanding();
+    if (!shared && feedbackConfigured() && inboxConsent() == null) openInboxConsent();
     else syncInBackground();
     restoreShake();
   } catch (e) {

@@ -24,7 +24,7 @@ const AI_MAPPING = {
 
 async function setup(page, { key = false, consent = true } = {}) {
   await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
-  if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '1'));
+  if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '2'));
   if (key) await page.addInitScript(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
@@ -286,7 +286,9 @@ test('a bad file gets a friendly refusal and the sheet stays open; a table with 
   await expect(sheet(page).locator('[data-act="import-confirm"]')).toBeDisabled();
   // "New app from this file" hands the columns to the builder as a description.
   await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
-  await expect(page.locator('textarea[name="msg"]')).toHaveValue(/Zebra \(text\), Quux \(text\)/);
+  // 0.9.0: the description is sent to the builder straight away, as the first message of the chat.
+  await expect(page.locator('.msg.me .bubble').first()).toContainText('Zebra (text), Quux (text)');
+  await expect(page.locator('textarea[name="msg"]')).toHaveValue('');
 });
 
 test('New app from this file: the builder gets a description, and after install the file imports into the new app\'s table', async ({ page }) => {
@@ -294,16 +296,13 @@ test('New app from this file: the builder gets a description, and after install 
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
   await page.locator('.home [data-act="import-open"]').click();
-  await sheet(page).locator('textarea[data-input="import-paste"]').fill('When,Distance,Reason\n2024-05-01,12.5,Client visit\n2024-05-02,8,Supplier\n2024-05-03,30,Airport');
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('When,Mileage,Reason\n2024-05-01,12.5,Client visit\n2024-05-02,8,Supplier\n2024-05-03,30,Airport');
   await sheet(page).locator('[data-act="import-paste-go"]').click();
   await sheet(page).locator('[data-change="import-target"], [data-act="import-new-app"]').first().waitFor();
   if (await sheet(page).locator('[data-change="import-target"]').count()) await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
   else await sheet(page).locator('[data-act="import-new-app"]').click();
-  const box = page.locator('textarea[name="msg"]');
-  await expect(box).toHaveValue(/When \(date\), Distance \(number\), Reason \(text\)/);
-  // The person edits the description (here: the scripted mileage example) and sends it.
-  await box.fill('Track my car mileage for work trips');
-  await page.locator('form[data-chat="new"] .send').click();
+  // 0.9.0: sent on its own (no AI here, so the scripted mileage example answers it); nothing to tap.
+  await expect(page.locator('.msg.me .bubble').first()).toContainText('When (date), Mileage (number), Reason (text)');
   await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-act="draft-bind"]').click();
   await page.locator('[data-act="bind-allow"]').click();
@@ -316,4 +315,101 @@ test('New app from this file: the builder gets a description, and after install 
   await expect(page.locator('.toast.undo')).toContainText('Imported 3, skipped 0 duplicates');
   const got = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT date, miles FROM trips ORDER BY id'));
   expect(got).toEqual([{ date: '2024-05-01', miles: 12.5 }, { date: '2024-05-02', miles: 8 }, { date: '2024-05-03', miles: 30 }]);
+});
+
+test('New app from this file sends the description to the builder on its own, through the free server and behind the AI disclosure', async ({ page }) => {
+  const seen = [];
+  await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
+  await page.route(FREE, async (route) => {
+    const body = JSON.parse(route.request().postData());
+    seen.push(body);
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'paused', message: 'paused' } }) });
+  });
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill('Zebra,Quux\nfoo,bar');
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+  await expect(page.getByText('Before you use AI')).toBeVisible();
+  await page.getByRole('button', { name: 'Not now' }).click();
+  await sheet(page).locator('[data-change="import-target"], [data-act="import-new-app"]').first().waitFor();
+  if (await sheet(page).locator('[data-change="import-target"]').count()) await sheet(page).locator('[data-change="import-target"]').selectOption('__new__');
+  else await sheet(page).locator('[data-act="import-new-app"]').click();
+  // The one-time disclosure comes first (it was asked for the mapping, and declined): nothing has been sent yet.
+  await expect(page.getByText('Before you use AI')).toBeVisible();
+  expect(seen).toHaveLength(0);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect.poll(() => seen.length).toBe(1);
+  expect(seen[0].kind).toBe('new');
+  expect(seen[0].messages[0].content).toContain('Zebra (text), Quux (text)');
+  expect(JSON.stringify(seen[0])).not.toContain('foo'); // the rows never go to the builder
+});
+
+// ---- 0.9.0: the cost question and the import metrics (L11) ----
+const WIDE_CSV = (extra = 40) => `Date,${Array.from({ length: extra - 1 }, (_, i) => `Field ${i + 1}`).join(',')}\n2024-06-01,${Array(extra - 1).fill('x').join(',')}\n2024-06-02,${Array(extra - 1).fill('y').join(',')}`;
+const DAY_ONLY = { target: { interfaceId: 'igym', table: 'lifts' }, columns: { Date: { to: 'day', as: 'date', dateFormat: 'YMD' } } };
+async function mockOwn(page, usage = { input_tokens: 2500, output_tokens: 250 }) {
+  const direct = [];
+  await page.route(FREE, (route) => route.abort());
+  await page.route(API, async (route) => {
+    direct.push(JSON.parse(route.request().postData()));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(DAY_ONLY) }], usage }) });
+  });
+  return direct;
+}
+async function pasteWide(page) {
+  await page.locator('.home [data-act="import-open"]').click();
+  await sheet(page).locator('textarea[data-input="import-paste"]').fill(WIDE_CSV());
+  await sheet(page).locator('[data-act="import-paste-go"]').click();
+}
+
+test('a call that may cost over 2 cents asks first; "Use the device\'s guess" sends nothing', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('onebase.model', 'claude-opus-5-5'));
+  await setup(page, { key: true });
+  const direct = await mockOwn(page);
+  await pasteWide(page);
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  const ask = sheet(page).locator('.imp-ask');
+  await expect(ask).toContainText(/This import may cost about \d(\.\d)?¢|\$/);
+  await expect(ask).toContainText('Continue?');
+  await expect(ask).toContainText('billed to your API key');
+  expect(direct).toHaveLength(0);
+  await ask.locator('[data-act="import-cost-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('Nothing was sent');
+  expect(direct).toHaveLength(0);
+  // The device's guess still imports, and no AI cost is recorded.
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 2');
+  const calls = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT COUNT(*) AS n FROM _ob_import_ai')[0].n);
+  expect(calls).toBe(0);
+});
+
+test('Continue makes the call; the cost lands in the import history with the success rate and average cost', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('onebase.model', 'claude-opus-5-5'));
+  await setup(page, { key: true });
+  const direct = await mockOwn(page);
+  await pasteWide(page);
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await sheet(page).locator('[data-act="import-cost-yes"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('The AI refined this guess');
+  expect(direct).toHaveLength(1);
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 2');
+  // 2500 in and 250 out on Opus = 4*2500/1e6 + 20*250/1e6 = $0.015
+  await page.getByRole('button', { name: 'My Data' }).click();
+  await page.locator('.scroll [data-act="import-history"]').click();
+  await expect(sheet(page).locator('.imp-stats')).toContainText('100% kept · 1 import, 0 undone · average AI cost 1.5¢');
+  await expect(sheet(page).locator('.imp-hist').first()).toContainText('AI about 1.5¢');
+  await sheet(page).locator('.imp-hist [data-act="import-undo"]').click();
+  await expect(sheet(page).locator('.imp-stats')).toContainText('0% kept · 1 import, 1 undone');
+});
+
+test('a cheap call does not ask: no cost question for a small file on the free server', async ({ page }) => {
+  await setup(page);
+  const m = await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-yes"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('The AI refined this guess');
+  await expect(sheet(page).locator('[data-act="import-cost-yes"]')).toHaveCount(0);
+  expect(m.sent).toHaveLength(1);
 });

@@ -1,7 +1,8 @@
 // Offline support. Everything the app needs is precached on install.
 // Requests go network-first so a new deploy shows up immediately when online,
 // and fall back to the cache when offline.
-const CACHE = 'onebase-0.8.0'; // keep in step with VERSION in js/version.js
+const CACHE = 'onebase-0.9.0'; // keep in step with VERSION in js/version.js
+importScripts('js/share-core.js'); // Android share target (L6): the pure part, js/share-core.js (sets self.OneBaseShare)
 const FILES = [
   './',
   'index.html',
@@ -24,7 +25,10 @@ const FILES = [
   'js/import.js',
   'js/import-store.js',
   'js/import-ai.js',
+  'js/import-photo.js',
+  'js/share-core.js',
   'js/ai-consent.js',
+  'js/ai-prices.js',
   'js/lock.js',
   'js/recipes.js',
   'js/lint.js',
@@ -63,6 +67,11 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
+  // Something shared to OneBase from another Android app (manifest share_target): keep it on the device, open the app on it.
+  if (self.OneBaseShare.isShareRequest(req, self.registration.scope)) {
+    e.respondWith(self.OneBaseShare.handleSharePost(req, { save: self.OneBaseShare.saveShare, scope: self.registration.scope }));
+    return;
+  }
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
     fetch(req, { cache: 'no-cache' })

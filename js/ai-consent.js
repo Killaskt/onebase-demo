@@ -9,14 +9,16 @@
 //
 // Per-send taps are separate from this screen. Sample rows of an imported file: the "Send 5 sample rows to help the AI read
 // this file?" card (Yes / Just column names), asked once per import in js/app.js importAskAi() and honoured by
-// buildMapRequest() in js/import-ai.js, which sends no rows unless the answer was Yes and never more than 5. Photos: see L5.
-export const AI_CONSENT_VERSION = 1;
+// buildMapRequest() in js/import-ai.js, which sends no rows unless the answer was Yes and never more than 5. Photos (0.9.0): "Send this photo to the
+// AI to read it? It leaves your device.", asked for every photo in js/app.js importPhotoSend() (after this gate), see js/import-photo.js.
+export const AI_CONSENT_VERSION = 2; // 2 (0.9.0): the copy names imports and photos
 export const AI_CONSENT_STORE = 'onebase.aiConsent';
 
 export const AI_CONSENT_COPY = {
   title: 'Before you use AI',
   body: [
     'What you type, and the details the AI needs (app names, columns and counts; rows only if you use your own key and approve each read), is sent to Anthropic\'s Claude to answer.',
+    'Imports send column names; sample rows or a photo only when you say yes each time.',
     'OneBase doesn\'t store your prompts on its server. With your own key, requests go straight from your device to Anthropic.',
   ],
   yes: 'Continue',

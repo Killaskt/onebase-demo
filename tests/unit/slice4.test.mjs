@@ -164,20 +164,20 @@ describe('minVersion', () => {
     assert.equal(isVersion('0.4'), false);
     assert.equal(isVersion(4), false);
   });
-  test('VERSION is 0.8.0 and the service worker cache matches', async () => {
-    assert.equal(VERSION, '0.8.0');
+  test('VERSION is 0.9.0 and the service worker cache matches', async () => {
+    assert.equal(VERSION, '0.9.0');
     const { readFileSync } = await import('node:fs');
-    assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.8\.0'/);
+    assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.9\.0'/);
     assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /'js\/rows\.js'/);
   });
   test('the validator accepts minVersion up to VERSION and rejects higher or malformed', () => {
     for (const v of [undefined, '0.1.0', '0.3.9', VERSION]) { const s = ok(); if (v) s.minVersion = v; assert.deepEqual(validateSpec(s), [], String(v)); assert.equal(versionOk(v), true); }
-    for (const v of ['0.8.1', '0.9.0', '1.0.0']) { const s = ok(); s.minVersion = v; assert.match(validateSpec(s).join('|'), /needs OneBase/); assert.equal(versionOk(v), false); }
+    for (const v of ['0.9.1', '0.10.0', '1.0.0']) { const s = ok(); s.minVersion = v; assert.match(validateSpec(s).join('|'), /needs OneBase/); assert.equal(versionOk(v), false); }
     for (const v of ['4', 'latest', 5, '0.4']) { const s = ok(); s.minVersion = v; assert.match(validateSpec(s).join('|'), /minVersion must look like/); }
   });
   test('openProblem: null when fine, newer for a higher minVersion, invalid for a spec this build rejects', () => {
     assert.equal(openProblem(ok()), null);
-    const n = ok(); n.minVersion = '0.9.0';
+    const n = ok(); n.minVersion = '0.10.0';
     assert.equal(openProblem(n).kind, 'newer');
     const i = ok(); i.blocks = [{ type: 'hologram' }];
     assert.equal(openProblem(i).kind, 'invalid');

@@ -24,11 +24,13 @@ import { parseSource, inferColumns, guessMapping, validateMapping, setColumn, fi
 import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables, recordImportAi, importStats, importCosts } from './import-store.js';
 import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, estimateMapCost } from './import-ai.js';
 import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
+import { wireAgentFab, FAB_DECOR } from './agent-fab.js';
 import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
 import { preparePhoto, buildPhotoRequest, askPhoto, estimatePhotoCost, tableToParsed } from './import-photo.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool } from './free-chat.js';
 
 const $app = document.getElementById('app');
+wireAgentFab($app);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const rowsText = (n) => `${n} row${n === 1 ? '' : 's'}`;
 // block: a full-screen state that replaces the app (loading, read error, other tab).
@@ -181,7 +183,7 @@ function blockScreen() {
 const MAX_PILL_TABS = 5; // the spec validator caps tabs at 5; never draw more even if one slips through
 function floatingNav(pill = '') {
   const hide = state.sheet ? ' hidden' : '';
-  return `<div class="fnav ${pill ? 'has-pill' : 'no-pill'}">${pill}<button class="agent-fab" data-act="agent-chat" aria-label="Agent chat" aria-haspopup="dialog"${hide}>${ICON.agent}</button></div>`;
+  return `<div class="fnav ${pill ? 'has-pill' : 'no-pill'}">${pill}<button class="agent-fab" data-act="agent-chat" aria-label="Agent chat" aria-haspopup="dialog"${hide}>${ICON.agent}${FAB_DECOR}</button></div>`;
 }
 function tabbar() {
   const tab = (id, label, icon) => `<button class="tab ${state.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${icon}<span class="tab-label">${label}</span></button>`;

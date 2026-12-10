@@ -64,8 +64,9 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-10)
 
-- **0.11.1 (in review, PR from `claude/eager-mendel-xc3ns6`):** nav polish: a stronger edge and shadow on the floating nav; the agent button is a violet gradient with idle particles, a springy press with a burst, and best-effort haptics (docs/nav-polish.md, js/agent-fab.js).
-- **Live on main: 0.11.0.**
+- **0.12.0 (in review, PR from `claude/eager-mendel-xc3ns6`; needs the `ai` server redeploy and the new chat prompt hash before merge):** one agent, aware of where you are (docs/unified-agent.md). The agent button, the New interface tile and Edit with agent open the same chat sheet; builds show as a build card (plan, progress, full-screen preview, what changed with Undo, model note); an unsaved draft is pinned with Save and Discard and survives reload; free chat gains build/edit hand-off and `onebase__compare` (needs a server deploy and a new prompt hash, not done). `js/unified.js` holds the pure routing and draft logic.
+- **Live on main: 0.11.1.**
+  - **0.11.1:** nav polish: a stronger edge and shadow on the floating nav; the agent button is a violet gradient with idle particles, a springy press with a burst, and best-effort haptics (docs/nav-polish.md, js/agent-fab.js).
   - **0.11.0:** free edits start on Haiku with a one-time Sonnet retry when a guard flags the result (the model picker and the "what changed" card say which model ran); "Ask your life" (`onebase__compare`, own-key chat only for now, docs/ask-your-life.md); opt-in evals for edit models and compare planning; the free server uses prompt caching (`ai` v7).
   - **0.10.0:** App look (S2 M1–M5): `spec.look`, layout B, Home as Modules tiles, the App look sheet, and the agent picks the look (M5, #27).
   - **0.9.0:** import phase 2: photo import, Android share target, a cost check for imports over 2¢, and an import quality harness.
@@ -78,8 +79,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 - **Story S2, App look:** M1–M5 shipped in 0.10.0.
   - Parked: M4b (role colours, only if the watch item shows a need) and M6 (screenshot comparison, once the design settles).
   - See docs/app-look.md.
-- **Built, not released (branch `claude/unified-agent`, from 0.11.0, no version bump):** one agent, aware of where you are (docs/unified-agent.md). The agent button, the New interface tile and Edit with agent open the same chat sheet; builds show as a build card (plan, progress, full-screen preview, what changed with Undo, model note); an unsaved draft is pinned with Save and Discard and survives reload; free chat gains build/edit hand-off and `onebase__compare` (needs a server deploy and a new prompt hash, not done). `js/unified.js` holds the pure routing and draft logic.
-- **Next:** review and release the unified agent, then deploy the free server change with Shaz's approval.
+- **Next:** deploy the free server change (Shaz approves), merge 0.12.0; agent button colour/aura follow-up; then "My Base" (the My Data redesign, design in review). Native app decision (React Native/Expo proposed) on the grill-me list.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there.
 

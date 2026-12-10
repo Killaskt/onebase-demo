@@ -42,12 +42,24 @@ Supersedes the violet gradient and white icon above.
   glow `rgba(232,149,43,.4)`. The icon on it is the dark ink `#1B1A17`: white on amber is only about 1.8:1.
   On light Home the fill itself is under 3:1 against the paper; the lip (`#b86f12`, 3.5:1) carries the edge. This is
   the colour Shaz approved, so the 3:1 rule below is applied to app colours only.
-- **Inside an app** the button takes the opposite of the app's accent: the accent's OKLCH hue plus 180 degrees, chroma
-  0.17. The lightness starts near the middle and moves (darker on light backgrounds, lighter on dark ones) until both
-  gradient stops are at least 3:1 against the app's paper and surface, and white or dark ink is at least 3:1 on both
-  stops (whichever is higher wins). In practice light apps get a mid-tone button with a dark icon.
-- On light backgrounds a yellow dark enough for 3:1 turns olive or mustard, so complements between 75 and 118 degrees
-  lean to golden orange (72) or leaf green (128).
+- **Inside an app** the button takes the opposite of the app's accent, kept vivid (Shaz, PR #31 follow-up):
+  - Start at the complement: the accent's OKLCH hue plus 180 degrees.
+  - Try a fixed set of 42 candidates: 7 hues (the complement and +-10, +-20, +-30 degrees) x 6 lightness steps
+    (light pages 0.68 down to 0.48, dark pages 0.62 up to 0.82; the lighter gradient stop sits 0.06 above). Each takes
+    the highest chroma that fits sRGB, found by look.js's fixed 20-step bisection and capped at 0.20 (vivid, not neon).
+  - Keep the candidates whose two stops are at least 3:1 against the app's paper and surface and whose icon (white or
+    dark ink, whichever is higher) is at least 3:1 on both stops.
+  - Pick the most vivid (highest OKLCH chroma of the weaker stop). Chroma within 0.002 counts as a tie and goes to the
+    hue nearest the complement, then to the earlier lightness step.
+  - If none qualifies, keep the most vivid fill at the complement whose icon reads, and let the lip carry the 3:1 edge,
+    as on Home's amber: the lip is tried at 0.17, 0.25, 0.33 and 0.41 under the fill until it reaches 3:1.
+    Real looks never get here; a unit test forces it with a mid-grey background.
+  - Constant work: the same 42 candidates every call, and results are remembered in a small Map (64 entries) keyed by
+    hue, mood and theme (or by accent, backgrounds and theme). applyLook() calls it when the screen or look changes,
+    never per frame.
+  - Examples (light / dark): red app 25 -> blue `#0092c4`-`#007db6` / `#08c1ff`-`#00a9f4`; green 145 -> magenta
+    `#c760db`-`#bd48b9` / `#ce66e2`-`#c44ec0`; blue 250 -> red-orange `#f35728`-`#d05400` / `#fa5d32`-`#da5700`;
+    yellow 95 -> blue-violet `#5d77fc`-`#615de5` (white icon) / violet `#ae74fe`-`#a95be0`.
 - An accent with OKLCH chroma under 0.035 (grey or near-colourless) falls back to amber. Today every look has a hue, so
   this guards explicit colours (`fabColors({ accent, bg }, theme)`), for example future role overrides.
 
@@ -67,8 +79,9 @@ Supersedes the violet gradient and white icon above.
   opened, and the edge swipe still opens the drawer. Reduced motion: no slide.
 
 ### Tests
-- Unit: tests/unit/fab-colors.test.mjs (amber, six hues, contrast for every 5 degrees in each mood, light and dark,
-  grey fallback, CSS defaults equal `FAB_AMBER`).
+- Unit: tests/unit/fab-colors.test.mjs (amber, six hues within 30 degrees of the complement, vivid blue-in-light and
+  yellow-in-dark, contrast for every 5 degrees in each mood, light and dark, grey fallback, the lip fallback, a fixed
+  42-candidate search, the cached object on a second call, CSS defaults equal `FAB_AMBER`).
 - e2e: tests/e2e/agent-button.spec.mjs (amber through computed variables, two apps with opposite hues and back to
   amber, ring animates and pauses, reduced motion, seam colour, size, hit area, tap, keyboard and name, slide-out once).
 

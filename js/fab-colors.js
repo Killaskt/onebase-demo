@@ -1,11 +1,14 @@
 // The agent button's colour (0.12.1). Pure: no DOM. app.js turns the result into CSS variables on #app when the screen
 // changes (--fab-a, --fab-b, --fab-lip, --fab-glow, --fab-tint, --fab-icon); nothing here runs per frame.
 //   Home (no look):   amber, the colours Shaz approved.
-//   Inside an app:    the opposite of the app's accent colour (its complementary hue), tuned until both gradient stops
-//                     reach 3:1 against the app's backgrounds and the icon (white or dark) reaches 3:1 on both stops.
-//   Grey or near-colourless accents fall back to amber.
+//   Inside an app:    the opposite of the app's accent colour, kept vivid: a fixed search over 7 hues (the complement
+//                     and +-10/20/30 degrees) and 6 lightness steps at the highest in-gamut chroma picks the most vivid
+//                     candidate whose stops reach 3:1 against the app's backgrounds and whose icon (white or dark)
+//                     reaches 3:1 on both stops; ties go to the hue nearest the complement. If none qualifies, the most
+//                     vivid fill at the complement is kept and the lip carries the 3:1 edge (as on Home's amber).
+//   Grey or near-colourless accents fall back to amber. Results are memoised per input.
 // The drawer seam (styles.css, .edge-seam) reads the same variables, so it always matches the button.
-import { lookTokens, oklch, contrast } from './look.js';
+import { lookTokens, normalizeLook, oklch, contrast } from './look.js';
 
 export const FAB_ICON_LIGHT = '#FFFFFF';
 export const FAB_ICON_DARK = '#1B1A17'; // the OneBase ink
@@ -51,38 +54,103 @@ function context(look, theme) {
   return { accent: t.accent, bg: [t.paper, t.surface], dark: t.scheme === 'dark' };
 }
 
-// { a, b, lip, glow, tint, icon, hue, amber } for one screen. theme: 'light' | 'dark' (the resolved OneBase theme).
-export function fabColors(look, theme = 'light') {
-  const ctx = context(look, theme);
-  if (!ctx) return FAB_AMBER;
-  const [, accentC, accentH] = hexToOklch(ctx.accent);
-  if (accentC < GREY_CHROMA) return FAB_AMBER;
-  let h = (accentH + 180) % 360;
-  // On light backgrounds a yellow dark enough for 3:1 turns olive or mustard, so that band leans to the nearer of
-  // golden orange or leaf green (still across the wheel from the accent, still reads as its opposite).
-  if (!ctx.dark && h > 75 && h < 118) h = h <= 100 ? 72 : 128;
-  const C = 0.17;
-  // Light backgrounds: start bright and darken; dark backgrounds: start mid and lighten. The first lightness where both
-  // stops clear 3:1 on every background and one of the two icons clears 3:1 on both stops wins.
-  const step = ctx.dark ? 0.01 : -0.01;
-  for (let L = ctx.dark ? 0.66 : 0.7, i = 0; i < 60; i++, L += step) {
-    const a = oklch(Math.min(0.97, L + 0.06), C, h - 6);
-    const b = oklch(L, C, h + 6);
-    if (minC(a, ctx.bg) < MIN_CONTRAST || minC(b, ctx.bg) < MIN_CONTRAST) continue;
-    const white = minC(FAB_ICON_LIGHT, [a, b]);
-    const dark = minC(FAB_ICON_DARK, [a, b]);
-    if (Math.max(white, dark) < MIN_CONTRAST) continue;
-    return {
-      a, b,
-      lip: oklch(Math.max(0.12, L - 0.17), C * 0.9, h + 6),
-      glow: rgba(b, 0.4),
-      tint: oklch(Math.min(0.96, L + 0.22), C * 0.6, h - 6),
-      icon: white >= dark ? FAB_ICON_LIGHT : FAB_ICON_DARK,
-      hue: Math.round(h),
-      amber: false,
-    };
+// ---------- the search (fixed size: constant work per call) ----------
+// Hues tried around the true complement, and the lightness steps tried for each (the deeper gradient stop; the lighter
+// stop sits 0.06 above it). Every candidate takes the highest chroma that fits sRGB at its lightness and hue (look.js's
+// oklch() clamps chroma with a fixed 20-step bisection), capped at C_MAX so nothing turns neon.
+export const FAB_HUE_OFFSETS = Object.freeze([0, -10, 10, -20, 20, -30, 30]);
+export const FAB_L_STEPS = Object.freeze({
+  // In preference order: when two candidates tie on chroma, the earlier step wins (the brightest fill that still stands
+  // out on a pale page; the calmest fill that stands out on a dark one).
+  light: Object.freeze([0.68, 0.64, 0.6, 0.56, 0.52, 0.48]),
+  dark: Object.freeze([0.62, 0.66, 0.7, 0.74, 0.78, 0.82]),
+});
+export const FAB_CANDIDATES = FAB_HUE_OFFSETS.length * FAB_L_STEPS.light.length; // 42, the same for every call
+const LIP_STEPS = Object.freeze([0.17, 0.25, 0.33, 0.41]); // how far the lip sits under the fill, tried in order
+const C_MAX = 0.2; // vivid, not neon
+const STOP_LIFT = 0.06;
+const TIE = 0.002; // chroma within this counts as a tie; the hue nearer the complement wins
+
+const chroma = (hex) => hexToOklch(hex)[1];
+let work = 0; // candidates scored by the last uncached call (for tests: always FAB_CANDIDATES)
+export const fabSearchWork = () => work;
+
+function candidate(L, h, bg) {
+  work++;
+  const a = oklch(Math.min(0.97, L + STOP_LIFT), C_MAX, h - 4);
+  const b = oklch(L, C_MAX, h + 4);
+  const white = minC(FAB_ICON_LIGHT, [a, b]);
+  const dark = minC(FAB_ICON_DARK, [a, b]);
+  return {
+    L, h, a, b,
+    vivid: Math.min(chroma(a), chroma(b)),
+    fits: minC(a, bg) >= MIN_CONTRAST && minC(b, bg) >= MIN_CONTRAST,
+    iconOk: Math.max(white, dark) >= MIN_CONTRAST,
+    icon: white >= dark ? FAB_ICON_LIGHT : FAB_ICON_DARK,
+  };
+}
+
+function search(ctx) {
+  work = 0;
+  const [, , accentH] = hexToOklch(ctx.accent);
+  const comp = (accentH + 180) % 360;
+  const steps = FAB_L_STEPS[ctx.dark ? 'dark' : 'light'];
+  let best = null; // the most vivid candidate that meets both rules
+  let atComp = null; // the most vivid candidate at the true complement whose icon reads (the fallback)
+  for (const off of FAB_HUE_OFFSETS) {
+    for (const L of steps) {
+      const c = candidate(L, (comp + off + 360) % 360, ctx.bg);
+      c.off = Math.abs(off);
+      if (off === 0 && c.iconOk && (!atComp || c.vivid > atComp.vivid)) atComp = c;
+      if (!c.fits || !c.iconOk) continue;
+      if (!best || c.vivid > best.vivid + TIE || (Math.abs(c.vivid - best.vivid) <= TIE && c.off < best.off)) best = c;
+    }
   }
-  return FAB_AMBER; // no lightness works (not reachable with real looks): the approved amber
+  const pick = best || atComp;
+  if (!pick) return null;
+  // The lip: normally 0.17 under the fill. When no fill reaches 3:1 on the background (the fallback), the lip and edge
+  // carry the boundary, like Home's amber, so the first lip step that reaches 3:1 is used.
+  let lip = oklch(Math.max(0.12, pick.L - LIP_STEPS[0]), C_MAX * 0.9, pick.h + 4);
+  if (!best) {
+    for (const d of LIP_STEPS) {
+      lip = oklch(Math.max(0.12, pick.L - d), C_MAX * 0.9, pick.h + 4);
+      if (minC(lip, ctx.bg) >= MIN_CONTRAST) break;
+    }
+  }
+  return Object.freeze({
+    a: pick.a, b: pick.b, lip,
+    glow: rgba(pick.b, 0.4),
+    tint: oklch(Math.min(0.96, pick.L + 0.22), 0.6 * chroma(pick.a), pick.h - 4),
+    icon: pick.icon,
+    hue: Math.round(pick.h) % 360,
+    comp: Math.round(comp) % 360,
+    fallback: !best,
+    amber: false,
+  });
+}
+
+// Results are remembered per input, so a re-render of the same screen costs one Map lookup. Small and bounded.
+const cache = new Map();
+const CACHE_MAX = 64;
+function cacheKey(look, theme) {
+  if (!look || typeof look !== 'object') return null;
+  if (typeof look.accent === 'string') return `c|${look.accent}|${(look.bg || []).join(',')}|${look.scheme || ''}|${theme}`;
+  const k = normalizeLook(look);
+  return k ? `l|${k.hue}|${k.mood}|${theme}` : null;
+}
+
+// { a, b, lip, glow, tint, icon, hue, comp, fallback, amber } for one screen. theme: 'light' | 'dark' (the resolved
+// OneBase theme). Call it when the screen or the look changes, never per frame.
+export function fabColors(look, theme = 'light') {
+  const key = cacheKey(look, theme === 'dark' ? 'dark' : 'light');
+  if (!key) return FAB_AMBER;
+  if (cache.has(key)) return cache.get(key);
+  const ctx = context(look, theme);
+  let out = FAB_AMBER;
+  if (ctx && hexToOklch(ctx.accent)[1] >= GREY_CHROMA) out = search(ctx) || FAB_AMBER;
+  if (cache.size >= CACHE_MAX) cache.clear();
+  cache.set(key, out);
+  return out;
 }
 
 // The CSS variables for one screen, as a style-attribute fragment ("--fab-a:#...;...").

@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fabColors, fabStyle, hexToOklch, FAB_AMBER, FAB_ICON_LIGHT, FAB_ICON_DARK, MIN_CONTRAST } from '../../js/fab-colors.js';
+import { fabColors, fabStyle, hexToOklch, fabSearchWork, FAB_AMBER, FAB_ICON_LIGHT, FAB_ICON_DARK, MIN_CONTRAST, FAB_CANDIDATES, FAB_HUE_OFFSETS, FAB_L_STEPS } from '../../js/fab-colors.js';
 import { lookTokens, contrast, oklch, LOOK_MOODS } from '../../js/look.js';
 
 const root = new URL('../../', import.meta.url);
@@ -49,9 +49,10 @@ describe('fabColors: inside an app, the opposite hue', () => {
       test(`${theme} ${name} (${hue}): complementary, not amber`, () => {
         const c = fabColors({ hue }, theme);
         assert.equal(c.amber, false);
-        // Across the wheel from the accent. Light yellows lean to golden or leaf (see fab-colors.js), so allow 45 degrees.
+        // Across the wheel from the accent: the search stays within 30 degrees of the true complement.
         assert.ok(hueGap(accentHue({ hue }, theme), hexToOklch(c.b)[2]) >= 135, `${hueGap(accentHue({ hue }, theme), hexToOklch(c.b)[2]).toFixed(0)}`);
-        assert.ok(hueGap(c.hue, (accentHue({ hue }, theme) + 180) % 360) <= 45);
+        assert.ok(hueGap(c.hue, (accentHue({ hue }, theme) + 180) % 360) <= 31, `${c.hue} vs ${c.comp}`);
+        assert.equal(c.fallback, false);
       });
     }
   }
@@ -62,6 +63,70 @@ describe('fabColors: inside an app, the opposite hue', () => {
   test('the result is a set of CSS variables', () => {
     const s = fabStyle(fabColors({ hue: 145 }, 'light'));
     for (const k of ['--fab-a:#', '--fab-b:#', '--fab-lip:#', '--fab-glow:rgba(', '--fab-tint:#', '--fab-icon:#']) assert.ok(s.includes(k), k);
+  });
+});
+
+describe('fabColors: vivid, not brown', () => {
+  const comp = (hue, theme) => (accentHue({ hue }, theme) + 180) % 360;
+  test('blue in light gets a clear red-orange (high chroma, within 30 degrees of the complement)', () => {
+    const c = fabColors({ hue: 250 }, 'light');
+    const [L, C, H] = hexToOklch(c.b);
+    assert.ok(C >= 0.17, `chroma ${C.toFixed(3)} (${c.b})`);
+    assert.ok(hueGap(H, comp(250, 'light')) <= 34, `hue ${H.toFixed(0)} vs ${comp(250, 'light').toFixed(0)}`);
+    assert.ok(H < 45, `red-orange, not amber or brown: ${H.toFixed(0)}`);
+    assert.ok(L >= 0.55, `not dark: ${L.toFixed(2)}`);
+  });
+  test('yellow in dark gets a bright violet', () => {
+    const c = fabColors({ hue: 95 }, 'dark');
+    const [L, C, H] = hexToOklch(c.b);
+    assert.ok(C >= 0.17, `chroma ${C.toFixed(3)}`);
+    assert.ok(L >= 0.6, `lightness ${L.toFixed(2)}`);
+    assert.ok(H > 270 && H < 320, `violet: ${H.toFixed(0)}`);
+  });
+  for (const theme of ['light', 'dark']) {
+    test(`${theme}: red, green, blue, purple, yellow and teal all keep chroma >= 0.12 on both stops`, () => {
+      for (const hue of [25, 145, 250, 300, 95, 190]) {
+        const c = fabColors({ hue }, theme);
+        for (const stop of [c.a, c.b]) assert.ok(hexToOklch(stop)[1] >= 0.12, `${hue} ${stop} ${hexToOklch(stop)[1].toFixed(3)}`);
+      }
+    });
+  }
+});
+
+describe('fabColors: constant work', () => {
+  test('the candidate set is fixed: 7 hues x 6 lightness steps', () => {
+    assert.deepEqual([...FAB_HUE_OFFSETS], [0, -10, 10, -20, 20, -30, 30]);
+    assert.equal(FAB_L_STEPS.light.length, 6);
+    assert.equal(FAB_L_STEPS.dark.length, 6);
+    assert.equal(FAB_CANDIDATES, 42);
+  });
+  test('every uncached call scores exactly FAB_CANDIDATES candidates, whatever the input', () => {
+    const inputs = [['#2f6fd6', 'light'], ['#d62f4a', 'dark'], ['#3fae4b', 'light'], ['#b0a020', 'dark'], ['#7a3fd0', 'light']];
+    for (const [accent, theme] of inputs) {
+      fabColors({ accent, bg: [theme === 'dark' ? '#16181c' : '#fbfaf7'] }, theme);
+      assert.equal(fabSearchWork(), FAB_CANDIDATES, accent);
+    }
+  });
+  test('the second call for the same input returns the cached object', () => {
+    const first = fabColors({ hue: 211, mood: 'bold' }, 'dark');
+    assert.equal(fabColors({ hue: 211, mood: 'bold' }, 'dark'), first);
+    assert.equal(fabColors({ hue: 211, mood: 'bold', surface: 'cards' }, 'dark'), first); // only hue, mood and theme matter
+    assert.notEqual(fabColors({ hue: 211, mood: 'bold' }, 'light'), first);
+    const x = fabColors({ accent: '#123456', bg: ['#ffffff'] }, 'light');
+    assert.equal(fabColors({ accent: '#123456', bg: ['#ffffff'] }, 'light'), x);
+    assert.ok(Object.isFrozen(first));
+  });
+});
+
+describe('fabColors: no candidate qualifies', () => {
+  test('mid-grey background: the most vivid fill at the complement, and the lip carries 3:1', () => {
+    const bg = ['#777777'];
+    const c = fabColors({ accent: '#2f6fd6', bg }, 'light');
+    assert.equal(c.fallback, true);
+    assert.equal(c.amber, false);
+    assert.ok(hueGap(c.hue, c.comp) <= 1, `${c.hue} vs ${c.comp}`);
+    assert.ok(contrast(c.lip, bg[0]) >= MIN_CONTRAST, `lip ${contrast(c.lip, bg[0]).toFixed(2)}`);
+    for (const stop of [c.a, c.b]) assert.ok(contrast(c.icon, stop) >= MIN_CONTRAST);
   });
 });
 

@@ -11,7 +11,7 @@ import { DATE_KINDS, isNumeric } from './spec.js';
 
 export const BUCKETS = ['day', 'week', 'month'];
 export const COMPARE_AGGS = ['sum', 'avg', 'count', 'max', 'min'];
-export const RANGE_DEFAULT = 90;
+export const RANGE_DEFAULT = { day: 90, week: 180, month: 365 }; // enough buckets for a correlation at each size
 export const RANGE_MIN = 7;
 export const RANGE_MAX = 365;
 export const MAX_PAIRS_OUT = 30; // most recent bucket pairs echoed to the model
@@ -69,7 +69,7 @@ export function validatePlan(plan, ifaces, { excluded = [], query = dbQuery } = 
   if (extra.length) return { error: `Unknown key${extra.length > 1 ? 's' : ''}: ${extra.join(', ')}.` };
   if (!BUCKETS.includes(plan.bucket)) return { error: `bucket must be one of: ${BUCKETS.join(', ')}.` };
   if (plan.lag !== undefined && plan.lag !== 0 && plan.lag !== 1) return { error: 'lag must be 0 or 1.' };
-  const days = plan.range_days === undefined ? RANGE_DEFAULT : plan.range_days;
+  const days = plan.range_days === undefined ? RANGE_DEFAULT[plan.bucket] : plan.range_days;
   if (!Number.isInteger(days) || days < RANGE_MIN || days > RANGE_MAX) return { error: `range_days must be a whole number from ${RANGE_MIN} to ${RANGE_MAX}.` };
   const a = resolveSide(plan.a, 'a', ifaces, excluded, query);
   if (a.error) return a;

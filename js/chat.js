@@ -64,14 +64,14 @@ function compareTool(ids) {
   });
   return {
     name: 'onebase__compare',
-    description: 'Compare two interfaces over time: both are bucketed by day, week or month and lined up. Returns the paired buckets, a correlation, and how b differs when a is high or low. Only totals, no rows. Use slot and column names from the summary. The person is asked first.',
+    description: 'Correlate two apps over time. a = suspected cause, b = effect; lag 1 reads b in the NEXT bucket (no other lags). Number columns only, never text; date columns for dates. If the question does not fit, say so. Totals only, no rows.',
     input_schema: {
       type: 'object', additionalProperties: false, required: ['a', 'b', 'bucket'],
       properties: {
         a: side('The series to rank by (the cause you suspect)'), b: side('The series to look at (the effect)'),
         bucket: { type: 'string', enum: BUCKETS },
         lag: { type: 'integer', enum: [0, 1], description: '1 pairs each bucket of a with the NEXT bucket of b' },
-        range_days: { type: 'integer', minimum: RANGE_MIN, maximum: RANGE_MAX, description: 'default 90' },
+        range_days: { type: 'integer', minimum: RANGE_MIN, maximum: RANGE_MAX, description: 'default: day 90, week 180, month 365' },
       },
     },
   };

@@ -47,11 +47,13 @@ beforeEach(async () => {
 });
 
 describe('plan validation', () => {
-  test('a good plan resolves to real tables and columns; defaults are lag 0 and 90 days', () => {
+  test('a good plan resolves to real tables and columns; defaults are lag 0 and a range that fits the bucket', () => {
     const p = ok(plan());
     assert.equal(p.a.table, 'sleep_nights'); assert.equal(p.a.dateCol, 'day'); assert.equal(p.a.valueCol, 'hours');
     assert.equal(p.b.table, 'gym_sessions'); assert.equal(p.b.dateCol, 'at');
     assert.equal(p.lag, 0); assert.equal(p.range_days, 90); assert.equal(p.bucket, 'day');
+    assert.equal(ok(plan({ bucket: 'week' })).range_days, 180);
+    assert.equal(ok(plan({ bucket: 'month' })).range_days, 365); // 12 monthly buckets, enough for a correlation
   });
   test('count needs no value column; the other aggregates do', () => {
     ok(plan({ b: gymSide({ value: null, agg: 'count' }) }));

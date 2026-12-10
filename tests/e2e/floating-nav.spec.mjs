@@ -380,11 +380,12 @@ test('glass by default; Reduce glass, reduced transparency and more contrast giv
   }));
   const surface = await page.evaluate(() => { const d = document.createElement('div'); d.style.color = 'var(--surface)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; });
   const strong = await page.evaluate(() => { const d = document.createElement('div'); d.style.color = 'var(--line-strong)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; });
-  for (const l of await look()) {
-    expect(l.blur).toBe('blur(18px)');
-    expect(l.bg).not.toBe(surface); // translucent
-  }
-  const solid = (ls) => { for (const l of ls) { expect(l.blur).toBe('none'); expect(l.bg).toBe(surface); expect(parseFloat(l.border)).toBeGreaterThanOrEqual(1); } };
+  // The pill is glass; the agent button is a filled accent gradient (nav polish), never blurred.
+  const ls0 = await look();
+  expect(ls0[0].blur).toBe('blur(18px)');
+  expect(ls0[0].bg).not.toBe(surface); // translucent
+  expect(ls0[1].blur).toBe('none');
+  const solid = (ls) => { expect(ls[0].blur).toBe('none'); expect(ls[0].bg).toBe(surface); for (const l of ls) expect(parseFloat(l.border)).toBeGreaterThanOrEqual(1); };
 
   // The switch lives in Appearance (My Data here; the interface drawer shares the control).
   await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
@@ -432,7 +433,7 @@ test('reduced motion: no press, open or tab animation', async ({ page }) => {
   expect(anim).toBe('none');
 });
 
-test('agent button shows the Orbit icon in the ink colour (light and dark)', async ({ page }) => {
+test('agent button shows the Orbit icon in white on the accent fill (light and dark)', async ({ page }) => {
   await openHome(page);
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -459,7 +460,7 @@ test('agent button shows the Orbit icon in the ink colour (light and dark)', asy
         dy: (s.getBoundingClientRect().top + s.getBoundingClientRect().height / 2) - (el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2),
       };
     });
-    expect(look.ink, scheme).toBe(look.inkRgb);
+    expect(look.ink, scheme).toBe('rgb(255, 255, 255)'); // white on the accent fill (nav polish)
     expect(look.stroke, scheme).toBe(look.ink);
     for (const f of look.fills) expect(f, scheme).toBe(look.ink);
     expect(look.svgW).toBe(24);

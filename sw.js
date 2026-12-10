@@ -28,6 +28,7 @@ const FILES = [
   'js/import-ai.js',
   'js/import-photo.js',
   'js/look.js',
+  'js/agent-fab.js',
   'js/share-core.js',
   'js/ai-consent.js',
   'js/ai-prices.js',

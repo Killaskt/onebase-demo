@@ -8,7 +8,7 @@
 //            bump({ day, scope, subject, new, edit, chat, input, output, cost }) -> usage_daily row }
 //     env: { ANTHROPIC_API_KEY, ONEBASE_HASH_SALT, TURNSTILE_SECRET?, ONEBASE_ALLOW_NO_ORIGIN? }
 //     fetch, now: injected for tests. log: optional (defaults to console.log); never given prompts.
-import { ALLOWED_ORIGINS, corsHeaders, fail, json, clientIp, saltedHash, sha256Hex, utcDay } from '../_shared/http.js';
+import { ALLOWED_ORIGINS, corsHeaders, fail, json, clientIp, saltedHash, sha256Hex, utcDay, freeUsedPct, freeUsageHeaders } from '../_shared/http.js';
 import { cachedSystem, tokenCounts, countsOfAppUsage, usageCost, validPrice } from '../_shared/cost.js';
 import {
   CHAT_MODEL, CHAT_MARKER, CHAT_MAX_BODY, CHAT_PER_DAY, checkChatRequest, isChatError, upstreamBody, filterReply,
@@ -149,11 +149,17 @@ export async function handleAi(req, deps) {
   // Per-device monthly spend cap (device_month_cap_usd; 0 = off). Cost is recorded after each call,
   // so one build can run slightly past the cap; the daily device counts bound that.
   const deviceCap = Number(cfg.device_month_cap_usd) || 0;
+  let spent = 0; // read only when the cap is on; the free-usage share is only sent then
   if (deviceCap > 0) {
-    let spent;
     try { spent = Number(await db.monthCost(today, 'device', subjects[0].subject)) || 0; } catch { return reject(500, 'server', 'Usage unavailable.'); }
-    if (spent >= deviceCap) return reject(429, 'device_cap', 'Monthly free limit reached on this device.');
+    if (spent >= deviceCap) {
+      log({ fn: 'ai', status: 429, code: 'device_cap', ms: Date.now() - t0 });
+      return fail(429, 'device_cap', 'Monthly free limit reached on this device.', origin, freeUsageHeaders(100, today));
+    }
   }
+  // Headers for a successful reply: the share of this device's free month used (see _shared/http.js). Streamed kinds send
+  // them before the stream, so with the spend before this call; the others after adding this call's cost.
+  const usageHeaders = (cost = 0) => freeUsageHeaders(freeUsedPct(spent + cost, deviceCap), today);
   const isNew = kind === 'new';
   // Import mapping and photo import count as an edit (edit_count, device_edit_per_day): one per request, no migration.
   // Chat counts one per typed message (its tool steps are costed but not counted again); the steps per
@@ -174,9 +180,9 @@ export async function handleAi(req, deps) {
     await bump(subjects[2], counts);
   } catch { return reject(500, 'server', 'Usage unavailable.'); }
 
-  if (isPhoto) return photoReply({ photo, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
-  if (isMap) return mapReply({ map, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
-  if (isChat) return chatReply({ chat, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
+  if (isPhoto) return photoReply({ usageHeaders, photo, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
+  if (isMap) return mapReply({ usageHeaders, map, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
+  if (isChat) return chatReply({ usageHeaders, chat, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin });
 
   const maxTokens = Number(cfg.ai_max_tokens) || 16000;
   let upstream;
@@ -244,12 +250,12 @@ export async function handleAi(req, deps) {
   });
   return new Response(stream, {
     status: 200,
-    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...corsHeaders(origin) },
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...corsHeaders(origin), ...usageHeaders() },
   });
 }
 
 // Free chat: one bounded, non-streamed Haiku request; the reply is filtered before it goes back.
-async function chatReply({ chat, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
+async function chatReply({ usageHeaders, chat, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
   let upstream; let data = null;
   try {
     upstream = await doFetch('https://api.anthropic.com/v1/messages', {
@@ -269,11 +275,11 @@ async function chatReply({ chat, system, cfg, env, doFetch, price, subjects, bum
   const cost = usageCost(price, tc, tokOut);
   for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
   log({ fn: 'ai', status: 200, kind: 'chat', model: CHAT_MODEL, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, steps: chat.steps, ms: Date.now() - t0 });
-  return json(200, out, origin, { 'cache-control': 'no-store' });
+  return json(200, out, origin, { 'cache-control': 'no-store', ...usageHeaders(cost) });
 }
 
 // Import mapping: one bounded, non-streamed request; the reply is filtered down to one JSON mapping before it goes back.
-async function mapReply({ map, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
+async function mapReply({ usageHeaders, map, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
   let upstream; let data = null;
   try {
     upstream = await doFetch('https://api.anthropic.com/v1/messages', {
@@ -293,12 +299,12 @@ async function mapReply({ map, system, cfg, env, doFetch, price, subjects, bump,
   const cost = usageCost(price, tc, tokOut);
   for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
   log({ fn: 'ai', status: 200, kind: 'map', model: MAP_MODEL, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, ok: !!out.mapping, ms: Date.now() - t0 });
-  return json(200, out, origin, { 'cache-control': 'no-store' });
+  return json(200, out, origin, { 'cache-control': 'no-store', ...usageHeaders(cost) });
 }
 
 // Photo import: one bounded, non-streamed request with the one image; the reply is filtered down to one { columns, rows }
 // table for the target's columns before it goes back. Nothing about the photo or the rows is logged.
-async function photoReply({ photo, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
+async function photoReply({ usageHeaders, photo, system, cfg, env, doFetch, price, subjects, bump, refund, log, t0, origin }) {
   let upstream; let data = null;
   try {
     upstream = await doFetch('https://api.anthropic.com/v1/messages', {
@@ -318,5 +324,5 @@ async function photoReply({ photo, system, cfg, env, doFetch, price, subjects, b
   const cost = usageCost(price, tc, tokOut);
   for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
   log({ fn: 'ai', status: 200, kind: 'photo', model: PHOTO_MODEL, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, ok: !!out.table, ms: Date.now() - t0 });
-  return json(200, out, origin, { 'cache-control': 'no-store' });
+  return json(200, out, origin, { 'cache-control': 'no-store', ...usageHeaders(cost) });
 }

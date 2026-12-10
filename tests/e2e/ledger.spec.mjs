@@ -52,12 +52,12 @@ test('System is the default and follows prefers-color-scheme, live', async ({ pa
   expect((await themeState(page)).theme).toBe('dark');
 });
 
-test('Light / Dark / System in My Data: persisted, applied before first paint, and wins over the OS', async ({ page }) => {
+test('Light / Dark / System in My Base > Appearance: persisted, applied before first paint, and wins over the OS', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.emulateMedia({ colorScheme: 'light' });
   await openHome(page);
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openAppearance(page);
   const group = page.getByRole('radiogroup', { name: 'Appearance' });
   await expect(group.getByRole('radio', { name: 'System' })).toHaveAttribute('aria-checked', 'true');
 
@@ -81,7 +81,7 @@ test('Light / Dark / System in My Data: persisted, applied before first paint, a
 
   // Light wins over a dark OS.
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openAppearance(page);
   await page.getByRole('radio', { name: 'Light' }).click();
   s = await themeState(page);
   expect(s).toMatchObject({ theme: 'light', pref: 'light', stored: 'light', bg: BG.light });
@@ -89,14 +89,14 @@ test('Light / Dark / System in My Data: persisted, applied before first paint, a
   expect((await themeState(page)).theme).toBe('light');
 
   // Back to System: the stored choice is cleared and the OS (dark) applies.
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openAppearance(page);
   await page.getByRole('radio', { name: 'System' }).click();
   s = await themeState(page);
   expect(s).toMatchObject({ theme: 'dark', pref: 'system', stored: null });
   expect(errors).toEqual([]);
 });
 
-test('Home: brand from CSS, interface cards with their tables, database card, local fonts only', async ({ page }) => {
+test('Home: brand from CSS, interface cards with their tables, no database card (it is on My Base), local fonts only', async ({ page }) => {
   const foreign = [];
   page.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1:')) foreign.push(r.url()); });
   await openHome(page);
@@ -109,20 +109,28 @@ test('Home: brand from CSS, interface cards with their tables, database card, lo
   await expect(bowling.locator('.tag')).toHaveText(['games']);
   await expect(page.locator('.tile.new[data-act="new"]')).toBeVisible();
   await expect(page.locator('button.btn.primary[data-act="new"]')).toHaveCount(0); // one New interface, not two
-  const db = page.locator('.db-card');
-  await expect(db).toContainText('onebase.sqlite');
-  await expect(db.locator('.db-size')).toHaveText(/\d+ (B|KB|MB)/);
-  await expect(db).toContainText('games 12');
-  await expect(db).toContainText('Saved on this device');
+  // 0.13.0: the database card left Home; the same summary (file, size, biggest table) is on My Base.
+  await expect(page.locator('.db-card, .base-db')).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check('600 16px "Instrument Sans"') && document.fonts.check('16px "Geist Mono"'))).toBe(true);
   const fam = await page.locator('.home .large-title').evaluate((el) => getComputedStyle(el).fontFamily);
   expect(fam).toContain('Instrument Sans');
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  const db = page.locator('.base-db');
+  await expect(db).toContainText('onebase.sqlite');
+  await expect(db.locator('.db-size')).toHaveText(/\d+ (B|KB|MB)/);
+  await expect(db).toContainText('biggest: Games');
   expect(foreign).toEqual([]);
 });
 
 // The flat (0.4.0) Training Log, installed straight into the database: the Marketplace Training Log
 // is card-style since 0.4.1, but the docked log sheet still exists for forms that log into a flow.
+// 0.13.0: Appearance moved from a card on the My Data tab to the Appearance row (a sheet) on the Base tab.
+async function openAppearance(page) {
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  await page.locator('[data-act="base-appearance"]').click();
+}
+
 async function installFlatTraining(page) {
   await page.evaluate(async (spec) => {
     const db = await import('/js/db.js');

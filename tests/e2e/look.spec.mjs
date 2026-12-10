@@ -112,9 +112,9 @@ test('Home: interfaces are tiles on a slab, with a row count; a tile opens its a
   // Two to a row, on the dark slab.
   const xs = await slab.locator('.tile[data-id]').evaluateAll((els) => els.slice(0, 2).map((e) => Math.round(e.getBoundingClientRect().left)));
   expect(xs[1]).toBeGreaterThan(xs[0]);
-  // Still here: the offline indicator and the database summary.
+  // Still here: the offline indicator. (0.13.0: the database summary moved from Home to My Base.)
   await expect(slab.locator('.slab-dev')).toContainText('On this device');
-  await expect(page.locator('.db-card')).toContainText('onebase.sqlite');
+  await expect(page.locator('.db-card, .base-db')).toHaveCount(0);
   // The tile opens the app.
   await tile.click();
   await expect(page.locator('.iface-head .large-title')).toHaveText('Lifts');

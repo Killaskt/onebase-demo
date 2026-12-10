@@ -7,6 +7,7 @@ import { lintSpec, shapesOf } from './lint.js';
 import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
 import { aiEndpoint } from './ai-config.js';
 import { needsFallback } from './edit-guard.js';
+import { recordAiUsage, markFreeCapped, noteFreeReply } from './ai-usage.js';
 
 const KEY_STORE = 'onebase.apiKey';
 // Pasted keys can carry invisible characters (zero-width spaces, line breaks,
@@ -210,13 +211,14 @@ const stopped = () => Object.assign(new Error('Stopped'), { name: 'AbortError' }
 
 // Reads the server-sent events of a streamed Messages response and returns the text.
 // onText gets the text received so far; touch() is called per chunk (idle timeout).
-async function readStream(res, { signal, touch, onText }) {
+async function readStream(res, { signal, touch, onText, onUsage }) {
   const reader = res.body.getReader();
   const cancel = () => { reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
   const dec = new TextDecoder();
   const blocks = [];
   let stop = null;
+  let usage = {};
   let buf = '';
   const handle = (block) => {
     let event = '';
@@ -233,6 +235,8 @@ async function readStream(res, { signal, touch, onText }) {
       const e = d.error || {};
       throw Object.assign(new Error(`Claude returned an error${e.type ? ` (${e.type})` : ''}. ${e.message || ''}`.trim()), { final: true });
     }
+    if (type === 'message_start' && d.message && d.message.usage) usage = { ...usage, ...d.message.usage };
+    if (type === 'message_delta' && d.usage) usage = { ...usage, ...d.usage };
     if (type === 'content_block_start' && d.content_block && d.content_block.type === 'text') {
       blocks[d.index] = d.content_block.text || '';
     } else if (type === 'content_block_delta' && d.delta && d.delta.type === 'text_delta') {
@@ -259,6 +263,7 @@ async function readStream(res, { signal, touch, onText }) {
   } finally {
     signal.removeEventListener('abort', cancel);
   }
+  if (onUsage && (usage.input_tokens || usage.output_tokens)) onUsage(usage);
   if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
   if (stop === 'refusal') throw Object.assign(new Error('The model declined that request.'), { final: true });
   return blocks.filter((x) => x !== undefined).join('\n');
@@ -276,6 +281,8 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
   const onAbort = () => { byUser = true; ctl.abort(); };
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
   let timer;
+  // My Base counts each reply on this phone (js/ai-usage.js): free or own key, at the model that ran.
+  const onUsage = (usage) => recordAiUsage({ path: server ? 'free' : 'own', model: model || (server ? freeModelFor(kind) : getModel()), usage });
   // No bytes for two minutes counts as no answer; every streamed chunk restarts the clock.
   const touch = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ctl.abort(); }, TIMEOUT_MS); };
   touch();
@@ -308,9 +315,10 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
         messages,
       }),
     });
+    if (server) noteFreeReply(res); // this device's share of the free month (My Base)
     const type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
     if (res.ok && /text\/event-stream/i.test(type) && res.body && typeof res.body.getReader === 'function') {
-      streamed = await readStream(res, { signal: ctl.signal, touch, onText });
+      streamed = await readStream(res, { signal: ctl.signal, touch, onText, onUsage });
     } else {
       body = await res.text();
     }
@@ -332,6 +340,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
     const detail = (data && data.error && data.error.message) || '';
     if (server) {
       const code = data && data.error && data.error.code;
+      if (code === 'device_cap') markFreeCapped();
       if (SERVER_ERRORS[code]) throw new Error(SERVER_ERRORS[code]);
       if (res.status === 429) throw new Error(SERVER_ERRORS.rate_limited);
       throw new Error(`The free AI service had a problem (${res.status}). Try again in a moment, or add your own key in the key settings.`);
@@ -341,6 +350,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
     throw new Error(`Claude returned an error (${res.status}). ${detail}`.trim());
   }
   if (!data) throw new Error('Claude sent a reply OneBase couldn\'t read. Try again.');
+  if (data.usage) onUsage(data.usage);
   if (data.stop_reason === 'refusal') throw new Error('The model declined that request.');
   return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 }

@@ -17,6 +17,12 @@ const GYM = {
 };
 const TABLE = { columns: ['day', 'exercise', 'weight', 'reps'], rows: [['2024-03-01', 'Squat', 100, 5], ['2024-03-01', 'Bench Press', 62.5, 6], ['2024-03-03', 'Deadlift', 140, 3]] };
 
+// 0.13.0: Import moved with the database section from Home to My Base (the Base tab's DATABASE header).
+async function openImport(page) {
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  await page.locator('.base [data-act="import-open"]').click();
+}
+
 async function setup(page, { key = false, consent = true } = {}) {
   await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
   if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '2'));
@@ -84,7 +90,7 @@ async function mockFree(page, table = TABLE) {
 const sheet = (page) => page.locator('.sheet.import');
 const rows = (page) => page.evaluate(async () => (await import('/js/db.js')).query('SELECT day, exercise, weight, reps FROM lifts ORDER BY id'));
 async function pickPhoto(page, buffer, { camera = false } = {}) {
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await expect(sheet(page)).toContainText('Import data');
   const input = page.locator(camera ? 'input[data-change="import-photo"][capture]' : 'input[data-change="import-photo"]:not([capture])');
   await input.setInputFiles({ name: 'log.jpg', mimeType: 'image/jpeg', buffer });
@@ -95,7 +101,7 @@ async function pickPhoto(page, buffer, { camera = false } = {}) {
 
 test('the photo choices: a camera input and a library input', async ({ page }) => {
   await setup(page);
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   const cam = page.locator('input[data-change="import-photo"][capture]');
   await expect(cam).toHaveAttribute('accept', 'image/*');
   await expect(cam).toHaveAttribute('capture', 'environment');
@@ -232,7 +238,7 @@ test('a photo with nothing readable says so and can be sent again; the table can
 test('a file that is not an image is refused by the picker path with a plain message', async ({ page }) => {
   await setup(page);
   await mockFree(page);
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await page.locator('input[data-change="import-photo"]:not([capture])').setInputFiles({ name: 'x.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('this is not really a jpeg') });
   await expect(sheet(page).locator('.error')).toContainText(/Couldn't open that photo/);
 });
@@ -241,7 +247,7 @@ test('no AI path (no key, free AI off): a photo says it needs AI', async ({ page
   await page.addInitScript(() => { window.__obAiConfig = { endpoint: '' }; });
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await page.locator('input[data-change="import-photo"]:not([capture])').setInputFiles({ name: 'x.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]) });
   await expect(sheet(page).locator('.error')).toContainText('needs AI');
 });

@@ -22,6 +22,12 @@ const AI_MAPPING = {
   columns: { Date: { to: 'day', as: 'date', dateFormat: 'YMD' }, 'Workout Name': { to: 'note', as: 'text' }, 'Exercise Name': { to: 'exercise', as: 'text' }, 'Set Order': null, Weight: { to: 'weight', as: 'number' }, Reps: { to: 'reps', as: 'number' }, Notes: null },
 };
 
+// 0.13.0: Import moved with the database section from Home to My Base (the Base tab's DATABASE header).
+async function openImport(page) {
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  await page.locator('.base [data-act="import-open"]').click();
+}
+
 async function setup(page, { key = false, consent = true } = {}) {
   await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
   if (consent) await page.addInitScript(() => localStorage.setItem('onebase.aiConsent', '2'));
@@ -60,7 +66,7 @@ async function mockFree(page, mapping = AI_MAPPING) {
 const rows = (page) => page.evaluate(async () => (await import('/js/db.js')).query('SELECT day, exercise, weight, reps, note FROM lifts ORDER BY id'));
 const sheet = (page) => page.locator('.sheet.import');
 async function chooseFile(page, file) {
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await expect(sheet(page)).toContainText('Import data');
   await page.locator('input[data-change="import-file"]').setInputFiles(fixture(file));
 }
@@ -95,7 +101,8 @@ test('import a CSV into an existing app: the AI refines the guess after the samp
   const got = await rows(page);
   expect(got).toHaveLength(6);
   expect(got[1]).toEqual({ day: '2024-03-04', exercise: 'Bench Press', weight: 62.5, reps: 6, note: 'Push Day' });
-  // The rows show in the app.
+  // The rows show in the app (0.13.0: Import now starts on the Base tab, so go Home first).
+  await page.locator('.tabbar [data-act="tab"][data-tab="home"]').click();
   await page.locator('.tile[data-id="igym"]').click();
   await expect(page.getByText('Bench Press').first()).toBeVisible();
   await expect(page.getByText('Deadlift').first()).toBeVisible();
@@ -134,7 +141,7 @@ test('re-import the same file: straight in with no questions, every row a duplic
   expect(m.sent).toHaveLength(1); // and nothing was sent to the AI
   expect(await rows(page)).toHaveLength(6);
   // A file with different columns is not the same file: it asks again.
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await page.locator('textarea[data-input="import-paste"]').fill('Date,Exercise Name,Weight,Reps,Notes,RPE\n2024-04-01,Row,50,10,,8');
   await page.locator('[data-act="import-paste-go"]').click();
   await expect(sheet(page).locator('h2')).toHaveText('How should we read this?');
@@ -149,8 +156,8 @@ test('undo from the history removes exactly that import; the toast Undo does too
   await sheet(page).locator('[data-act="import-confirm"]').click();
   await expect(page.locator('.toast.undo')).toContainText('Imported 6');
   expect(await rows(page)).toHaveLength(7);
-  // History from My Data.
-  await page.getByRole('button', { name: 'My Data' }).click();
+  // History from My Base (0.13.0: the Base tab replaced My Data; its Import history row is the same action).
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
   await page.locator('.scroll [data-act="import-history"]').click();
   await expect(sheet(page).locator('h2')).toHaveText('Import history');
   const item = sheet(page).locator('.imp-hist').first();
@@ -184,7 +191,7 @@ test('rows edited since the import are flagged; the default keeps them', async (
     db.run('UPDATE lifts SET reps = 99 WHERE id IN (1, 2, 3)');
     db.run('DELETE FROM lifts WHERE id = 6');
   });
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await sheet(page).locator('[data-act="import-history"]').click();
   await sheet(page).locator('[data-act="import-undo"]').click();
   const panel = sheet(page).locator('.imp-confirm');
@@ -198,7 +205,7 @@ test('rows edited since the import are flagged; the default keeps them', async (
 test('the paste path: paste CSV, "Just column names" sends no rows, import', async ({ page }) => {
   await setup(page);
   const m = await mockFree(page, { target: { interfaceId: 'igym', table: 'lifts' }, columns: { When: { to: 'day', as: 'date', dateFormat: 'DMY' }, Move: { to: 'exercise', as: 'text' }, Kg: { to: 'weight', as: 'number' } } });
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await expect(sheet(page).locator('[data-act="import-paste-go"]')).toBeDisabled();
   await sheet(page).locator('textarea[data-input="import-paste"]').fill('When;Move;Kg\n03/04/2024;ZQX-PASTE-ONE;40,5\n13/04/2024;ZQX-PASTE-TWO;42');
   await sheet(page).locator('[data-act="import-paste-go"]').click();
@@ -276,7 +283,7 @@ test('own key: straight to Anthropic with the person\'s model, and "Just column 
 test('a bad file gets a friendly refusal and the sheet stays open; a table with no match offers a new app', async ({ page }) => {
   await setup(page);
   await mockFree(page, null);
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await sheet(page).locator('textarea[data-input="import-paste"]').fill('{"a": [1, 2');
   await sheet(page).locator('[data-act="import-paste-go"]').click();
   await expect(sheet(page).locator('.error')).toContainText("isn't valid JSON");
@@ -295,7 +302,7 @@ test('New app from this file: the builder gets a description, and after install 
   await page.addInitScript(() => { window.__obAiConfig = { endpoint: '' }; }); // no AI: the builder runs its scripted example
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await sheet(page).locator('textarea[data-input="import-paste"]').fill('When,Mileage,Reason\n2024-05-01,12.5,Client visit\n2024-05-02,8,Supplier\n2024-05-03,30,Airport');
   await sheet(page).locator('[data-act="import-paste-go"]').click();
   await sheet(page).locator('[data-change="import-target"], [data-act="import-new-app"]').first().waitFor();
@@ -327,7 +334,7 @@ test('New app from this file sends the description to the builder on its own, th
   });
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await sheet(page).locator('textarea[data-input="import-paste"]').fill('Zebra,Quux\nfoo,bar');
   await sheet(page).locator('[data-act="import-paste-go"]').click();
   await expect(page.getByText('Before you use AI')).toBeVisible();
@@ -358,7 +365,7 @@ async function mockOwn(page, usage = { input_tokens: 2500, output_tokens: 250 })
   return direct;
 }
 async function pasteWide(page) {
-  await page.locator('.home [data-act="import-open"]').click();
+  await openImport(page);
   await sheet(page).locator('textarea[data-input="import-paste"]').fill(WIDE_CSV());
   await sheet(page).locator('[data-act="import-paste-go"]').click();
 }
@@ -396,7 +403,7 @@ test('Continue makes the call; the cost lands in the import history with the suc
   await sheet(page).locator('[data-act="import-confirm"]').click();
   await expect(page.locator('.toast.undo')).toContainText('Imported 2');
   // 2500 in and 250 out on Opus = 4*2500/1e6 + 20*250/1e6 = $0.015
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
   await page.locator('.scroll [data-act="import-history"]').click();
   await expect(sheet(page).locator('.imp-stats')).toContainText('100% kept · 1 import, 0 undone · average AI cost 1.5¢');
   await expect(sheet(page).locator('.imp-hist').first()).toContainText('AI about 1.5¢');

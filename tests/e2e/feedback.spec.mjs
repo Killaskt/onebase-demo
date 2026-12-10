@@ -1,6 +1,13 @@
-// Feedback: send from Home, the interface drawer or a shake; saved on the device, reviewed in My Data,
+// Feedback: send from Home, the interface drawer or a shake; saved on the device, reviewed in My Base > Send feedback,
 // uploaded when a (mocked) inbox is configured and the person opts in. Never sends table rows.
 import { test, expect } from '@playwright/test';
+
+// 0.13.0: the review card moved from the My Data tab to the Base tab's Send feedback row (a sheet).
+const openFeedbackReview = async (page) => {
+  await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  await page.locator('[data-act="base-feedback"]').click();
+  await expect(page.locator('.base-sheet #feedback-card')).toBeVisible();
+};
 
 const SPEC = {
   name: 'Diary', icon: '📓', color: '#7a4ec2', description: 'Feedback test',
@@ -71,7 +78,7 @@ async function sendNote(page, note) {
   await sheet.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
-test('send feedback from Home: needs a note, attaches a picture, shows in My Data, copy and delete', async ({ page, context }) => {
+test('send feedback from Home: needs a note, attaches a picture, shows in My Base, copy and delete', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await start(page);
   await page.getByRole('button', { name: 'Send feedback' }).click();
@@ -109,7 +116,7 @@ test('send feedback from Home: needs a note, attaches a picture, shows in My Dat
   expect(Math.max(...dims)).toBeLessThanOrEqual(1600);
   expect(rows[0].context.tab).toBe('home');
 
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openFeedbackReview(page);
   const card = page.locator('#feedback-card');
   await expect(card).toContainText('Saved on this device');
   await expect(card).toContainText('0 sent · 1 waiting');
@@ -151,7 +158,7 @@ test('from an interface drawer the context names the interface and screen, and n
 
 test('shake opens the sheet once the toggle is on, but not twice', async ({ page }) => {
   await start(page);
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openFeedbackReview(page);
   const toggle = page.getByRole('switch', { name: 'Shake to send feedback' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
@@ -205,7 +212,7 @@ test('with a configured inbox, uploads wait for the opt-in, then go out as one P
   const [row] = await stored(page);
   expect(row.status).toBe('sent');
   expect(row.images).toEqual([]);
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openFeedbackReview(page);
   await expect(page.locator('#feedback-card')).toContainText('1 sent · 0 waiting');
   await expect(page.locator('#feedback-card')).toContainText("OneBase team's feedback inbox");
   const uploadToggle = page.getByRole('switch', { name: 'Upload feedback to the inbox' });
@@ -236,7 +243,7 @@ test('inbox opt-in defaults off; declining means no upload and the choice is rem
   const rows = await stored(page);
   expect(rows.every((r) => r.status === 'pending')).toBe(true);
 
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openFeedbackReview(page);
   await expect(page.getByRole('switch', { name: 'Upload feedback to the inbox' })).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('#feedback-card')).toContainText('Inbox uploads are off');
   await expect(page.getByRole('button', { name: 'Send waiting feedback' })).toHaveCount(0);
@@ -279,7 +286,7 @@ test('no upload when inbox config is empty, even if a leftover v2 grant is prese
   await expect(consentDialog(page)).toHaveCount(0);
   expect(calls).toHaveLength(0);
   expect((await stored(page))[0].status).toBe('pending');
-  await page.getByRole('button', { name: 'My Data' }).click();
+  await openFeedbackReview(page);
   await expect(page.locator('#feedback-card')).toContainText('Saved on this device');
   await expect(page.getByRole('button', { name: 'Send waiting feedback' })).toHaveCount(0);
 });

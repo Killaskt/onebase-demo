@@ -6,7 +6,7 @@
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleAi, MAX_BODY } from '../../supabase/functions/ai/handler.js';
-import { sha256Hex } from '../../supabase/functions/_shared/http.js';
+import { sha256Hex, saltedHash } from '../../supabase/functions/_shared/http.js';
 import {
   PHOTO_MODEL, PHOTO_MARKER, PHOTO_MAX_BODY, PHOTO_MAX_TOKENS, PHOTO_MAX_IMAGE_BYTES, PHOTO_MAX_ROWS, PHOTO_MAX_COLUMNS, PHOTO_MAX_CELL,
   checkPhotoRequest, userText as serverUserText, filterReply, checkTable,
@@ -352,5 +352,43 @@ describe('cap and ledger (same as builds)', () => {
     const line = JSON.stringify(logs);
     assert.match(line, /"kind":"photo"/);
     assert.doesNotMatch(line, new RegExp(`${SENTINEL}|${JPEG().data.slice(0, 20)}|exercise|igym`));
+  });
+});
+
+// 0.13.0: a photo reply carries this device's free-usage share AFTER its own cost (it is not streamed), and when it refills.
+describe('photo: free usage share headers', () => {
+  const spend = async (usd) => { const s = await saltedHash('dev-1', 'salt'); usage.set(`2026-12-01|device|${s}`, { day: '2026-12-01', scope: 'device', subject: s, cost_usd: usd, new_count: 0, edit_count: 0, chat_count: 0 }); };
+  test('the percent includes this call; resets is next month; the body has no money', async () => {
+    await spend(0.15 - 1e-9); // 49.99...% before the call, so the pre-call share would be 49
+    const res = await call();
+    assert.equal(res.status, 200);
+    const dev = await saltedHash('dev-1', 'salt');
+    const after = [...usage.values()].filter((r) => r.scope === 'device' && r.subject === dev).reduce((a, r) => a + r.cost_usd, 0);
+    const want = Math.floor((after / 0.3) * 100);
+    assert.ok(want >= 50, 'this call cost something');
+    assert.equal(res.headers.get('x-onebase-free-used'), String(want));
+    assert.equal(res.headers.get('x-onebase-free-resets'), '2027-01-01');
+    assert.match(res.headers.get('access-control-expose-headers'), /x-onebase-free-used, x-onebase-free-resets/);
+    const text = await res.text();
+    const all = [...res.headers.entries()].map(([k, v]) => `${k}: ${v}`).join('\n') + text;
+    assert.ok(!all.includes('$') && !/0\.3\b|0\.30\b|0\.15/.test(all), 'no dollar figure or cap');
+  });
+  test('a call that crosses the cap reports 100 (clamped); cap off sends no percent', async () => {
+    await spend(0.3 - 1e-9);
+    let res = await call();
+    assert.equal(res.status, 200); assert.equal(res.headers.get('x-onebase-free-used'), '100'); await res.text();
+    usage = new Map(); cfg.device_month_cap_usd = 0;
+    res = await call();
+    assert.equal(res.status, 200); assert.equal(res.headers.get('x-onebase-free-used'), null);
+    assert.equal(res.headers.get('x-onebase-free-resets'), '2027-01-01'); await res.text();
+  });
+  test('device_cap 429 reports 100; an upstream failure sends nothing new', async () => {
+    await spend(0.31);
+    let res = await call();
+    assert.equal(res.status, 429); assert.equal(await err(res), 'device_cap');
+    assert.equal(res.headers.get('x-onebase-free-used'), '100');
+    usage = new Map(); reply = { status: 500 };
+    res = await call();
+    assert.equal(res.status, 502); assert.equal(res.headers.get('x-onebase-free-used'), null); assert.equal(res.headers.get('x-onebase-free-resets'), null);
   });
 });

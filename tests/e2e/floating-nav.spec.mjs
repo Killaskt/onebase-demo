@@ -141,7 +141,7 @@ test('bottom offset is max(12px, safe-area inset), read through --safe-b', async
   expect(await bottom()).toBe(844 - 12);
 });
 
-test('content clears the nav on Home, My Data, an interface list and a row detail', async ({ page }) => {
+test('content clears the nav on Home, My Base, an interface list and a row detail', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 });
   await openHome(page);
   await installSpecs(page, [['inav3', listSpec('inav3', 3)]]);
@@ -150,7 +150,7 @@ test('content clears the nav on Home, My Data, an interface list and a row detai
   expect(r.bottom).toBeLessThanOrEqual(await navTop(page) - 8);
 
   await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
-  await expect(page.locator('.large-title')).toHaveText('My Data');
+  await expect(page.locator('.large-title')).toHaveText('My Base'); // 0.13.0: the Base tab's page title
   r = await lastBottom(page, ':scope > *');
   expect(r.bottom).toBeLessThanOrEqual(await navTop(page) - 8);
 
@@ -388,14 +388,18 @@ test('glass by default; Reduce glass, reduced transparency and more contrast giv
   expect(ls0[1].blur).toBe('none');
   const solid = (ls) => { expect(ls[0].blur).toBe('none'); expect(ls[0].bg).toBe(surface); for (const l of ls) expect(parseFloat(l.border)).toBeGreaterThanOrEqual(1); };
 
-  // The switch lives in Appearance (My Data here; the interface drawer shares the control).
+  // The switch lives in Appearance (0.13.0: the Appearance row on My Base opens it in a sheet; the interface
+  // drawer shares the control).
   await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  await page.locator('[data-act="base-appearance"]').click();
   const sw = page.locator('[data-act="glass"]');
   await expect(sw).toHaveAttribute('role', 'switch');
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await sw.click();
   await expect(page.locator('html')).toHaveAttribute('data-glass', 'off');
   await expect(page.locator('[data-act="glass"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape'); // the nav is behind the sheet; close it to measure
+  await expect(page.locator('.base-sheet')).toHaveCount(0);
   solid(await look());
   // Applied before first paint on the next load.
   await page.reload();
@@ -403,8 +407,11 @@ test('glass by default; Reduce glass, reduced transparency and more contrast giv
   expect(await page.evaluate(() => localStorage.getItem('onebase.glass'))).toBe('off');
   solid(await look());
   await page.locator('.tabbar [data-act="tab"][data-tab="data"]').click();
+  await page.locator('[data-act="base-appearance"]').click();
   await page.locator('[data-act="glass"]').click();
   await expect(page.locator('html')).not.toHaveAttribute('data-glass', 'off');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.base-sheet')).toHaveCount(0);
   expect((await look())[0].blur).toBe('blur(18px)');
 
   const cdp = await page.context().newCDPSession(page);

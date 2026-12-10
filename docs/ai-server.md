@@ -117,6 +117,15 @@ status, kind, model, tokens, cost, whether a table came back, and timing.
 Server steps for this release (not done by the code change): deploy `ai` with the changed `handler.js` and the new `_shared/photo.js`, then add
 the photo prompt hash to `allowed_prompt_hashes` (the SQL under "Each release" below, with the hash from `--photo`). Nothing else.
 
+## Free usage share headers (0.13.0, not yet deployed)
+
+Every successful free reply (kinds `new`, `edit`, `chat`, `map`, `photo`) carries two headers the app shows on My Base (docs/my-base.md). Both are listed in `Access-Control-Expose-Headers` (`corsHeaders()` in `_shared/http.js`) so the browser can read them.
+
+- `x-onebase-free-used`: integer percent 0-100 of this device's `device_month_cap_usd` spent this UTC month (`freeUsedPct`): 0 for no spend, at least 1 for any spend, rounded down, 100 only once the cap is reached. Spend is the same `monthCost(today, 'device', subject)` the cap check reads. `chat`, `map` and `photo` add this call's cost; `new` and `edit` stream, so their headers carry the spend before the call. Left out when the cap is 0 (off); the spend is then not read at all.
+- `x-onebase-free-resets`: the first day of next month, UTC, `YYYY-MM-DD`.
+- A 429 `device_cap` sends `x-onebase-free-used: 100` and the resets date. Other errors send neither.
+- No header or body ever carries a dollar figure or the cap. Body shapes, prompt hashes and validators are unchanged, so older apps are unaffected.
+
 ## AI consent gate (0.7.3)
 
 Apple guideline 5.1.2(i): before data goes to a third-party AI, say who receives it and what is sent, and get an OK.

@@ -7,7 +7,7 @@
 //     It is safe to call with [] / undefined, and it creates the table itself if an older
 //     database does not have it yet (the table is also in META_SQL, so new databases, restores
 //     and ensureMeta() get it). Call it only while this tab is the writer.
-//   - My Data: `listGaps()` returns rows newest first ({id, text, iface, at}); render them under
+//   - My Base (Reports): `listGaps()` returns rows newest first ({id, text, iface, at}); render them under
 //     "Things OneBase couldn't do yet". The Copy button copies `gapsAsText()`; a Clear button
 //     calls `await clearGaps()`.
 //   - listGaps() and gapsAsText() only read, so they work in a read-only tab and return []/''

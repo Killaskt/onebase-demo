@@ -1,6 +1,6 @@
 // Shared by the opt-in evals that go through the free server (EVAL_SERVER=1): points the agent at the server
 // endpoint with the app's origin header and, optionally, overrides the model and device id of each request
-// (the agent always sends FREE_MODEL and a random device id) and reads the token usage from the SSE stream.
+// (the agent always sends the free model for its kind (freeModelFor) and a random device id) and reads the token usage from the SSE stream.
 // Never in CI. No key is used or needed.
 import { AI_SERVER } from '../../js/ai-config.js';
 

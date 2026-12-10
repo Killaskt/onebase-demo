@@ -35,6 +35,7 @@ const FILES = [
   'js/recipes.js',
   'js/lint.js',
   'js/specdiff.js',
+  'js/edit-guard.js',
   'js/gaps.js',
   'js/drafts.js',
   'js/feedback.js',

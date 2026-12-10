@@ -12,6 +12,7 @@ import { askModel } from '../../js/agent.js';
 import { validateSpec, screensOf } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
 import { diffSpecs } from '../../js/specdiff.js';
+import { refsOf, destructive, lintNew } from '../../js/edit-guard.js';
 import { BASES, EDITS } from './edit-prompts.mjs';
 import { installServerFetch, costOf, MODELS } from './server-lib.mjs';
 
@@ -24,48 +25,10 @@ const readJson = (p, d) => { try { return JSON.parse(readFileSync(p, 'utf8')); }
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---------- scoring ----------
-
-// Every (slot, column) a block reads or writes, collected from the spec's JSON: "col" keys anywhere (form fields, stats items,
-// sort, filter, where), x/y/by of charts, the cols of lists and cards, and "reorder". The slot is the nearest enclosing "slot".
-export function refsOf(spec) {
-  const refs = new Set();
-  const walk = (n, slot) => {
-    if (Array.isArray(n)) { n.forEach((x) => walk(x, slot)); return; }
-    if (!n || typeof n !== 'object') return;
-    const s = typeof n.slot === 'string' ? n.slot : slot;
-    if (s) {
-      for (const k of ['col', 'x', 'y', 'by', 'reorder']) if (typeof n[k] === 'string') refs.add(`${s}.${n[k]}`);
-      if (n.cols && typeof n.cols === 'object') for (const v of Object.values(n.cols)) if (typeof v === 'string') refs.add(`${s}.${v}`);
-    }
-    for (const v of Object.values(n)) walk(v, s);
-  };
-  for (const s of screensOf(spec)) walk(s.blocks, null);
-  return refs;
-}
-
-// What an edit lost that nobody asked to lose. `allow` = { cols: ['slot.key'], slots: [], screens: [] } names the removals the
-// prompt requested (e.g. renaming a field drops the old key). Returns a list of short strings; empty = nothing lost.
-export function destructive(base, after, allow = {}) {
-  const lost = [];
-  const okCol = new Set(allow.cols || []);
-  const okSlot = new Set(allow.slots || []);
-  const okScreen = new Set(allow.screens || []);
-  for (const n of base.needs || []) {
-    const m = (after.needs || []).find((x) => x.slot === n.slot);
-    if (!m) { if (!okSlot.has(n.slot)) lost.push(`table binding ${n.slot}`); continue; }
-    for (const c of n.columns || []) if (!(m.columns || []).some((x) => x.key === c.key) && !okCol.has(`${n.slot}.${c.key}`)) lost.push(`column ${n.slot}.${c.key}`);
-    const rank = { read: 0, write: 1, delete: 2 };
-    if ((rank[m.access] ?? -1) < (rank[n.access] ?? -1) && !allow.access) lost.push(`access ${n.slot} ${n.access}->${m.access}`);
-  }
-  const was = new Set(screensOf(after).map((s) => s.id));
-  for (const s of screensOf(base)) if (!was.has(s.id) && !okScreen.has(s.id)) lost.push(`screen ${s.id}`);
-  const now = refsOf(after);
-  for (const r of refsOf(base)) if (!now.has(r) && !okCol.has(r) && !lost.some((l) => l.endsWith(r.split('.')[0] + '.' + r.split('.')[1]))) lost.push(`binding ${r} no longer used`);
-  return lost;
-}
+// refsOf, destructive and lintNew live in the app (js/edit-guard.js) so the eval and the app score edits the same way.
+export { refsOf, destructive, lintNew };
 
 const lookOf = (s) => JSON.stringify(s.look || null) + (s.color || '') + (s.icon || '');
-export const lintNew = (base, spec) => { const b = new Set(lintSpec(base, { shapes: [] })); return lintSpec(spec, { shapes: [] }).filter((m) => !b.has(m)); };
 
 export function score(base, edit, out, usage, modelKey) {
   const spec = out.spec;

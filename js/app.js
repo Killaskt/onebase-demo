@@ -483,7 +483,7 @@ function msgActions(m, i, chat) {
 
 const STAGES = {
   thinking: 'Thinking\u2026', planning: 'Planning your app\u2026', writing: 'Writing a reply\u2026',
-  building: 'Designing screens\u2026', checking: 'Checking quality\u2026', fixing: 'Fixing a few things\u2026',
+  building: 'Designing screens\u2026', checking: 'Checking quality\u2026', fixing: 'Fixing a few things\u2026', rechecking: 'Double-checking this change\u2026',
 };
 const statusLine = (v) => `<div class="msg them"><div class="status" role="status"><i class="dot" aria-hidden="true"></i><span class="label">${esc(STAGES[v.stage] || STAGES.thinking)}</span></div></div>`;
 // Update the label in place: a full render would drop the composer's focus.
@@ -506,7 +506,7 @@ function changesCard(m, i, chat, cur) {
   const latest = chat.reduce((acc, x, k) => (x.changes && x.changes.length ? k : acc), -1);
   const active = cur != null && i === latest && m.version === cur && cur > 1;
   return `<div class="changes"><div class="changes-head"><b>What changed</b>${active ? '<button class="link" type="button" data-act="undo" data-keepfocus>Undo</button>' : `<span>Version ${esc(String(m.version || ''))}</span>`}</div>
-    <ul>${m.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>`;
+    <ul>${m.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>${m.model ? `<p class="changes-model">${esc(m.redone ? `Redone with ${m.model} after a check` : `Made with ${m.model}`)}</p>` : ''}</div>`;
 }
 
 function nextChips(m, i, chat) {
@@ -532,10 +532,11 @@ function draftCard(v) {
   </div>`;
 }
 
-// Which model the next message uses. With your own key: any of MODELS. Free building: Sonnet only.
+// Which model the next message uses. With your own key: any of MODELS, for everything. Free building: Sonnet builds new
+// apps, Haiku makes changes, and Sonnet re-checks a change that looks wrong (see askModel in agent.js).
 function modelPicker() {
   if (!getKey()) {
-    return serverAvailable() ? '<p class="model-pick">Model: Sonnet (free). Add your own key in the key settings to use Opus or Haiku.</p>' : '';
+    return serverAvailable() ? '<p class="model-pick">Free: Sonnet builds new apps; Haiku makes changes (Sonnet re-checks if one looks off). Add your key to pick any model.</p>' : '';
   }
   const cur = getModel();
   return `<label class="model-pick"><span>Model</span><select data-change="model" aria-label="Model for the next message">${MODELS.map((m) => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(m.label)} (${esc(m.note)})</option>`).join('')}</select></label>`;
@@ -2428,7 +2429,11 @@ async function sendIface(text) {
       saveBindings(iface.id, r.bindings);
       msg.tag = `Applied as version ${versions(iface.id).length}`;
       const changes = diffSpecs(iface.spec, out.spec);
-      if (changes.length) { msg.changes = changes; msg.version = versions(iface.id).length; }
+      if (changes.length) {
+        msg.changes = changes; msg.version = versions(iface.id).length;
+        // Which model made the change; shown muted under "What changed". Stored in the chat message only (no schema change).
+        if (out.model) { msg.model = out.model; if (out.redone) msg.redone = true; }
+      }
     }
   }
   saveChat(iface.id, [...chat, msg]);

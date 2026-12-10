@@ -180,7 +180,7 @@ set a small monthly cap (for example 20), and add the current prompt hash.
 
 ```sql
 update ops_config set
-  model_prices = '{"claude-sonnet-5-5":{"in":2,"out":10}}',   -- free building is Sonnet only (owner's decision)
+  model_prices = '{"claude-sonnet-5-5":{"in":2,"out":10},"claude-haiku-5-5":{"in":0.1,"out":0.5}}',   -- Sonnet builds, Haiku edits and chats (live rows also carry cache prices, see above)
   ai_model = 'claude-sonnet-5-5', price_in_per_mtok = 2, price_out_per_mtok = 10,
   device_month_cap_usd = 0.30,
   monthly_cap_usd = 20, daily_cap_usd = null,   -- the whole-app ceiling, still the owner's call
@@ -188,9 +188,18 @@ update ops_config set
 where id = 1;
 ```
 
-Free building (the owner's key, 30¢ per device per month) is **Sonnet only**: the app always sends
-`FREE_MODEL` and the server only prices Sonnet. With their own key, people pick Sonnet, Opus or Haiku in the
-picker above the chat box (`MODELS` in `js/agent.js`) and the call goes straight to Anthropic.
+Free building (the owner's key, 30¢ per device per month) picks the model per request in the app
+(`FREE_MODELS` / `freeModelFor(kind)` in `js/agent.js`): `new` (a new app) is Sonnet, `edit` (a change to an installed app)
+is Haiku. If the Haiku edit is invalid, adds lint problems or loses something the request did not ask to lose
+(`guardEdit`, `js/edit-guard.js`), or does not parse, the app sends the same messages once more with `FREE_FALLBACK`
+(Sonnet) and uses that answer, so a bad edit can cost two requests; both count against the device cap at their own
+prices. The server needs no change for this: the system prompt hash covers `SYSTEM` only, and Haiku is already priced in
+`model_prices` (chat uses it). Keep `claude-haiku-5-5` and `claude-sonnet-5-5` in `model_prices`: dropping Haiku makes
+every free edit fail with `model_not_allowed` on the first try. Why Haiku for edits: `tests/eval/edit-eval.mjs` (opt-in,
+`EVAL_SERVER=1`, never in CI) ran the same edits through the free server on both models. Haiku: 22/22 valid, 0 destructive,
+19/22 did what was asked, about 0.2¢ per edit. Sonnet: 13/13 valid, 11/13 did what was asked, about 4.4¢ per edit.
+With their own key, people pick Sonnet, Opus or Haiku in the picker above the chat box (`MODELS` in `js/agent.js`), it applies
+to everything (no Haiku step, no fallback), and the call goes straight to Anthropic.
 
 Key rotation: the owner's Anthropic key is created with a 1-year life. A reminder is scheduled about a month
 before it ends; to rotate, create a new key, replace the function secret (saved as `ONEBASE-ANTHROPIC-API-KEY`; `ANTHROPIC_API_KEY` also works), then revoke the old key. Rough cost per new build: Sonnet ~7¢, Opus ~14¢, Haiku <1¢ (estimates).

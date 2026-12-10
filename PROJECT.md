@@ -119,7 +119,7 @@ In Sports Stats, "Edit ranking rule" changes the sort (highest, lowest, most rec
 - Every interface has a session where the user can ask what it does or request changes. Changes apply live.
 - If a change needs more access (for example read to write), the binding sheet reopens for approval.
 - Every change is a version; history has one-tap undo and restore.
-- With your own Claude API key (stored only on the device, outside the database), it calls the model directly and you can pick the model. Without one, building and editing use the free server (Sonnet, capped), and chat is summary-only (Haiku). With the server off, it falls back to scripted sessions.
+- With your own Claude API key (stored only on the device, outside the database), it calls the model directly and you can pick the model. Without one, building and editing use the free server (capped): new apps are built with Sonnet, changes to an existing app use Haiku first and are redone once on Sonnet if the result fails a guard (see Model below). Chat is summary-only (Haiku). With the server off, it falls back to scripted sessions.
 - Agent chat (0.7.0) can use an interface's tools (read, add, change, delete) with consent per action. Deletes always ask.
 
 ### Uninstall
@@ -131,7 +131,7 @@ Long-press an interface or use its menu. The confirmation names the tables and r
 - **Storage:** real SQLite in the browser (sql.js, bundled in `vendor/`), saved to the device's IndexedDB after every write. App bookkeeping (installed interfaces, bindings, versions, chats) lives in hidden `_ob_*` tables in the same database.
 - **Spec:** JSON with `needs` (table slots with column kinds and read/write/delete access), `screens` or `blocks` (form, stats, chart, list, collection, card, button, action, timer, progress, filter, search, calculator, note), optional `tools` for the agent chat, and optional `look` (S2). A validator rejects anything outside that vocabulary.
 - **Rendering:** a spec plus its bindings becomes screens and parameterised database queries.
-- **Model:** your own key: pick Opus, Sonnet or Haiku. Free server: Sonnet for building, import mapping and photos; Haiku for summary chat.
+- **Model:** your own key: pick Opus, Sonnet or Haiku, and it applies to everything. Free server: Sonnet builds new apps, maps imports and reads photos; Haiku makes edits to an existing app and runs summary chat. A free Haiku edit is checked by `guardEdit` (`js/edit-guard.js`): the spec must be valid, add no new lint problems and lose nothing the request did not ask to lose (a table binding, column, screen, block, a column the blocks used, or access on a table; skipped when the request says remove, delete, drop, rename, replace, get rid of or without). If it fails, or the answer does not parse, the same edit is sent once to Sonnet (`FREE_FALLBACK`), with the progress line "Double-checking this change…". The chat footer says this in one line, and the "What changed" card says "Made with Haiku" or "Redone with Sonnet after a check" (own key: "Made with <model>"). Why Haiku: `tests/eval/edit-eval.mjs` (opt-in, goes through the free server) ran the same edits on both models. Haiku: 22/22 valid, 0 destructive, 19/22 did what was asked, about 0.2 cents per edit. Sonnet: 11/13 did what was asked, about 4.4 cents per edit.
 - **Offline and install:** a service worker caches every file; a web manifest and icons make it installable to a home screen.
 - **No build step:** plain HTML, CSS and JavaScript, hosted on GitHub Pages.
 

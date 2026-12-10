@@ -267,3 +267,23 @@ test('App look sheet: live preview, Cancel reverts, Save persists across a reloa
   expect((await savedSpec(page, 'ilook')).look).toEqual({ hue: 240, mood: 'bold', surface: 'sheet', shape: 'soft', density: 'compact' });
   expect(errors).toEqual([]);
 });
+
+test('layout B lifts the screen\'s one primary button wherever it is, and none when there are two', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  const second = base({ hue: 20, mood: 'bold' });
+  second.screens[0].blocks = [second.screens[0].blocks[1], second.screens[0].blocks[0]]; // list first, button second
+  const two = base({ hue: 20, mood: 'bold' });
+  two.screens[0].blocks.push({ type: 'button', label: 'Other', to: 'log', style: 'primary' });
+  await install(page, 'isecond', second);
+  await install(page, 'itwo', two);
+  await page.reload();
+  await page.locator('.tile[data-id="isecond"]').click();
+  await expect(page.locator('.look-head .look-act')).toHaveText('Log a set');
+  await expect(page.locator('.look-body .btn', { hasText: 'Log a set' })).toHaveCount(0);
+  await page.locator('.edge-tab').click();
+  await page.locator('.drawer-row[data-act="back"]').click();
+  await page.locator('.tile[data-id="itwo"]').click();
+  await expect(page.locator('.look-head .look-act')).toHaveCount(0);
+  await expect(page.locator('.look-body .btn.primary')).toHaveCount(2);
+});

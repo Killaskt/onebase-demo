@@ -112,6 +112,7 @@ export const trainingLog = {
   name: 'Training Log',
   icon: '🏋️',
   color: '#2b8a3e',
+  look: { hue: 20, mood: 'bold', surface: 'sheet', shape: 'sharp', density: 'compact' },
   description: 'Log workouts as exercise cards with sets, rest timers and volume.',
   minVersion: '0.5.0',
   needs: [

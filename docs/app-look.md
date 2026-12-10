@@ -24,7 +24,7 @@ OneBase look. Builds older than this one ignore the key.
 With a look, the root screen of an app is drawn as:
 
 - **Header band** in the app colour: the date caption, the screen title, and the screen's one main action. The action
-  is the first block, when that block is a primary `button`; it is moved into the header and not drawn twice.
+  is the screen's primary `button` when it has exactly one; it is moved into the header and not drawn twice.
 - **Body:** the remaining blocks on the chosen surface.
 - **The same in every app** (the renderer owns these): the floating pill nav, the amber agent button, the edge tab,
   type sizes and spacing steps.

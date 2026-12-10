@@ -116,29 +116,26 @@ export function hasRealData(counts, starter = {}) {
   return (counts || []).some((x) => (Number(x.n) || 0) > (Object.prototype.hasOwnProperty.call(starter, x.table) ? starter[x.table] : 0));
 }
 
-// ---------- AI usage on this phone ----------
-// The ledger is { month: 'YYYY-MM' (UTC, the server's month), free: { usd, calls }, own: { usd, calls }, capped }.
-// It is the phone's own count: free calls are what this phone sent to the free server, own calls what it sent to Anthropic
-// with the person's key. `capped` is set when the free server said this month's free AI is used up (device_cap).
-
-// The per-device monthly free budget the server enforces (ops_config.device_month_cap_usd, docs/ai-server.md). The app
-// only uses it to turn its own count into a percentage; it is never shown as money.
-export const FREE_MONTH_USD = 0.30;
+// ---------- AI usage ----------
+// Own key: the ledger { month: 'YYYY-MM' (UTC), free: { usd, calls }, own: { usd, calls } } is this phone's own count of
+// what it sent, priced from each reply's tokens. Only the own-key estimate is ever shown as money (the person's own spend).
+// Free plan: the free server says how much of this device's monthly allowance is used, as a percent only, in the
+// x-onebase-free-used / x-onebase-free-resets headers (docs/ai-server.md). The app keeps the latest { pct, resets, at } and
+// never knows the allowance in dollars.
 
 export const monthKey = (now = new Date()) => `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}`;
-const emptyLedger = (now) => ({ month: monthKey(now), free: { usd: 0, calls: 0 }, own: { usd: 0, calls: 0 }, capped: false });
+const emptyLedger = (now) => ({ month: monthKey(now), free: { usd: 0, calls: 0 }, own: { usd: 0, calls: 0 } });
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+const parse = (s) => { if (typeof s !== 'string') return s; try { return JSON.parse(s); } catch { return null; } };
 
 // This month's ledger: a stored one from an earlier month (or anything unreadable) starts over at zero.
 export function currentLedger(stored, now = new Date()) {
-  let s = stored;
-  if (typeof s === 'string') { try { s = JSON.parse(s); } catch { s = null; } }
+  const s = parse(stored);
   if (!s || typeof s !== 'object' || s.month !== monthKey(now)) return emptyLedger(now);
   return {
     month: s.month,
     free: { usd: num(s.free && s.free.usd), calls: Math.floor(num(s.free && s.free.calls)) },
     own: { usd: num(s.own && s.own.usd), calls: Math.floor(num(s.own && s.own.calls)) },
-    capped: s.capped === true,
   };
 }
 // One AI call. path: 'free' | 'own'; usd: its estimated cost.
@@ -148,21 +145,42 @@ export function addUsage(stored, { path, usd = 0, now = new Date() }) {
   l[k] = { usd: l[k].usd + num(usd), calls: l[k].calls + 1 };
   return l;
 }
-export function markCapped(stored, now = new Date()) { const l = currentLedger(stored, now); l.capped = true; return l; }
 
-// The free plan card: { pct 0-100, line, status }. Never cents, dollar caps or daily counts.
-export function freeUsage(ledger, capUsd = FREE_MONTH_USD) {
-  const used = ledger && ledger.free ? num(ledger.free.usd) : 0;
-  let pct = ledger && ledger.capped ? 100 : capUsd > 0 ? Math.min(100, Math.round((used / capUsd) * 100)) : 0;
-  if (pct === 0 && used > 0) pct = 1; // something was used: never claim 0%
+const RESETS = /^\d{4}-\d{2}-\d{2}$/;
+const validResets = (v) => (typeof v === 'string' && RESETS.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? v : null);
+// The two headers of a free reply -> { pct 0-100, resets 'YYYY-MM-DD' | null }, or null when there is no percent
+// (an older server, or the per-device allowance is off). get(name) is Headers.get.
+export function parseFreeHeaders(get) {
+  if (typeof get !== 'function') return null;
+  const raw = String(get('x-onebase-free-used') ?? '').trim();
+  if (!/^\d{1,3}$/.test(raw) || Number(raw) > 100) return null;
+  return { pct: Number(raw), resets: validResets(get('x-onebase-free-resets')) };
+}
+// The stored share if it was given this UTC month, else null (a figure from an earlier month is ignored).
+export function freeShare(stored, now = new Date()) {
+  const s = parse(stored);
+  if (!s || typeof s !== 'object' || typeof s.at !== 'string') return null;
+  const at = new Date(s.at);
+  if (Number.isNaN(at.getTime()) || monthKey(at) !== monthKey(now)) return null;
+  const pct = Number(s.pct);
+  if (!Number.isInteger(pct) || pct < 0 || pct > 100) return null;
+  return { pct, resets: validResets(s.resets) };
+}
+
+// The free plan card: { pct 0-100, line, status, none }. Never cents, dollar caps or daily counts.
+export function freeUsage(share) {
+  if (!share) return { pct: 0, line: 'Not used yet this month', status: 'Plenty left', none: true };
+  const pct = Math.max(0, Math.min(100, Math.round(Number(share.pct) || 0)));
   const status = pct >= 100 ? 'Used up' : pct >= 75 ? 'Running low' : 'Plenty left';
-  return { pct, line: `${pct}% of this month's free AI used`, status };
+  return { pct, line: `${pct}% of this month's free AI used`, status, none: false };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-// When free AI refills: the first of next month, UTC (the server counts UTC calendar months).
-export function refill(now = new Date()) {
-  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+// When free AI refills: the server's resets date when it gave one that is still ahead, else the first of next month, UTC
+// (the server counts UTC calendar months).
+export function refill(now = new Date(), resets = null) {
+  const given = validResets(resets) ? new Date(`${resets}T00:00:00Z`) : null;
+  const next = given && given > now ? given : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
   const days = Math.max(1, Math.ceil((next - now) / DAY_MS));
   const date = `${MONTHS[next.getUTCMonth()]} ${next.getUTCDate()}`;
   return { days, date, at: next, line: `Refills ${days === 1 ? 'tomorrow' : `in ${days} days`} · ${date}` };
@@ -306,4 +324,38 @@ export function lastAddedText(day, now = new Date()) {
   if (n === 1) return 'added yesterday';
   if (n < 7) return `added ${n} days ago`;
   return `last added ${d} ${MONTHS[m - 1]}${y === now.getFullYear() ? '' : ` ${y}`}`;
+}
+
+// ---------- readable dates ----------
+// A stored date or date-time as people read it, in this phone's time: "9 Dec", "9 Dec, 18:05", "9 Dec 2025, 18:05".
+// A value without a zone ("2026-12-09T18:05") is already local time; one with Z or an offset is converted. Anything that
+// is not an ISO date comes back as it was. Display only: the stored value is never changed.
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+export function readableWhen(value, now = new Date()) {
+  if (typeof value !== 'string') return value == null ? '' : String(value);
+  const v = value.trim();
+  const day = ISO_DAY.exec(v);
+  if (day) {
+    const [y, m, d] = [Number(day[1]), Number(day[2]), Number(day[3])];
+    if (m < 1 || m > 12 || d < 1 || d > 31) return value;
+    return `${d} ${MONTHS[m - 1]}${y === now.getFullYear() ? '' : ` ${y}`}`;
+  }
+  const t = ISO_TIME.exec(v);
+  if (!t) return value;
+  const at = t[7] ? new Date(v.replace(' ', 'T')) : new Date(Number(t[1]), Number(t[2]) - 1, Number(t[3]), Number(t[4]), Number(t[5]));
+  if (Number.isNaN(at.getTime()) || Number(t[2]) < 1 || Number(t[2]) > 12) return value;
+  const y = at.getFullYear();
+  return `${at.getDate()} ${MONTHS[at.getMonth()]}${y === now.getFullYear() ? '' : ` ${y}`}, ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+// The input type that edits a stored value without reshaping it: 'date' for YYYY-MM-DD, 'datetime-local' for a local
+// YYYY-MM-DDTHH:MM(:SS) with no zone, else 'text' (a value with a zone stays text so it is never shifted).
+export function dateInputType(value, kind) {
+  const v = value == null ? '' : String(value);
+  if (v === '') return kind === 'date' ? 'date' : kind === 'datetime' ? 'datetime-local' : 'text';
+  if (readableWhen(v) === v) return 'text'; // not a date this can read: edit it as it is
+  if (ISO_DAY.test(v)) return 'date';
+  const t = ISO_TIME.exec(v);
+  if (t && !t[7] && v.includes('T') && !/\.\d/.test(v)) return 'datetime-local';
+  return 'text';
 }

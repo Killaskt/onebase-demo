@@ -10,6 +10,14 @@ const SHOTS = process.env.MYBASE_SHOTS || ''; // a folder: also save the review 
 test.use({ viewport: { width: 390, height: 844 }, ...(SHOTS ? { deviceScaleFactor: 2 } : {}) });
 const ago = (d) => { const t = new Date(); t.setDate(t.getDate() - d); return t; };
 const dayStr = (d) => { const t = ago(d); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+const FREE = 'https://free.test/functions/v1/ai'; // a stubbed free server (page.route); nothing leaves the machine
+const nextMonth = () => { const n = new Date(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1)); };
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// The free server's reply headers (supabase/functions/ai/handler.js): a percent and the reset day, exposed to the page.
+const freeHeaders = (pct) => ({
+  'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-onebase-free-used, x-onebase-free-resets',
+  'x-onebase-free-used': String(pct), 'x-onebase-free-resets': nextMonth().toISOString().slice(0, 10),
+});
 const month = () => { const n = new Date(); return `${n.getUTCFullYear()}-${String(n.getUTCMonth() + 1).padStart(2, '0')}`; };
 
 async function openHome(page) {
@@ -65,8 +73,13 @@ test('the Base tab: My Base in the free state, and Home has no database card', a
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const foreign = [];
-  page.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1:')) foreign.push(r.url()); });
-  await page.addInitScript((m) => localStorage.setItem('onebase.aiUsage', JSON.stringify({ month: m, free: { usd: 0.12, calls: 9 }, own: { usd: 0, calls: 0 }, capped: false })), month());
+  page.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1:') && !r.url().startsWith(FREE)) foreign.push(r.url()); });
+  await page.addInitScript((url) => { window.__obAiConfig = { endpoint: url }; }, FREE);
+  let pct = 40; let status = 200;
+  await page.route(FREE, (route) => route.fulfill({
+    status, headers: { 'content-type': 'application/json', ...freeHeaders(pct) },
+    body: JSON.stringify(status === 200 ? { mapping: null, usage: { input_tokens: 10, output_tokens: 2 } } : { error: { code: 'device_cap', message: 'Monthly free limit reached on this device.' } }),
+  }));
   await openHome(page);
 
   // Home: the database card is gone (the drawer keeps its data line).
@@ -100,14 +113,27 @@ test('the Base tab: My Base in the free state, and Home has no database card', a
   await expect(card.locator('[data-act="restore-open"]')).toContainText('not backed up yet');
   await expect(card.locator('.base-nudge')).toHaveCount(0); // only the starter examples: no nudge yet
 
-  // AI: the free plan as a percentage, never money or daily counts.
+  // AI: the free plan. Before any free reply this month there is no figure yet.
   const ai = page.locator('.base-ai');
   await expect(ai.locator('h3')).toHaveText('Free plan');
+  await expect(ai.locator('.ai-big')).toHaveText('Not used yet this month');
+  await expect(ai.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  await expect(ai.locator('.ai-status')).toHaveText('Plenty left');
+  // A free reply (here an import mapping) carries the server's percent; the card shows it, never money or daily counts.
+  const ask = () => page.evaluate(async () => {
+    const m = await import('/js/import-ai.js');
+    try { await m.askFree({ columns: [{ name: 'A', type: 'text' }], targets: [] }); return 'ok'; } catch (e) { return e.message; }
+  });
+  expect(await ask()).toBe('ok');
+  await page.locator('.tabbar [data-act="tab"][data-tab="home"]').click();
+  await openBase(page);
   await expect(ai.locator('.ai-big')).toHaveText("40% of this month's free AI used");
   await expect(ai.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
   await expect(ai.locator('.ai-status')).toHaveText('Plenty left');
-  await expect(ai.locator('.ai-foot')).toContainText(/Refills (in \d+ days|tomorrow) · [A-Z][a-z]{2} 1/);
+  const n = nextMonth();
+  await expect(ai.locator('.ai-foot')).toContainText(new RegExp(`Refills (in \\d+ days|tomorrow) · ${MON[n.getUTCMonth()]} 1$`));
   expect(await ai.innerText()).not.toMatch(/¢|\$|today|per day/i);
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('onebase.freeShare')))).toMatchObject({ pct: 40, resets: n.toISOString().slice(0, 10) });
   await expect(ai.getByRole('button', { name: /Use your own key/ })).toBeVisible();
 
   // REPORTS and SETTINGS.
@@ -117,6 +143,15 @@ test('the Base tab: My Base in the free state, and Home has no database card', a
   await expect(page.locator('.base .base-row', { hasText: 'Agent details' })).toContainText('Detailed');
   await shot(page, 'mybase-top-free');
   await shot(page, 'mybase-ai-free', '.sec-h:has(#base-ai-h)');
+
+  // Running low, then the device_cap refusal: Used up at 100%.
+  pct = 80; expect(await ask()).toBe('ok');
+  await page.locator('.tabbar [data-act="tab"][data-tab="home"]').click(); await openBase(page);
+  await expect(ai.locator('.ai-status')).toHaveText('Running low');
+  pct = 100; status = 429; expect(await ask()).toMatch(/used up/);
+  await page.locator('.tabbar [data-act="tab"][data-tab="home"]').click(); await openBase(page);
+  await expect(ai.locator('.ai-big')).toHaveText("100% of this month's free AI used");
+  await expect(ai.locator('.ai-status')).toHaveText('Used up');
 
   // No sideways scroll at 390px.
   expect(await page.locator('.base').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -154,7 +189,7 @@ test('settings rows open the same settings: Appearance, Privacy, Send feedback, 
 });
 
 test('own key: add from the free card, the own-key card, change it and remove it', async ({ page }) => {
-  await page.addInitScript((m) => localStorage.setItem('onebase.aiUsage', JSON.stringify({ month: m, free: { usd: 0.01, calls: 1 }, own: { usd: 1.84, calls: 212 }, capped: false })), month());
+  await page.addInitScript((m) => localStorage.setItem('onebase.aiUsage', JSON.stringify({ month: m, free: { usd: 0.01, calls: 1 }, own: { usd: 1.84, calls: 212 } })), month());
   await openHome(page);
   await openBase(page);
   await page.getByRole('button', { name: /Use your own key/ }).click();
@@ -398,6 +433,11 @@ test('edit an entry with Undo, never its id; delete warns about linked entries, 
   await page.locator('.ex-row[data-table="exercises"]').click();
   const squat = page.locator('.entry-row', { hasText: 'Squat' });
   await expect(page.locator('.entry-row', { hasText: 'Bench <b>press</b>' })).toHaveCount(1); // escaped, shown as typed
+  // Dates read as people say them ("9 Dec, 18:05"), never as raw ISO strings.
+  const d1 = ago(1); const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const readable = `${d1.getDate()} ${MONS[d1.getMonth()]}${d1.getFullYear() === new Date().getFullYear() ? '' : ` ${d1.getFullYear()}`}, 18:05`;
+  await expect(squat.locator('.item-sub')).toContainText(readable);
+  await expect(squat.locator('.item-sub')).not.toContainText('T18:');
 
   // Edit.
   await squat.click();
@@ -407,6 +447,9 @@ test('edit an entry with Undo, never its id; delete warns about linked entries, 
   await expect(sheet).toContainText('can\'t be changed');
   await expect(sheet).toBeFocused(); // the dialog, so a phone keyboard doesn't cover the entry
   await shot(page, 'table-edit');
+  // Dates edit in the phone's date-and-time picker; untouched, they are saved exactly as stored.
+  await expect(sheet.locator('input[name="started_at"]')).toHaveAttribute('type', 'datetime-local');
+  await expect(sheet.locator('input[name="started_at"]')).toHaveValue(`${dayStr(1)}T18:05`);
   await sheet.locator('input[name="name"]').fill('Back squat');
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.toast.undo')).toContainText('Saved to Exercises');
@@ -416,6 +459,11 @@ test('edit an entry with Undo, never its id; delete warns about linked entries, 
   await expect(squat).toHaveCount(1);
   const nameOf1 = () => page.evaluate(async () => (await import('/js/db.js')).query('SELECT name FROM exercises WHERE id = 1')[0].name);
   expect(await nameOf1()).toBe('Squat');
+  expect(await page.evaluate(async () => (await import('/js/db.js')).query('SELECT started_at FROM exercises WHERE id = 1')[0].started_at)).toBe(`${dayStr(1)}T18:05`);
+  // Saving without a change changes nothing.
+  await squat.click();
+  await dialog(page).getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.toast').last()).toHaveText('Nothing changed');
 
   // Delete: two sets point to Squat.
   await squat.click();
@@ -449,7 +497,8 @@ test('edit an entry with Undo, never its id; delete warns about linked entries, 
 
 test('dark mode: My Base, Explore and a table draw on the dark paper', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.addInitScript((m) => localStorage.setItem('onebase.aiUsage', JSON.stringify({ month: m, free: { usd: 0.24, calls: 20 }, own: { usd: 0, calls: 0 }, capped: false })), month());
+  // The server last said 80% this month (as noteFreeReply keeps it).
+  await page.addInitScript((r) => localStorage.setItem('onebase.freeShare', JSON.stringify({ pct: 80, resets: r, at: new Date().toISOString() })), nextMonth().toISOString().slice(0, 10));
   await openHome(page);
   await addTraining(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');

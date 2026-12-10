@@ -12,7 +12,7 @@
 import { aiEndpoint } from './ai-config.js';
 import { deviceId, getKey, getModel } from './agent.js';
 import { costUsd, estimateTokens } from './ai-prices.js';
-import { markFreeCapped } from './ai-usage.js';
+import { markFreeCapped, noteFreeReply } from './ai-usage.js';
 import { normUsage, extractJson, importAiPath } from './import-ai.js';
 
 // Must match PHOTO_MARKER and PHOTO_MODEL in supabase/functions/_shared/photo.js (a unit test checks both).
@@ -225,6 +225,7 @@ export async function askPhotoFree(request, { signal, onUsage } = {}) {
   const url = aiEndpoint();
   if (!url) throw new Error('Free AI is off.');
   const res = await timedFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(freePhotoBody(request)) }, signal);
+  noteFreeReply(res); // this device's share of the free month (My Base)
   const data = await readJson(res);
   if (!res.ok) {
     const code = data && data.error && data.error.code;

@@ -6,10 +6,10 @@ import { esc } from './render.js';
 import { getKey } from './agent.js';
 import { listImports } from './import-store.js';
 import { listGaps } from './gaps.js';
-import { aiUsage } from './ai-usage.js';
+import { aiUsage, freeShareNow } from './ai-usage.js';
 import {
   tableLabel, usageLine, activityGrid, activityLine, backupAge, needsBackupNudge, nudgeText, hasRealData, freeUsage, refill,
-  ownCost, maskKey, findLookalikes, lookalikeText, lockedColumn, linkWarning, lastAddedText, PERIODS,
+  ownCost, maskKey, findLookalikes, lookalikeText, lockedColumn, linkWarning, lastAddedText, PERIODS, readableWhen, dateInputType,
 } from './base.js';
 import { tableStats, activityValues, tableRows, tableSummary, sortOptions, distinctValues, fieldStats, addedColumn, linkColumns, getEntry, tableInfo } from './base-data.js';
 
@@ -112,12 +112,13 @@ function aiSection(now) {
       <button class="btn wide danger-link" type="button" data-act="key-clear">Remove key</button>
     </section>`;
   }
-  const f = freeUsage(l);
-  const r = refill(now);
+  const share = freeShareNow(now);
+  const f = freeUsage(share);
+  const r = refill(now, share && share.resets);
   return `<div class="sec-h"><h2 class="cap" id="base-ai-h">AI</h2></div>
     <section class="card base-ai free" aria-labelledby="base-ai-t">
       <div class="ai-head"><h3 id="base-ai-t">Free plan</h3><span class="badge ok">Free</span></div>
-      <p class="ai-big"><b class="mono">${f.pct}%</b> <span>of this month's free AI used</span></p>
+      ${f.none ? `<p class="ai-big none"><span>${esc(f.line)}</span></p>` : `<p class="ai-big"><b class="mono">${f.pct}%</b> <span>of this month's free AI used</span></p>`}
       <div class="meter ${f.pct >= 75 ? 'low' : ''}" role="progressbar" aria-label="This month's free AI used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${f.pct}"><i style="width:${f.pct}%"></i></div>
       <p class="ai-foot"><span class="ai-status">${esc(f.status)}</span><span>${esc(r.line)}</span></p>
       <button class="ai-own" type="button" data-act="own-key"><span class="key-ico">${I.key}</span><span class="item-main"><span class="ai-own-t">Use your own key</span><span class="item-sub">No limits, any model. You pay Anthropic directly.</span></span>${I.chev}</button>
@@ -224,13 +225,13 @@ function entryParts(row, info, links, addedCol) {
   const numCol = data.find((c) => c.kind === 'number');
   const title = text ? String(row[text.name]) : `Entry ${row.__rid}`;
   const sub = [];
-  if (addedCol && row[addedCol] != null) sub.push(String(row[addedCol]));
+  if (addedCol && row[addedCol] != null) sub.push(readableWhen(row[addedCol]));
   for (const c of info) {
     if (sub.length >= 3) break;
     if (lockedColumn(c) || c.name === addedCol || (text && c.name === text.name) || (numCol && c.name === numCol.name)) continue;
     const v = row[c.name];
     if (v == null || v === '') continue;
-    sub.push(`${c.name.replace(/_/g, ' ')} ${String(v)}`);
+    sub.push(`${c.name.replace(/_/g, ' ')} ${readableWhen(v)}`);
   }
   return { title, sub: sub.join(' · '), value: numCol && row[numCol.name] != null ? String(row[numCol.name]) : '' };
 }
@@ -279,7 +280,7 @@ function entriesPanel(v, now) {
   const sortLabel = (sorts.find((o) => o.id === (v.sort || 'newest')) || sorts[0]).label;
   return `<div class="searchbox tv-search">${I.search}<label class="sr-only" for="tv-q">Search ${esc(tableLabel(table))}</label><input id="tv-q" class="search-input" type="search" data-input="tv-search" placeholder="Search ${esc(tableLabel(table).toLowerCase())}" value="${esc(v.q || '')}" autocomplete="off" enterkeyhint="search"></div>
     <div class="chips tv-filters" role="group" aria-label="Filter and sort">${period}${field}${sort}</div>
-    <div class="tv-tiles">${tiles.map((t) => `<div class="tv-tile"><span class="tv-tile-l">${esc(t.label)}</span><span class="tv-tile-v">${esc(String(t.value))}</span></div>`).join('')}</div>
+    <div class="tv-tiles">${tiles.map((t) => `<div class="tv-tile"><span class="tv-tile-l">${esc(t.label)}${t.of ? `<small>${esc(t.of)}</small>` : ''}</span><span class="tv-tile-v">${esc(String(t.value))}</span></div>`).join('')}</div>
     <p class="cap tv-count"><span>${esc(sortLabel)}</span><span role="status">${esc(shown)}</span></p>
     ${list ? `<div class="card tv-list">${list}</div><p class="hint center">Tap an entry to see all of it.</p>` : `<p class="hint center tv-empty">${v.q || (v.period && v.period !== 'all') || v.filter ? 'Nothing matches. Try another search or filter.' : 'No entries yet.'}</p>`}
     <div class="sheet-actions tv-actions"><button class="btn" type="button" data-act="table-csv">${I.download}Export CSV</button><button class="btn primary" type="button" data-act="table-ask">${I.agent}Ask about this</button></div>`;
@@ -312,11 +313,16 @@ export function entrySheet(s) {
     const id = `ef-${c.name}`;
     const name = c.name.replace(/_/g, ' ');
     if (lockedColumn(c)) return `<div class="row field ro"><span class="field-label">${esc(name)}</span><span class="ro-val"><b>${esc(String(row[c.name] ?? row.__rid))}</b> · can't be changed</span></div>`;
-    const v = s.values && c.name in s.values ? s.values[c.name] : row[c.name] == null ? '' : String(row[c.name]);
-    const isDate = c.kind === 'date' && (v === '' || /^\d{4}-\d{2}-\d{2}$/.test(String(v)));
-    const type = isDate ? 'date' : 'text';
+    const stored = row[c.name] == null ? '' : String(row[c.name]);
+    const v = s.values && c.name in s.values ? s.values[c.name] : stored;
+    // Dates edit in the phone's own date / date-and-time picker when that keeps the stored shape; a value with a time zone
+    // stays text. Either way the readable form ("9 Dec, 18:05") sits under the field name. data-orig lets Save skip fields nobody touched (stored as they were).
+    const type = c.kind === 'number' || links.has(c.name) ? 'text' : dateInputType(stored, c.kind);
+    const shown = readableWhen(stored);
+    const hint = links.has(c.name) ? `links to ${tableLabel(links.get(c.name))}` : shown !== stored ? shown : ''; // "9 Dec, 18:05"
     const mode = c.kind === 'number' || links.has(c.name) ? ' inputmode="decimal"' : '';
-    return `<label class="row field" for="${esc(id)}"><span class="field-label">${esc(name)}${links.has(c.name) ? `<small>links to ${esc(tableLabel(links.get(c.name)))}</small>` : ''}</span><input id="${esc(id)}" name="${esc(c.name)}" type="${type}"${mode} value="${esc(v)}" autocomplete="off"></label>`;
+    const step = type === 'datetime-local' && /T\d{2}:\d{2}:\d{2}/.test(stored) ? ' step="1"' : '';
+    return `<label class="row field" for="${esc(id)}"><span class="field-label">${esc(name)}${hint ? `<small>${esc(hint)}</small>` : ''}</span><input id="${esc(id)}" name="${esc(c.name)}" type="${type}"${mode}${step} value="${esc(v)}" data-orig="${esc(stored)}" autocomplete="off"></label>`;
   };
   return `<div class="sheet-head"><div><h2 id="entry-h">Edit entry</h2><p>Saved to <b>${esc(label)}</b>. Leave a field empty to clear it. Every change can be undone.</p></div></div>
     <form class="card form" id="entry-form" data-form="entry">${info.map(field).join('')}</form>

@@ -13,7 +13,7 @@
 import { aiEndpoint } from './ai-config.js';
 import { deviceId, getKey, getModel } from './agent.js';
 import { costUsd, estimateTokens } from './ai-prices.js';
-import { markFreeCapped } from './ai-usage.js';
+import { markFreeCapped, noteFreeReply } from './ai-usage.js';
 
 // Must match MAP_MARKER and MAP_MODEL in supabase/functions/_shared/map.js (a unit test checks both).
 export const IMPORT_MARKER = 'OneBase import mapping.';
@@ -176,6 +176,7 @@ export async function askFree(request, { signal, onUsage } = {}) {
   const url = aiEndpoint();
   if (!url) throw new Error('Free AI is off.');
   const res = await timedFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(freeBody(request)) }, signal);
+  noteFreeReply(res); // this device's share of the free month (My Base)
   const data = await readJson(res);
   if (!res.ok) {
     const code = data && data.error && data.error.code;

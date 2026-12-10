@@ -9,7 +9,7 @@
 // The server checks all of this again and refuses anything else (../supabase/functions/_shared/chat.js).
 import { aiEndpoint } from './ai-config.js';
 import { deviceId } from './agent.js';
-import { recordAiUsage, markFreeCapped } from './ai-usage.js';
+import { recordAiUsage, markFreeCapped, noteFreeReply } from './ai-usage.js';
 import { trimHistory, estimateTokens, CHAT_MODEL } from './chat.js';
 import { BUCKETS, COMPARE_AGGS, RANGE_MIN, RANGE_MAX } from './insight.js';
 
@@ -147,6 +147,7 @@ export async function freeChatRequest(body, { signal } = {}) {
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(url, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    noteFreeReply(res); // this device's share of the free month (My Base)
     let data = null;
     try { data = JSON.parse(await res.text()); } catch { /* not JSON */ }
     if (!res.ok) {

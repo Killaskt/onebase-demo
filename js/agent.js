@@ -7,7 +7,7 @@ import { lintSpec, shapesOf } from './lint.js';
 import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
 import { aiEndpoint } from './ai-config.js';
 import { needsFallback } from './edit-guard.js';
-import { recordAiUsage, markFreeCapped } from './ai-usage.js';
+import { recordAiUsage, markFreeCapped, noteFreeReply } from './ai-usage.js';
 
 const KEY_STORE = 'onebase.apiKey';
 // Pasted keys can carry invisible characters (zero-width spaces, line breaks,
@@ -315,6 +315,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
         messages,
       }),
     });
+    if (server) noteFreeReply(res); // this device's share of the free month (My Base)
     const type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
     if (res.ok && /text\/event-stream/i.test(type) && res.body && typeof res.body.getReader === 'function') {
       streamed = await readStream(res, { signal: ctl.signal, touch, onText, onUsage });

@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import {
   usageLine, tableLabel, parseDay, activityGrid, activityLine, backupAge, needsBackupNudge, nudgeText, hasRealData,
-  freeUsage, refill, ownCost, maskKey, currentLedger, addUsage, markCapped, monthKey, FREE_MONTH_USD,
-  findLookalikes, baseName, lookalikeText, editGuard, lockedColumn, linkWarning, toCsv, periodStart, lastAddedText,
+  freeUsage, refill, ownCost, maskKey, currentLedger, addUsage, monthKey, parseFreeHeaders, freeShare,
+  readableWhen, dateInputType, findLookalikes, baseName, lookalikeText, editGuard, lockedColumn, linkWarning, toCsv, periodStart, lastAddedText,
 } from '../../js/base.js';
-import { aiUsage, recordAiUsage, markFreeCapped, USAGE_KEY } from '../../js/ai-usage.js';
+import { aiUsage, recordAiUsage, markFreeCapped, noteFreeReply, freeShareNow, USAGE_KEY, FREE_SHARE_KEY } from '../../js/ai-usage.js';
 import * as db from '../../js/db.js';
 import { tableStats, activityValues, linksTo, updateEntry, revertEntry, deleteEntry, tableRows, tableCsvRows, tableSummary, addedColumn, tableInfo, fieldStats, sortOptions, distinctValues, linkColumns } from '../../js/base-data.js';
 import { restoreRows } from '../../js/rows.js';
@@ -91,20 +91,65 @@ describe('backups: age wording and the nudge', () => {
 });
 
 describe('free AI: the percentage, wording and refill', () => {
-  test('a percentage of the monthly free budget, never cents, dollars or daily counts', () => {
-    const l = (usd, capped = false) => ({ month: '2026-12', free: { usd, calls: 3 }, own: { usd: 0, calls: 0 }, capped });
-    assert.deepEqual(freeUsage(l(0)), { pct: 0, line: "0% of this month's free AI used", status: 'Plenty left' });
-    assert.deepEqual(freeUsage(l(0.12)), { pct: 40, line: "40% of this month's free AI used", status: 'Plenty left' });
-    assert.equal(freeUsage(l(0.0001)).pct, 1); // something used never reads 0%
-    assert.equal(freeUsage(l(0.24)).status, 'Running low');
-    assert.equal(freeUsage(l(0.5)).pct, 100);
-    assert.equal(freeUsage(l(0.01, true)).pct, 100); // the server said used up
-    assert.equal(freeUsage(l(0.01, true)).status, 'Used up');
-    for (const usd of [0, 0.01, 0.12, 0.29, 0.31]) {
-      const { line, status } = freeUsage(l(usd));
+  // 0.13.0 follow-up: the percent comes from the free server's x-onebase-free-used header; the app knows no dollar cap.
+  test("the server's percent, worded without cents, dollars or daily counts", () => {
+    assert.deepEqual(freeUsage({ pct: 0, resets: null }), { pct: 0, line: "0% of this month's free AI used", status: 'Plenty left', none: false });
+    assert.deepEqual(freeUsage({ pct: 40, resets: '2027-01-01' }), { pct: 40, line: "40% of this month's free AI used", status: 'Plenty left', none: false });
+    assert.equal(freeUsage({ pct: 74 }).status, 'Plenty left');
+    assert.equal(freeUsage({ pct: 75 }).status, 'Running low');
+    assert.equal(freeUsage({ pct: 99 }).status, 'Running low');
+    assert.equal(freeUsage({ pct: 100 }).status, 'Used up');
+    assert.equal(freeUsage({ pct: 250 }).pct, 100);
+    for (const pct of [0, 1, 40, 80, 100]) {
+      const { line, status } = freeUsage({ pct });
       assert.doesNotMatch(`${line} ${status}`, /¢|\$|cent|today|per day/i);
     }
-    assert.equal(FREE_MONTH_USD, 0.30);
+  });
+  test('nothing reported this month: "Not used yet this month" with a 0% bar', () => {
+    assert.deepEqual(freeUsage(null), { pct: 0, line: 'Not used yet this month', status: 'Plenty left', none: true });
+  });
+  test('parseFreeHeaders: an integer 0-100 and a YYYY-MM-DD date; anything else is no figure', () => {
+    const h = (o) => (n) => (n in o ? o[n] : null);
+    assert.deepEqual(parseFreeHeaders(h({ 'x-onebase-free-used': '40', 'x-onebase-free-resets': '2027-01-01' })), { pct: 40, resets: '2027-01-01' });
+    assert.deepEqual(parseFreeHeaders(h({ 'x-onebase-free-used': '0' })), { pct: 0, resets: null });
+    assert.deepEqual(parseFreeHeaders(h({ 'x-onebase-free-used': '100', 'x-onebase-free-resets': 'soon' })), { pct: 100, resets: null });
+    for (const bad of ['101', '-1', '4.5', 'lots', '', '$0.12']) assert.equal(parseFreeHeaders(h({ 'x-onebase-free-used': bad })), null, bad);
+    assert.equal(parseFreeHeaders(h({ 'x-onebase-free-resets': '2027-01-01' })), null); // cap off: no percent
+    assert.equal(parseFreeHeaders(null), null);
+  });
+  test('freeShare: only a figure given this UTC month counts (month rollover)', () => {
+    const dec = new Date(Date.UTC(2026, 11, 10, 12));
+    const stored = { pct: 40, resets: '2027-01-01', at: '2026-12-09T18:00:00.000Z' };
+    assert.deepEqual(freeShare(JSON.stringify(stored), dec), { pct: 40, resets: '2027-01-01' });
+    assert.equal(freeShare(stored, new Date(Date.UTC(2027, 0, 1, 0, 0, 1))), null); // a new month ignores December's figure
+    assert.equal(freeShare({ ...stored, at: '2026-11-30T23:59:00.000Z' }, dec), null);
+    assert.equal(freeShare({ ...stored, pct: 'x' }, dec), null);
+    assert.equal(freeShare('{nope', dec), null);
+    assert.equal(freeShare(null, dec), null);
+  });
+  test('storage: noteFreeReply keeps the headers under one key; markFreeCapped is 100 and keeps the date', () => {
+    localStorage.removeItem(FREE_SHARE_KEY);
+    const now = new Date();
+    const res = (o) => ({ headers: new Headers(o) });
+    noteFreeReply(res({}), now); // an older server: nothing stored
+    assert.equal(localStorage.getItem(FREE_SHARE_KEY), null);
+    assert.equal(freeShareNow(now), null);
+    noteFreeReply(res({ 'x-onebase-free-used': '12', 'x-onebase-free-resets': '2099-01-01' }), now);
+    assert.deepEqual(JSON.parse(localStorage.getItem(FREE_SHARE_KEY)), { pct: 12, resets: '2099-01-01', at: now.toISOString() });
+    assert.deepEqual(freeShareNow(now), { pct: 12, resets: '2099-01-01' });
+    noteFreeReply(res({ 'x-onebase-free-resets': '2099-01-01' }), now); // no percent: the last figure stays
+    assert.equal(freeShareNow(now).pct, 12);
+    markFreeCapped(now);
+    assert.deepEqual(freeShareNow(now), { pct: 100, resets: '2099-01-01' });
+    noteFreeReply(null, now); // never throws
+    localStorage.removeItem(FREE_SHARE_KEY);
+  });
+  test("the server's resets date is used when it is still ahead", () => {
+    const now = new Date(Date.UTC(2026, 11, 10, 12));
+    assert.equal(refill(now, '2027-01-01').line, 'Refills in 22 days · Jan 1');
+    assert.equal(refill(now, '2027-02-01').line, 'Refills in 53 days · Feb 1');
+    assert.equal(refill(now, '2026-12-01').date, 'Jan 1'); // past: the 1st of next month
+    assert.equal(refill(now, 'garbage').date, 'Jan 1');
   });
   test('refills on the 1st of next month (UTC)', () => {
     assert.deepEqual((({ days, date, line }) => ({ days, date, line }))(refill(new Date(Date.UTC(2026, 11, 10, 12)))), { days: 22, date: 'Jan 1', line: 'Refills in 22 days · Jan 1' });
@@ -117,10 +162,9 @@ describe('free AI: the percentage, wording and refill', () => {
     let l = addUsage(null, { path: 'free', usd: 0.05, now: dec });
     l = addUsage(JSON.stringify(l), { path: 'own', usd: 1.5, now: dec });
     l = addUsage(l, { path: 'own', usd: 0.34, now: dec });
-    assert.deepEqual(l, { month: '2026-12', free: { usd: 0.05, calls: 1 }, own: { usd: 1.84, calls: 2 }, capped: false });
-    assert.equal(markCapped(l, dec).capped, true);
+    assert.deepEqual(l, { month: '2026-12', free: { usd: 0.05, calls: 1 }, own: { usd: 1.84, calls: 2 } });
     const jan = new Date(Date.UTC(2027, 0, 1, 0, 0, 1));
-    assert.deepEqual(currentLedger(markCapped(l, dec), jan), { month: '2027-01', free: { usd: 0, calls: 0 }, own: { usd: 0, calls: 0 }, capped: false });
+    assert.deepEqual(currentLedger(l, jan), { month: '2027-01', free: { usd: 0, calls: 0 }, own: { usd: 0, calls: 0 } });
     assert.equal(currentLedger('{not json', dec).free.calls, 0);
     assert.equal(currentLedger({ month: '2026-12', free: { usd: -4, calls: 'x' } }, dec).free.usd, 0);
   });
@@ -133,8 +177,6 @@ describe('free AI: the percentage, wording and refill', () => {
     assert.equal(l.own.calls, 1);
     assert.ok(Math.abs(l.own.usd - 0.3) < 1e-9); // 100k in at $2/M + 10k out at $10/M
     assert.equal(l.free.calls, 1);
-    markFreeCapped(now);
-    assert.equal(aiUsage(now).capped, true);
     localStorage.removeItem(USAGE_KEY);
   });
   test('own-key cost and the masked key', () => {
@@ -144,6 +186,46 @@ describe('free AI: the percentage, wording and refill', () => {
     assert.equal(maskKey('sk-ant-api03-abcdefghijklmnopa1F2'), 'sk-ant-…a1F2');
     assert.equal(maskKey(''), '');
     assert.doesNotMatch(maskKey('sk-ant-api03-SECRETSECRETa1F2'), /SECRET/);
+  });
+});
+
+describe('readable dates in the table view and edit sheet', () => {
+  const now = new Date(2026, 11, 10, 12);
+  test('ISO dates and times read as "9 Dec" and "9 Dec, 18:05"; other years add the year; other text is left alone', () => {
+    assert.equal(readableWhen('2026-12-09', now), '9 Dec');
+    assert.equal(readableWhen('2025-03-01', now), '1 Mar 2025');
+    assert.equal(readableWhen('2026-12-09T18:05', now), '9 Dec, 18:05');
+    assert.equal(readableWhen('2026-12-09 08:05:30', now), '9 Dec, 08:05');
+    const z = new Date('2026-12-09T18:05:00.000Z');
+    assert.equal(readableWhen('2026-12-09T18:05:00.000Z', now), `${z.getDate()} Dec, ${String(z.getHours()).padStart(2, '0')}:${String(z.getMinutes()).padStart(2, '0')}`); // in this phone's time
+    for (const v of ['Squat', '2026-13-01', '12/09/2026', '']) assert.equal(readableWhen(v, now), v);
+    assert.equal(readableWhen(null, now), '');
+    assert.equal(readableWhen(42, now), '42');
+  });
+  test('the input type keeps the stored shape: date, datetime-local without a zone, else text', () => {
+    assert.equal(dateInputType('2026-12-09', 'date'), 'date');
+    assert.equal(dateInputType('2026-12-09T18:05', 'datetime'), 'datetime-local');
+    assert.equal(dateInputType('2026-12-09T18:05:30', 'datetime'), 'datetime-local');
+    assert.equal(dateInputType('2026-12-09T18:05:00.000Z', 'datetime'), 'text'); // a zone would be shifted by the picker
+    assert.equal(dateInputType('2026-12-09 18:05', 'datetime'), 'text');
+    assert.equal(dateInputType('2026-13-01', 'date'), 'text');
+    assert.equal(dateInputType('', 'date'), 'date');
+    assert.equal(dateInputType('', 'datetime'), 'datetime-local');
+    assert.equal(dateInputType('Squat', 'text'), 'text');
+  });
+});
+
+describe('no free cap ships in the app', () => {
+  // The free allowance lives only on the server (device_month_cap_usd); the app shows the server's percent.
+  test('js/ has no FREE_MONTH constant and no 0.30', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const dir = new URL('../../js/', import.meta.url);
+    const hits = [];
+    for (const f of readdirSync(dir).filter((n) => n.endsWith('.js'))) {
+      const src = readFileSync(new URL(f, dir), 'utf8');
+      if (/FREE_MONTH/.test(src) || src.includes('0.30')) hits.push(f);
+    }
+    assert.deepEqual(hits, []);
   });
 });
 
@@ -267,7 +349,8 @@ describe('base-data against sql.js', () => {
     assert.deepEqual(csv.header, ['id', 'exercise', 'weight', 'date']);
     assert.equal(csv.rows[0][2], 80);
     const tiles = tableSummary('sets', {}, { interfaces: IFACES });
-    assert.deepEqual(tiles.map((x) => x.label), ['Entries', 'Average weight', 'Top weight']);
+    // 0.13.0 polish: short labels with the field as a second line, so nothing is cut off at phone width.
+    assert.deepEqual(tiles.map((x) => [x.label, x.of]), [['Entries', ''], ['Average', 'weight'], ['Top', 'weight']]);
     assert.equal(tiles[2].value, 110);
     assert.deepEqual(sortOptions(tableInfo('sets'), linkColumns('sets', IFACES)).map((o) => o.id), ['newest', 'oldest', 'weight:desc', 'weight:asc']);
     assert.deepEqual(distinctValues('sets', 'exercise'), ['1', '2']);

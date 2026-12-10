@@ -1,5 +1,5 @@
 // What an AI call is expected to cost, on the device (0.9.0, L11). One place for the price map and the arithmetic.
-// These are ESTIMATES for the "This import may cost about X" question and the import metrics (My Data > Import history).
+// These are ESTIMATES for the "This import may cost about X" question and the import metrics (My Base > Import history).
 // The free server charges from its own ops_config.model_prices; keep the two in step when a price changes. USD per million tokens.
 // Opus has no server price (free AI never runs it): its numbers are twice Sonnet's, the ratio docs/ai-server.md uses.
 export const AI_PRICES = {

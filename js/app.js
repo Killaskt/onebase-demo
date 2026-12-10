@@ -26,6 +26,9 @@ import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, est
 import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
 import { wireAgentFab, FAB_DECOR } from './agent-fab.js';
 import { fabColors, fabStyle } from './fab-colors.js';
+import { baseScreen, exploreScreen, tableScreen, ownKeySheet, restorePickSheet, settingsSheet, entrySheet, askAbout, BACKUP_KEY } from './my-base.js';
+import { tableCsvRows, linksTo, updateEntry, revertEntry, deleteEntry, appsByTable } from './base-data.js';
+import { toCsv, tableLabel } from './base.js';
 import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
 import { preparePhoto, buildPhotoRequest, askPhoto, estimatePhotoCost, tableToParsed } from './import-photo.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool, fitCompareForFree } from './free-chat.js';
@@ -198,7 +201,7 @@ function floatingNav(pill = '') {
 }
 function tabbar() {
   const tab = (id, label, icon) => `<button class="tab ${state.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${state.tab === id ? 'aria-current="page"' : ''}>${icon}<span class="tab-label">${label}</span></button>`;
-  return floatingNav(`<nav class="tabbar fpill" aria-label="Main">${tab('home', 'Home', ICON.home)}${tab('market', 'Marketplace', ICON.market)}${tab('data', 'My Data', ICON.data)}</nav>`);
+  return floatingNav(`<nav class="tabbar fpill" aria-label="Main">${tab('home', 'Home', ICON.home)}${tab('market', 'Marketplace', ICON.market)}${tab('data', 'Base', ICON.data)}</nav>`);
 }
 
 // Ledger: the interface's icon sits on a neutral tile (the spec's colour isn't used; amber is reserved for live).
@@ -255,21 +258,6 @@ function ifaceCard(i, scheme) {
     </button>`;
 }
 
-function dbCard() {
-  const tables = userTables().map((t) => ({ t, n: rowCount(t) })).sort((a, b) => b.n - a.n);
-  const total = tables.reduce((n, x) => n + x.n, 0);
-  const bytes = fmtBytes(dbBytes());
-  const shades = ['var(--ink)', 'var(--ink-2)', 'var(--ink-3)', 'var(--line-strong)', 'var(--line)'];
-  const segs = total ? tables.map((x, k) => `<i style="flex:${x.n};background:${shades[Math.min(k, shades.length - 1)]}"></i>`).join('') : '<i style="flex:1;background:var(--line)"></i>';
-  const rows = tables.slice(0, 6).map((x) => `<span><span class="mono-name">${esc(x.t)}</span> ${esc(fmtCount(x.n))}</span>`).join('');
-  return `<button class="card db-card" data-act="tab" data-tab="data">
-      <span class="db-top">${ICON.data}<b class="db-name">onebase.sqlite</b><span class="db-size">${esc(bytes)}</span></span>
-      <span class="db-bar" aria-hidden="true">${segs}</span>
-      <span class="db-rows">${rows || '<span>No tables yet</span>'}</span>
-      <span class="db-foot">${ICON.shield}Saved on this device · works offline · stays when interfaces go</span>
-    </button>`;
-}
-
 // While a workout (or any flow) is open, Home offers to resume it. Amber means live now.
 function homeResume(list) {
   for (const i of list) {
@@ -298,12 +286,10 @@ function homeScreen() {
     <section class="slab" aria-label="Your interfaces">
       <div class="grid iface-grid">${tiles}</div>
       <button class="tile iface-card new slot" data-act="new"><span class="slot-plus" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span></button>
-      ${list.length ? '' : '<p class="slab-empty">No interfaces installed. Your data is still in My Data.</p>'}
+      ${list.length ? '' : '<p class="slab-empty">No interfaces installed. Your data is still in My Base.</p>'}
       <div class="slab-foot"><span class="slab-count">${list.length} interface${list.length === 1 ? '' : 's'}${list.length ? '<small>Hold a tile for options</small>' : ''}</span><span class="slab-dev"><i class="dev-dot" aria-hidden="true"></i>On this device${online ? '' : ' · offline'}</span></div>
     </section>
     ${recentChats(list)}
-    <div class="sec-h"><h2 class="cap">Your database</h2><span class="sec-links"><button class="sec-link" data-act="import-open">Import</button><button class="sec-link" data-act="export">Export</button></span></div>
-    ${dbCard()}
     <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
   </main>${resume}`;
 }
@@ -402,46 +388,18 @@ function marketScreen() {
   </main>`;
 }
 
+// The Base tab (0.13.0, docs/my-base.md): My Base, Explore your data and one table. The markup is in js/my-base.js.
+const baseUi = () => {
+  const t = THEME();
+  const pref = t ? t.pref() : 'system';
+  return { ls: LS, now: new Date(), dbBytes, fmtBytes, themeLabel: (THEME_LABELS.find(([p]) => p === pref) || [, 'System'])[1], detail: detailLevel(), version: VERSION,
+    themeControl, storageCard, aiConsentRow, feedbackCard };
+};
 function dataScreen() {
-  const ifaces = loadInterfaces();
-  const tables = userTables().map((t) => {
-    const cols = columns(t);
-    const rows = query(`SELECT * FROM ${qi(t)} ORDER BY rowid DESC LIMIT 100`);
-    const users = ifaces.filter((i) => Object.values(i.bindings).some((b) => b.table === t)).map((i) => i.spec.name);
-    const head = `<tr><th>id</th>${cols.map((c) => `<th>${esc(c.name)}<small>${esc(c.kind)}</small></th>`).join('')}</tr>`;
-    const body = rows.map((r) => `<tr><td class="dim">${esc(r.id)}</td>${cols.map((c) => `<td>${esc(r[c.name] ?? '')}</td>`).join('')}</tr>`).join('');
-    return `<section class="block">
-      <div class="table-head"><h3 class="table-name">${esc(t)}</h3><span class="count">${rowsText(rowCount(t))}</span></div>
-      <p class="used-by">${users.length ? `Used by ${esc(users.join(', '))}` : 'Not used by any interface right now'}</p>
-      <div class="card table-wrap"><table class="grid-table"><thead>${head}</thead><tbody>${body || `<tr><td colspan="${cols.length + 1}" class="dim">No rows yet</td></tr>`}</tbody></table></div>
-    </section>`;
-  }).join('');
-  return `<main class="scroll">
-    <h1 class="large-title">My Data</h1>
-    <p class="lede">The raw tables in your SQLite database. They belong to you, not to any interface.</p>
-    ${storageCard()}
-    ${appearanceCard()}
-    <button class="btn wide" data-act="export">Export database</button>
-    <button class="btn wide" data-act="import-open">Import data…</button>
-    <button class="btn wide" data-act="import-history">Import history</button>
-    <label class="btn wide file-btn">Restore from a .sqlite file…<input type="file" data-change="restore-file" hidden></label>
-    <p class="hint center">Restore replaces everything on this device. A backup of your current data downloads first.</p>
-    ${feedbackCard()}
-    ${tables}
-    ${gapsCard()}
-    <p class="hint center app-version"><span class="brand"></span> ${esc(VERSION)} · <span class="app-url"></span></p>
-  </main>`;
-}
-
-function gapsCard() {
-  const gaps = listGaps();
-  if (!gaps.length) return '';
-  return `<section class="block">
-    <div class="table-head"><h3 class="table-name">Things OneBase couldn't do yet</h3><span class="count">${gaps.length}</span></div>
-    <p class="used-by">Requests the agent had to turn down or work around. Kept on this device only.</p>
-    <div class="card">${gaps.slice(0, 50).map((g) => `<div class="row item"><span class="item-main"><span class="item-title">${esc(g.text)}</span><span class="item-sub">${esc(g.iface || '')}${g.at ? ` · ${esc(fmtDate(String(g.at).slice(0, 10)))}` : ''}</span></span></div>`).join('')}</div>
-    <div class="sheet-actions"><button class="btn" data-act="gaps-clear">Clear</button><button class="btn primary" data-act="gaps-copy">Copy list</button></div>
-  </section>`;
+  const v = state.view;
+  if (v && v.type === 'explore') return exploreScreen({ icons: new Map(loadInterfaces().map((i) => [i.spec.name, i.spec.icon])) });
+  if (v && v.type === 'table') return tableScreen(v);
+  return baseScreen(baseUi());
 }
 
 function storageCard() {
@@ -474,9 +432,6 @@ function glassSwitch() {
   const t = THEME();
   const off = !!(t && t.glass && t.glass() === 'off');
   return `<button class="glass-row" role="switch" aria-checked="${off}" data-act="glass"><span class="glass-label"><span>Reduce glass</span><span class="hint">Solid nav bar, no blur</span></span><span class="switch ${off ? 'on' : ''}" aria-hidden="true"><i></i></span></button>`;
-}
-function appearanceCard() {
-  return `<section class="block appearance" aria-labelledby="appearance-h"><h3 class="block-title" id="appearance-h">Appearance</h3>${themeControl()}</section>`;
 }
 
 const WELCOME = 'Describe the interface you want. I\'ll write a spec for it, then you choose which of your tables it can use.';
@@ -1674,7 +1629,7 @@ function aiConsentRow() {
 function consentSheet() {
   return `<div class="sheet-head"><div><h2>Send feedback to the inbox?</h2>
     <p>Feedback can include screenshots that may show your data. If you allow this, it leaves this device and is sent to the OneBase team's feedback inbox.</p>
-    <p>Rows from your tables are not sent. You can change this later in My Data.</p></div></div>
+    <p>Rows from your tables are not sent. You can change this later in My Base.</p></div></div>
     <div class="sheet-actions"><button class="btn" data-act="fb-consent-deny">Keep on this device</button><button class="btn primary" data-act="fb-consent-allow">Allow uploads</button></div>`;
 }
 
@@ -1889,13 +1844,13 @@ function restoreSheet(s) {
   const cur = currentSummary();
   const sum = s.summary;
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  return `<div class="sheet-head"><span class="app-icon" style="background:#d23f31">⚠️</span><div><h2>Replace all your data?</h2>
-      <p>Everything on this device is replaced with <b>${esc(s.name)}</b>. This can't be merged or undone here.</p></div></div>
+  return `<div class="sheet-head"><span class="app-icon" style="background:#d23f31">⚠️</span><div><h2 id="restore-h">Replace this phone's data?</h2>
+      <p>Everything on this phone is replaced with <b>${esc(s.name)}</b>. This can't be merged or undone here.</p></div></div>
     <div class="card">
       <div class="row"><span class="item-main"><span class="item-title">From the file</span><span class="item-sub">${plural(sum.tables, 'table')} · ${rowsText(sum.rows)} · ${plural(sum.interfaces, 'interface')}</span></span></div>
-      <div class="row"><span class="item-main"><span class="item-title">On this device now</span><span class="item-sub">${plural(cur.tables, 'table')} · ${rowsText(cur.rows)} · ${plural(cur.interfaces, 'interface')}</span></span></div>
+      <div class="row"><span class="item-main"><span class="item-title">On this phone now</span><span class="item-sub">${plural(cur.tables, 'table')} · ${rowsText(cur.rows)} · ${plural(cur.interfaces, 'interface')}</span></span></div>
     </div>
-    <p class="hint">${sum.hasMeta ? '' : 'The file has no OneBase interfaces. Its tables will show in My Data and you can install interfaces over them. '}Your current database downloads as <b>${esc(s.backupName)}</b> before anything is replaced.</p>
+    <p class="hint">${sum.hasMeta ? '' : 'The file has no OneBase interfaces. Its tables will show in My Base and you can install interfaces over them. '}A safety copy of your current data downloads as <b>${esc(s.backupName)}</b> before anything is replaced.</p>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn danger" data-act="confirm-restore" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Restoring…' : 'Back up and replace'}</button></div>`;
 }
@@ -1983,6 +1938,12 @@ function sheetHtml() {
     s.fresh = false;
     return `<div class="scrim ${fresh}" data-act="scrim"></div><aside class="drawer ${fresh}" role="dialog" aria-label="OneBase menu">${drawerSheet(s)}</aside>`;
   }
+  if (s.kind === 'own-key' || s.kind === 'restore-pick' || s.kind === 'base-set' || s.kind === 'entry') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    const body = s.kind === 'own-key' ? ownKeySheet(s) : s.kind === 'restore-pick' ? restorePickSheet(baseUi()) : s.kind === 'entry' ? entrySheet(s) : settingsSheet(s.which, baseUi());
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit base-sheet ${fresh}" role="dialog" aria-modal="true" aria-label="${esc(s.label || 'My Base')}" tabindex="-1"><div class="grabber"></div>${body}</div>`;
+  }
   if (s.kind === 'agent-chat') {
     const fresh = s.fresh ? 'enter' : '';
     const sheetCls = s.fresh ? (s.morph ? 'morph' : 'enter') : '';
@@ -1993,7 +1954,7 @@ function sheetHtml() {
     : s.kind === 'history' ? historySheet(s) : s.kind === 'key' ? keySheet() : s.kind === 'restore' ? restoreSheet(s) : s.kind === 'drafts' ? draftsSheet(s) : '';
   const fresh = s.fresh ? 'enter' : '';
   s.fresh = false;
-  return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet ${fresh}" role="dialog"><div class="grabber"></div>${body}</div>`;
+  return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet ${fresh}" role="dialog"${s.kind === 'restore' ? ' aria-labelledby="restore-h"' : ''}><div class="grabber"></div>${body}</div>`;
 }
 
 // ---------- render ----------
@@ -2035,7 +1996,7 @@ const chatId = () => (state.sheet && state.sheet.kind === 'agent-chat' ? 'agent'
 
 function render() {
   // The undo only lives while the interface it came from is open.
-  if (state.undo && (state.block || !state.view || state.view.type !== 'iface' || state.view.id !== state.undo.ifaceId)) dropUndo();
+  if (state.undo && (state.block || !undoInView(state.undo))) dropUndo();
   if (state.block) {
     $app.innerHTML = blockScreen();
     applyLook();
@@ -2070,7 +2031,7 @@ function render() {
   $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
   let body;
   if (v && v.type === 'iface') body = ifaceScreen();
-  else body = (state.tab === 'home' ? homeScreen() : state.tab === 'market' ? marketScreen() : dataScreen()) + tabbar();
+  else body = (state.tab === 'home' && !v ? homeScreen() : state.tab === 'market' && !v ? marketScreen() : dataScreen()) + tabbar();
   const immersive = !!(state.view && state.view.type === 'iface');
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + previewHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
   applyLook();
@@ -2134,6 +2095,7 @@ function render() {
     if (el) el.focus({ preventScroll: true });
   }
   if (state.sheet && state.sheet.kind === 'agent-chat' && state.sheet.morph) morphOpen();
+  focusBaseSheet();
   updateToLatest();
   lastKey = key;
   $app.querySelectorAll('form[data-form]').forEach(syncFormWhen);
@@ -2236,10 +2198,18 @@ function dropUndo() {
   if (t) t.remove();
 }
 // Show the undo toast for rows just deleted (the `captured` rows from deleteRows(...).rows).
-function showUndo(captured, label = 'Deleted') {
+// opts.revert: undo by calling it instead of restoring rows (an edit in the table view); opts.scope: the view the undo
+// belongs to ('table:<name>'), when it is not an interface.
+function showUndo(captured, label = 'Deleted', opts = {}) {
   clearTimeout(undoTimer);
-  state.undo = { captured, label, ifaceId: state.view && state.view.type === 'iface' ? state.view.id : null };
+  state.undo = { captured, label, ifaceId: state.view && state.view.type === 'iface' ? state.view.id : null, revert: opts.revert || null, scope: opts.scope || null };
   undoTimer = setTimeout(dropUndo, UNDO_MS);
+}
+// The undo only lives while the interface (or table) it came from is open.
+function undoInView(u) {
+  const v = state.view;
+  if (u.scope) return !!(v && v.type === 'table' && `table:${v.id}` === u.scope);
+  return !!(v && v.type === 'iface' && v.id === u.ifaceId);
 }
 const undoHtml = () => (state.undo ? `<div class="toast undo" role="status"><span>${esc(state.undo.label)}</span><span class="undo-dot" aria-hidden="true">·</span><button type="button" class="undo-btn" data-act="undo-delete">Undo</button></div>`
   : state.importUndo ? `<div class="toast undo" role="status"><span>${esc(state.importUndo.label)}</span>${state.importUndo.id ? `<span class="undo-dot" aria-hidden="true">·</span><button type="button" class="undo-btn" data-act="undo-import">Undo</button>` : ''}</div>` : '');
@@ -2747,7 +2717,7 @@ function startRequest(v) {
 }
 
 // What an agent message keeps from the model's answer: the plan and the follow-up ideas.
-// Things the user asked for that the vocabulary can't do yet: keep them on the device (My Data).
+// Things the user asked for that the vocabulary can't do yet: keep them on the device (My Base > Reports).
 const noteGaps = (out, name) => { if (out && out.gaps && out.gaps.length && isWritable()) Promise.resolve(recordGaps(out.gaps, name)).catch((e) => console.error(e)); };
 const extras = (out) => ({ ...(out.brief ? { brief: out.brief } : {}), ...(out.suggestions && out.suggestions.length ? { suggestions: out.suggestions } : {}) });
 
@@ -3356,6 +3326,7 @@ const actions = {
     if (s && s.kind === 'bind' && s.mode === 'install') toast('Not installed. Nothing was shared.');
     render();
     if (ghostFrom && !state.sheet) morphClose(ghostFrom);
+    if (s && s.returnFocus && !state.sheet) { const back = $app.querySelector(s.returnFocus); if (back) back.focus({ preventScroll: true }); }
   },
   menu(el) { state.sheet = { kind: 'menu', id: el.dataset.id, fresh: true }; render(); },
   'menu-bind'() { const i = getIface(state.sheet.id); openBind(i.spec, { mode: 'edit', ifaceId: i.id, bindings: i.bindings }); },
@@ -3561,8 +3532,7 @@ const actions = {
     if (!u) return;
     dropUndo();
     try {
-      restoreRows(u.captured);
-      toast('Restored');
+      if (u.revert) { u.revert(); toast('Undone'); } else { restoreRows(u.captured); toast('Restored'); }
     } catch (err) { toast(`Couldn't undo: ${err.message}`); }
     render();
   },
@@ -4025,8 +3995,8 @@ function goFlowScreen(screenId) {
   v.ruleOpen = null;
 }
 
-function download(bytes, name) {
-  const blob = new Blob([bytes], { type: 'application/vnd.sqlite3' });
+function download(bytes, name, type = 'application/vnd.sqlite3') {
+  const blob = new Blob([bytes], { type });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -4054,6 +4024,188 @@ async function pickRestoreFile(input) {
   state.sheet = { kind: 'restore', fresh: true, name: file.name, bytes, summary: res.summary, backupName: `onebase-backup-${stamp()}.sqlite` };
   render();
 }
+
+// ---------- My Base (0.13.0): actions of the Base tab, Explore and the table view (docs/my-base.md) ----------
+
+const BASE_SHEETS = new Set(['own-key', 'restore-pick', 'base-set', 'entry']);
+// Opens one of the Base tab's sheets; focus goes into it, and back to `from` when it closes.
+function openBaseSheet(sheet, from) {
+  state.sheet = { fresh: true, focusIn: true, returnFocus: from || null, ...sheet };
+  render();
+}
+// After a render: a new base sheet takes focus (its first field, else the dialog itself).
+// A re-render inside an open sheet (a theme or setting change) keeps focus in it, so Escape and Tab keep working.
+// The entry editor focuses the dialog itself, so a phone keyboard doesn't jump up over the entry.
+function focusBaseSheet() {
+  const s = state.sheet;
+  if (!s || !BASE_SHEETS.has(s.kind)) return;
+  const dlg = $app.querySelector('.sheet.base-sheet');
+  if (!dlg) return;
+  const lost = !document.activeElement || document.activeElement === document.body;
+  if (!s.focusIn && !lost) return;
+  const first = s.kind === 'entry' ? null : dlg.querySelector(s.focusIn ? 'input:not([type="hidden"]):not([hidden]), [aria-checked="true"]' : '[aria-checked="true"], .on');
+  s.focusIn = false;
+  (first || dlg).focus({ preventScroll: true });
+}
+// Escape closes a base sheet and Tab stays inside it. Returns true when it handled the key.
+function baseSheetKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); actions['close-sheet'](); return true; }
+  if (e.key !== 'Tab') return false;
+  const dlg = $app.querySelector('.sheet.base-sheet');
+  const items = dlg ? [...dlg.querySelectorAll('button, [href], input:not([hidden]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null) : [];
+  if (!items.length) return false;
+  const i = items.indexOf(document.activeElement);
+  e.preventDefault();
+  (e.shiftKey ? (i <= 0 ? items[items.length - 1] : items[i - 1]) : (i < 0 || i === items.length - 1 ? items[0] : items[i + 1])).focus();
+  return true;
+}
+const selectorFor = (el) => (el && el.dataset && el.dataset.act ? `[data-act="${CSS.escape(el.dataset.act)}"]${el.dataset.rid ? `[data-rid="${CSS.escape(el.dataset.rid)}"]` : ''}${el.dataset.table ? `[data-table="${CSS.escape(el.dataset.table)}"]` : ''}` : null);
+
+// Back up: the whole database as a file, through the share sheet when the phone can share files, else a download.
+// The time is kept on this phone (BACKUP_KEY) only once the file was handed over.
+async function backupNow() {
+  const name = `onebase-backup-${stamp()}.sqlite`;
+  const bytes = exportBytes();
+  let file = null;
+  try { file = new File([bytes], name, { type: 'application/vnd.sqlite3' }); } catch { file = null; }
+  let how = 'download';
+  if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'OneBase backup' }); how = 'share'; } catch (e) {
+      if (e && e.name === 'AbortError') { toast('Not backed up'); render(); return; }
+      how = 'download';
+    }
+  }
+  if (how === 'download') download(bytes, name);
+  LS.setItem(BACKUP_KEY, new Date().toISOString());
+  toast(how === 'share' ? 'Backup shared' : `Backed up as ${name}`);
+  render();
+}
+
+function saveOwnKey(form) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'own-key') return;
+  const k = String(new FormData(form).get('ownkey') || '').trim();
+  if (!k) { s.error = 'Paste your key first.'; s.focusIn = true; render(); return; }
+  if (!/^sk-ant-[\x21-\x7E]{8,}$/.test(k)) { s.error = 'That doesn\'t look like an Anthropic key. It starts with sk-ant-.'; s.focusIn = true; render(); return; }
+  setKey(k);
+  state.sheet = null;
+  toast(s.change ? 'Key changed' : 'Key saved on this phone');
+  render();
+  const back = $app.querySelector('.base-ai [data-act="own-key"]');
+  if (back) back.focus({ preventScroll: true });
+}
+
+function tableState(v) { return { q: v.q || '', sort: v.sort || 'newest', period: v.period || 'all', filter: v.filter || null }; }
+function tableViewChange(c, el) {
+  const v = state.view;
+  if (!v || v.type !== 'table') return;
+  if (c === 'tv-period') v.period = el.value;
+  if (c === 'tv-sort') v.sort = el.value;
+  if (c === 'tv-filter') v.filter = el.value === '\u0000all' ? null : { col: el.dataset.col, value: el.value };
+  render();
+  const again = $app.querySelector(`select[data-change="${CSS.escape(c)}"]`);
+  if (again) again.focus({ preventScroll: true });
+}
+let tableSearchTimer = null;
+function tableSearch(el) {
+  const v = state.view;
+  if (!v || v.type !== 'table') return;
+  v.q = el.value;
+  clearTimeout(tableSearchTimer);
+  tableSearchTimer = setTimeout(() => {
+    const at = el.selectionStart;
+    render();
+    const box = $app.querySelector('input[data-input="tv-search"]');
+    if (box) { box.focus({ preventScroll: true }); try { box.setSelectionRange(at, at); } catch { /* type=search */ } }
+  }, 150);
+}
+
+function saveEntry(form) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'entry') return;
+  if (!isWritable()) { s.error = 'OneBase is open in another tab, so nothing can be changed here.'; render(); return; }
+  const changes = {};
+  for (const [k, val] of new FormData(form).entries()) changes[k] = val;
+  try {
+    const { before, values } = updateEntry(s.table, s.rid, changes);
+    state.sheet = null;
+    if (!Object.keys(values).length) { toast('Nothing changed'); render(); return; }
+    const table = s.table;
+    const rid = s.rid;
+    showUndo(null, `Saved to ${tableLabel(table)}`, { scope: `table:${table}`, revert: () => revertEntry(table, rid, before) });
+    whenSaved().then((ok) => { if (!ok) render(); });
+  } catch (err) {
+    s.error = err.message;
+  }
+  render();
+}
+
+Object.assign(actions, {
+  explore() { state.tab = 'data'; state.view = { type: 'explore' }; state.sheet = null; render(); const h = $app.querySelector('.large-title'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } },
+  'base-back'() { state.view = null; render(); const b = $app.querySelector('[data-act="explore"]'); if (b) b.focus({ preventScroll: true }); },
+  'table-open'(el) { state.view = { type: 'table', id: el.dataset.table, tab: 'entries', q: '', sort: 'newest', period: 'all', filter: null }; render(); const h = $app.querySelector('.large-title'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } },
+  'table-tab'(el) { const v = state.view; if (!v || v.type !== 'table') return; v.tab = el.dataset.tab === 'fields' ? 'fields' : 'entries'; render(); const t = $app.querySelector(`[data-act="table-tab"][data-tab="${v.tab}"]`); if (t) t.focus({ preventScroll: true }); },
+  'table-csv'() {
+    const v = state.view;
+    if (!v || v.type !== 'table') return;
+    const { header, rows } = tableCsvRows(v.id, tableState(v));
+    download(new TextEncoder().encode(`﻿${toCsv(header, rows)}`), `${v.id}.csv`, 'text/csv;charset=utf-8');
+    toast(`Exported ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} as ${v.id}.csv`);
+    render();
+  },
+  'table-ask'() {
+    const v = state.view;
+    if (!v || v.type !== 'table') return;
+    state.drafts.agent = askAbout(v.id, appsByTable().get(v.id) || []);
+    pendingFocus = { id: 'agent' };
+    openChat('button');
+  },
+  'entry-open'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'table') return;
+    openBaseSheet({ kind: 'entry', label: 'Edit entry', table: v.id, rid: Number(el.dataset.rid), values: null, confirm: false, links: [], error: null }, selectorFor(el));
+  },
+  'entry-delete'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'entry') return;
+    s.links = linksTo(s.table, s.rid);
+    s.confirm = true;
+    s.label = 'Delete this entry?';
+    s.error = null;
+    render();
+    const keep = $app.querySelector('[data-act="entry-keep"]');
+    if (keep) keep.focus({ preventScroll: true });
+  },
+  'entry-keep'() { const s = state.sheet; if (!s || s.kind !== 'entry') return; s.confirm = false; s.label = 'Edit entry'; render(); },
+  'entry-delete-go'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'entry') return;
+    if (!isWritable()) { s.error = 'OneBase is open in another tab, so nothing can be deleted here.'; render(); return; }
+    try {
+      const { captured } = deleteEntry(s.table, s.rid);
+      state.sheet = null;
+      showUndo(captured, `Deleted from ${tableLabel(s.table)}`, { scope: `table:${s.table}` });
+    } catch (err) { s.error = err.message; }
+    render();
+  },
+  backup() { backupNow(); },
+  'restore-open'(el) { openBaseSheet({ kind: 'restore-pick', label: 'Restore from a backup' }, selectorFor(el)); },
+  'restore-choose'() { const i = $app.querySelector('input.restore-input'); if (i) i.click(); },
+  'own-key'(el) { openBaseSheet({ kind: 'own-key', label: el.dataset.change ? 'Change your key' : 'Use your own key', change: !!el.dataset.change, error: null }, selectorFor(el)); },
+  'base-gaps'(el) { openBaseSheet({ kind: 'base-set', which: 'gaps', label: 'Things OneBase couldn\'t do yet' }, selectorFor(el)); },
+  'base-appearance'(el) { openBaseSheet({ kind: 'base-set', which: 'appearance', label: 'Appearance' }, selectorFor(el)); },
+  'base-privacy'(el) { openBaseSheet({ kind: 'base-set', which: 'privacy', label: 'Privacy' }, selectorFor(el)); },
+  'base-feedback'(el) { openBaseSheet({ kind: 'base-set', which: 'feedback', label: 'Send feedback' }, selectorFor(el)); },
+  'base-agent'(el) { openBaseSheet({ kind: 'base-set', which: 'agent', label: 'Agent details' }, selectorFor(el)); },
+  // The same per-device setting as ⋯ > Agent details in the chat (DETAIL_KEY).
+  'base-detail'(el) {
+    detailPref = el.dataset.val === 'minimal' ? 'minimal' : 'detailed';
+    LS.setItem(DETAIL_KEY, detailPref);
+    render();
+    const on = $app.querySelector('.agent-detail-opt[aria-checked="true"]');
+    if (on) on.focus({ preventScroll: true });
+  },
+});
 
 // ---------- events ----------
 
@@ -4086,6 +4238,8 @@ $app.addEventListener('submit', (e) => {
   const form = e.target;
   const kind = form.dataset.form;
   if (kind === 'key') { actions['key-save'](); return; }
+  if (kind === 'own-key') { saveOwnKey(form); return; }
+  if (kind === 'entry') { saveEntry(form); return; }
   if (kind === 'import-follow') { const s = state.sheet; const note = (new FormData(form).get('note') || '').trim(); if (s && s.kind === 'import' && note && s.ai.status !== 'thinking') { s.follow = ''; importAskAi(note); } return; }
   if (kind === 'chat' && form.dataset.chat === 'agent') {
     const text = new FormData(form).get('msg').trim();
@@ -4128,6 +4282,7 @@ $app.addEventListener('change', (e) => {
   const c = el.dataset.change;
   if (c === 'model') { setModel(el.value); return; }
   if (c === 'restore-file') { pickRestoreFile(el); return; }
+  if (c === 'tv-period' || c === 'tv-filter' || c === 'tv-sort') { tableViewChange(c, el); return; }
   if (c === 'fb-files') { pickFeedbackFiles(el); return; }
   if (c === 'import-file') { pickImportFile(el); return; }
   if (c === 'import-photo') { pickImportPhoto(el); return; }
@@ -4142,6 +4297,7 @@ $app.addEventListener('change', (e) => {
 $app.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset && el.dataset.search) { onSearchInput(el); return; }
+  if (el.dataset && el.dataset.input === 'tv-search') { tableSearch(el); return; }
   if (el.dataset && el.dataset.calc && el.dataset.key) { onCalcInput(el); return; }
   if (el.dataset && el.dataset.input === 'look-hue' && state.sheet && state.sheet.kind === 'look') {
     state.sheet.look.hue = Number(el.value);
@@ -4180,6 +4336,7 @@ const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
   if (e.key === 'Escape' && state.sheet && state.sheet.kind === 'look') { e.preventDefault(); actions['close-sheet'](); return; }
+  if (state.sheet && BASE_SHEETS.has(state.sheet.kind) && baseSheetKey(e)) return;
   // The agent sheet is modal: Escape closes it and Tab cycles inside it.
   if (state.sheet && (state.sheet.kind === 'agent-chat' || state.sheet.kind === 'ai-consent')) {
     if (e.key === 'Escape' && state.sheet.kind === 'agent-chat' && (agentUi.menu || agentUi.panel)) {

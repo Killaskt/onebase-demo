@@ -66,13 +66,15 @@ Also add <gaps>one short line per thing the user asked for that this vocabulary 
 
 Spec shape:
 {
-  "name": string, "icon": one emoji, "color": "#rrggbb", "description": one short sentence, "minVersion"?: "0.5.0",
+  "name": string, "icon": one emoji, "description": one short sentence, "minVersion"?: "0.5.0",
+  "look": {"hue": 0-359, "mood", "surface", "shape", "density"},
   "needs": [ { "slot": identifier, "label": string, "access": "read" | "write" | "delete", "flow"?: {"start": datetimeCol, "end": datetimeCol, "screen": screenId | null},
                "columns": [ { "key": identifier, "kind": "date" | "datetime" | "number" | "text" | "boolean" | "choice" | "duration" | "ref", "label": string, "format"?: "currency" | "stars", "to"?: slot, "options"?: [2-12 short strings, choice only], "whole"?: true, "default"?: literal } ] } ],
   "tabs"?: [ {"screen": screenId, "label": short text, "icon": one emoji}, ... ],
   "screens": [ { "id": identifier, "title": string, "blocks": [ block, ... ] }, ... ]
 }
 screens: 1 to 8, the first is home. Ids are unique, not "back"; each screen has a title and 1 to 8 blocks, and every non-home screen must be reachable via a tab, button "to", form "then", list "open" or a flow "screen". tabs: a bottom bar of 2 to 5 distinct screens, the first is home.
+look: every NEW app gets one fitting its purpose. hue: sport 10-30, cooking 40-70, calm logs 130-160, money 160-190, sleep/focus 220-260, personal 280-330. mood: calm (everyday), bold (energetic: workouts, games), dark (night, money, focus). surface: sheet; cards for a dashboard home; flat for reading lists. shape: soft; sharp for sport and tools. density: compact for many rows, roomy for few. Home's one primary button sits in the coloured header. Edits keep it unless asked; "make it darker" changes only look.
 A need is a table slot the user binds to one of their tables at install time; "needs": [] when nothing is stored (a pure calculator). Ask for "write" only if the interface has a form, flow or row controls; "delete" (write plus deleting rows) only if it has a delete action or an edit list, and then on every slot the delete touches, children included; never more access than used. When the user's schema has a suitable table, use its name as the slot and its column names as keys. Never use "id" as a key or bake in personal values (goal targets, places).
 Parent and child records: a "ref" column ("kind":"ref","to":"workouts") holds the id of a row in another slot; it is never a form field, scope fills it in. A "flow" makes a slot's rows start/finish records (a workout, a trip): the open one is the newest row whose end is empty, and it survives reloads. A child slot with a ref to a flow slot may have its own flow with "screen":null (an exercise in a workout); many children can be open at once. A row may hold two refs (a set has a workout and an exercise). Use datetime (not date) for timestamps; forms default it to now. Kinds: "choice" for a fixed set of categories (exercise type, mood, status) instead of free text; "duration" for lengths of time (stored as seconds, typed as minutes or m:ss); "whole":true on counts (reps, pages, pins) for the number keypad; "default" pre-fills steppers and $last.
 
@@ -413,7 +415,7 @@ export const SCRIPTED_NEW = [
     match: /alley|location|where|bowl|leaderboard/i,
     reply: 'Built Alley Leaderboard. It compares your average score at each location, shows your best game, and lists your top games. It only needs read access to a table with a date, a score and a location.',
     spec: {
-      name: 'Alley Leaderboard', icon: '🏆', color: '#b7791f', description: 'Compares your scores by location.',
+      name: 'Alley Leaderboard', icon: '🏆', color: '#b7791f', description: 'Compares your scores by location.', look: { hue: 25, mood: 'bold', surface: 'cards', shape: 'sharp', density: 'compact' },
       needs: [{ slot: 'games', label: 'Games to compare', access: 'read', columns: [
         { key: 'date', kind: 'date', label: 'Date' }, { key: 'score', kind: 'number', label: 'Score' }, { key: 'location', kind: 'text', label: 'Location' }] }],
       blocks: [
@@ -428,7 +430,7 @@ export const SCRIPTED_NEW = [
     match: /money|spend|expense|budget|month/i,
     reply: 'Built Spending Summary. It totals your expenses, breaks them down by category and by month, and lists the largest ones. Read access only.',
     spec: {
-      name: 'Spending Summary', icon: '💸', color: '#0b7285', description: 'Totals by category and by month.',
+      name: 'Spending Summary', icon: '💸', color: '#0b7285', description: 'Totals by category and by month.', look: { hue: 175, mood: 'dark', surface: 'cards', shape: 'soft', density: 'compact' },
       needs: [{ slot: 'expenses', label: 'Expenses to summarise', access: 'read', columns: [
         { key: 'date', kind: 'date', label: 'Date' }, { key: 'amount', kind: 'number', label: 'Amount', format: 'currency' }, { key: 'category', kind: 'text', label: 'Category' }] }],
       blocks: [
@@ -444,7 +446,7 @@ export const SCRIPTED_NEW = [
     match: /mile|car|trip|drive/i,
     reply: "Built Mileage Tracker. The home screen totals your miles and trips and shows the latest three, an Add a trip button opens a form for the date, miles and purpose, and All trips lists every one. You don't have a trips table yet, so the next step will offer to create one.",
     spec: {
-      name: 'Mileage Tracker', icon: '🚗', color: '#6741d9', description: 'Log trips and total the distance.',
+      name: 'Mileage Tracker', icon: '🚗', color: '#6741d9', description: 'Log trips and total the distance.', look: { hue: 240, mood: 'calm', surface: 'sheet', shape: 'soft', density: 'compact' },
       needs: [{ slot: 'trips', label: 'Trips', access: 'write', columns: [
         { key: 'date', kind: 'date', label: 'Date' }, { key: 'miles', kind: 'number', label: 'Miles' }, { key: 'purpose', kind: 'text', label: 'Purpose' }] }],
       screens: [

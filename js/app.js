@@ -650,8 +650,9 @@ function ifaceScreen() {
   let lift = '';
   let skip = null;
   if (look && stack.length === 1) {
-    const html = liftedAction((screen.blocks || [])[0]);
-    if (html) { lift = html; skip = new Set([`${screen.id}.0`]); }
+    // The screen's one primary button, wherever it is. With two or more, none is lifted (no guessing which is main).
+    const found = (screen.blocks || []).map((b, i) => [i, liftedAction(b)]).filter(([, h]) => h);
+    if (found.length === 1) { lift = found[0][1]; skip = new Set([`${screen.id}.${found[0][0]}`]); }
   }
   const head = stack.length > 1
     ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`

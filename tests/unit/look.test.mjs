@@ -142,3 +142,24 @@ describe('look sheet helpers', () => {
     assert.ok(!lookEquals(null, STARTER_LOOKS.sage));
   });
 });
+
+describe('M5: the builder knows the look', () => {
+  test('the builder prompt names every look key and value (kept in step with js/look.js)', async () => {
+    const { SYSTEM } = await import('../../js/agent.js');
+    const i = SYSTEM.indexOf('look: every NEW app');
+    assert.ok(i > 0, 'look guidance is in the prompt');
+    const para = SYSTEM.slice(i, SYSTEM.indexOf('\n', i));
+    for (const k of ['hue', 'mood', 'surface', 'shape', 'density']) assert.ok(para.includes(`${k}:`), k);
+    for (const v of [...LOOK_MOODS, ...LOOK_SURFACES, ...LOOK_SHAPES, ...LOOK_DENSITIES]) assert.ok(para.includes(v), v);
+    assert.match(SYSTEM, /"look": \{"hue": 0-359/);
+  });
+  test('the prompt example and the scripted apps carry valid looks', async () => {
+    const { trainingLog } = await import('../../js/seed.js');
+    const { SCRIPTED_NEW } = await import('../../js/agent.js');
+    assert.deepEqual(validateLook(trainingLog.look), []);
+    assert.ok(trainingLog.look, 'Training Log shows the model a look');
+    const specs = JSON.stringify(SCRIPTED_NEW).match(/"look":\{[^}]*\}/g) || [];
+    assert.ok(specs.length >= 3, 'scripted apps have looks');
+    for (const s of specs) assert.deepEqual(validateLook(JSON.parse(s.slice(7))), []);
+  });
+});

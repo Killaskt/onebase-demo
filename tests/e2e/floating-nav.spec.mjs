@@ -439,7 +439,7 @@ test('reduced motion: no press, open or tab animation', async ({ page }) => {
   expect(look.scripted).toBe(0);
 });
 
-test('agent button shows the Orbit icon in white on the accent fill (light and dark)', async ({ page }) => {
+test('agent button shows the Orbit icon in the dark ink on the amber fill at Home (light and dark)', async ({ page }) => {
   await openHome(page);
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -466,7 +466,8 @@ test('agent button shows the Orbit icon in white on the accent fill (light and d
         dy: (s.getBoundingClientRect().top + s.getBoundingClientRect().height / 2) - (el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2),
       };
     });
-    expect(look.ink, scheme).toBe('rgb(255, 255, 255)'); // white on the accent fill (nav polish)
+    // 0.12.1: Home's button is amber, where white reads under 3:1, so the icon is the dark ink (--fab-icon, js/fab-colors.js).
+    expect(look.ink, scheme).toBe('rgb(27, 26, 23)');
     expect(look.stroke, scheme).toBe(look.ink);
     for (const f of look.fills) expect(f, scheme).toBe(look.ink);
     expect(look.svgW).toBe(24);

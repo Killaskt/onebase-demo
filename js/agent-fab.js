@@ -1,10 +1,11 @@
 // The living agent button (nav polish): idle particles, the press "power" feel and best-effort haptics.
 // Purely decorative: the button's label, click and keyboard behaviour live in app.js and never change here.
-// Idle particles are aria-hidden spans inside the button (FAB_DECOR); the burst is drawn in a fixed overlay so
-// it survives the re-render that opens the chat. Everything animates transform/opacity only.
+// Idle particles and the energy-beam ring are aria-hidden spans inside the button (FAB_DECOR); the burst is drawn in a
+// fixed overlay so it survives the re-render that opens the chat. Everything animates transform/opacity only.
 
 const DOTS = [[-20, -38, 0, 4.2], [14, -42, 0.7, 3.6], [30, -22, 1.5, 4.8], [-34, -12, 2.2, 3.8], [4, -50, 2.9, 4.4], [24, -4, 3.4, 5]];
-export const FAB_DECOR = `<span class="fab-dots" aria-hidden="true">${DOTS.map(([x, y, d, t]) => `<i style="--dx:${x}px;--dy:${y}px;--dl:${d}s;--du:${t}s"></i>`).join('')}</span>`;
+// The energy-beam ring (0.12.1) is one more decorative span after the particles; styles.css draws and turns it.
+export const FAB_DECOR = `<span class="fab-dots" aria-hidden="true">${DOTS.map(([x, y, d, t]) => `<i style="--dx:${x}px;--dy:${y}px;--dl:${d}s;--du:${t}s"></i>`).join('')}</span><span class="fab-ring" aria-hidden="true"></span>`;
 
 const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return true; } };
 const buzz = (p) => { try { if (typeof navigator.vibrate === 'function') navigator.vibrate(p); } catch { /* best effort */ } };
@@ -38,7 +39,7 @@ function burst(btn) {
   if (reduced() || !btn.isConnected || !btn.animate) return;
   const r = btn.getBoundingClientRect();
   const cs = getComputedStyle(btn);
-  const colour = cs.getPropertyValue('--fab-b').trim() || '#8b5cf0';
+  const colour = cs.getPropertyValue('--fab-b').trim() || '#E8952B';
   const layer = document.createElement('div');
   layer.setAttribute('aria-hidden', 'true');
   layer.style.cssText = `position:fixed;left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;width:0;height:0;pointer-events:none;z-index:19`; // under the scrim (20): the burst never covers the chat it opens

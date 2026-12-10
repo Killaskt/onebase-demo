@@ -25,6 +25,7 @@ import { importTargets, findSavedMapping, runImport, listImports, previewUndo, u
 import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, estimateMapCost } from './import-ai.js';
 import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
 import { wireAgentFab, FAB_DECOR } from './agent-fab.js';
+import { fabColors, fabStyle } from './fab-colors.js';
 import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
 import { preparePhoto, buildPhotoRequest, askPhoto, estimatePhotoCost, tableToParsed } from './import-photo.js';
 import { chatPath, FREE_TRANSPORT, FREE_CHAT_LINE, OWN_KEY_LINE, freeBuiltinTools, freeToolDefinition, freeSummary, isFreeTool, fitCompareForFree } from './free-chat.js';
@@ -766,7 +767,7 @@ function effectiveLook(iface) {
   return iface.spec.look;
 }
 
-// The open app's look goes on #app itself (its CSS variables), so the screen, the floating nav, the edge tab and the
+// The open app's look goes on #app itself (its CSS variables), so the screen, the floating nav, the edge seam and the
 // app's sheets all draw in it. Home, Data and the new-app screen keep the plain OneBase look. The browser bar
 // (theme-color) follows the app's header colour while it is open.
 function applyLook() {
@@ -775,7 +776,9 @@ function applyLook() {
   const look = iface && !openProblem(iface.spec) ? normalizeLook(effectiveLook(iface)) : null;
   const t = THEME();
   const scheme = t && t.resolved ? t.resolved() : 'light';
-  const style = look ? lookStyle(look, scheme) : '';
+  // The agent button and the drawer seam (0.12.1, js/fab-colors.js) take the opposite of the app's accent, set here once
+  // per render as variables (the ring and the seam only read them). Without a look they keep the amber in styles.css.
+  const style = look ? `${lookStyle(look, scheme)};${fabStyle(fabColors(look, scheme))}` : '';
   if ($app.getAttribute('style') !== (style || null)) { if (style) $app.setAttribute('style', style); else $app.removeAttribute('style'); }
   if (style) $app.dataset.look = '1'; else delete $app.dataset.look;
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -789,14 +792,16 @@ function ifaceTabs(iface, top, stack) {
   return `<nav class="iface-tabs fpill" aria-label="${esc(iface.spec.name)} tabs">${tabs.map((t) => `<button class="iface-tab ${t.screen === top.id ? 'on' : ''}" data-act="iface-tab" data-screen="${esc(t.screen)}" ${t.screen === top.id ? 'aria-current="page"' : ''}><span class="iface-tab-ico" aria-hidden="true">${esc(t.icon || '●')}</span><span class="iface-tab-label">${esc(t.label)}</span></button>`).join('')}</nav>`;
 }
 
-// The only OneBase control inside an interface. Pulses once, the first time it is ever shown.
+// The only OneBase control inside an interface: a light seam on the right edge (0.12.1, "version B": a soft halo plus a
+// short glowing line, in the agent button's colour). The button itself is an invisible 44 x 64 hit area. It slides out
+// once, the first time it is ever shown.
 const EDGE_KEY = 'onebase.edgeTabSeen';
 function edgeTab() {
   let pulse = false;
   try {
     if (localStorage.getItem(EDGE_KEY) !== '1') { pulse = true; localStorage.setItem(EDGE_KEY, '1'); }
   } catch { /* storage unavailable: no pulse */ }
-  return `<button class="edge-tab ${pulse ? 'pulse' : ''}" data-act="drawer" aria-label="OneBase menu"><span class="edge-grip"><i></i><i></i></span></button>`;
+  return `<button class="edge-tab ${pulse ? 'pulse' : ''}" data-act="drawer" aria-label="OneBase menu"><span class="edge-seam" aria-hidden="true"></span></button>`;
 }
 
 // ---------- the App look sheet (S2 M4) ----------

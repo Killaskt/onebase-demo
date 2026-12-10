@@ -90,7 +90,7 @@ describe('allowed path', () => {
     assert.equal(sent.max_tokens, 8000);
     assert.equal(sent.stream, true);
     assert.deepEqual(sent.output_config, { effort: 'low' });
-    assert.equal(sent.system, SYSTEM);
+    assert.deepEqual(sent.system, [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }]);
     assert.equal(c.init.headers['x-api-key'], 'sk-ant-REALKEY');
     assert.ok(c.init.headers['anthropic-version']);
   });
@@ -284,5 +284,50 @@ describe('upstream failure and privacy', () => {
     const all = logs.join('\n');
     assert.ok(logs.length >= 2);
     assert.ok(!/SECRET-SYSTEM-PROMPT|SECRET-REPLY|sk-ant|"hi"/.test(all));
+  });
+});
+
+describe('prompt caching', () => {
+  const cachedSse = (u) => [
+    `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { usage: u } })}\n\n`,
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1000}}\n\n',
+  ].join('');
+  const withUsage = (u) => async (url, init) => { fetchCalls.push({ url, init }); return new Response(cachedSse(u), { status: 200 }); };
+  const run = async (u, price = { in: 2, out: 10 }) => {
+    cfg.model_prices = { 'claude-sonnet-5-5': price };
+    const d = deps(); d.fetch = withUsage(u);
+    await (await call(req(body({ model: 'claude-sonnet-5-5' })), d)).text();
+    return usage.get(`${DAY}|global|global`);
+  };
+  test('new and edit send the system as one cached text block of the client text', async () => {
+    for (const kind of ['new', 'edit']) {
+      fetchCalls = [];
+      await (await call(req(body({ kind })))).text();
+      const sent = JSON.parse(upstreamCalls()[0].init.body);
+      assert.deepEqual(sent.system, [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }]);
+      assert.equal(sent.tools, undefined);
+    }
+  });
+  test('the prompt hash check uses the client text and still refuses an unknown prompt', async () => {
+    cfg.allowed_prompt_hashes = [await sha256Hex(JSON.stringify([{ type: 'text', text: SYSTEM }]))]; // the hash of a block array is not what is checked
+    assert.equal(await code(await call(req(body()))), 'prompt_not_allowed');
+    cfg.allowed_prompt_hashes = [await sha256Hex(SYSTEM)];
+    assert.equal((await call(req(body()))).status, 200);
+    assert.equal(await code(await call(req(body({ system: `${SYSTEM} ` })))), 'prompt_not_allowed');
+    assert.equal(await code(await call(req(body({ system: [{ type: 'text', text: SYSTEM }] })))), 'bad_request', 'a client cannot send blocks');
+  });
+  test('cache writes are charged at 1.25 x, reads at 0.1 x; input_tokens stays the total', async () => {
+    const w = await run({ input_tokens: 100, cache_creation_input_tokens: 8000 });
+    assert.equal(w.input_tokens, 8100);
+    assert.ok(Math.abs(w.cost_usd - (100 * 2 + 8000 * 2.5 + 1000 * 10) / 1e6) < 1e-12);
+    usage = new Map();
+    const r = await run({ input_tokens: 100, cache_read_input_tokens: 8000 });
+    assert.equal(r.input_tokens, 8100);
+    assert.ok(Math.abs(r.cost_usd - (100 * 2 + 8000 * 0.2 + 1000 * 10) / 1e6) < 1e-12);
+    assert.ok(logs.some((l) => JSON.parse(l).cache_read === 8000));
+  });
+  test('explicit cache_read and cache_write prices in model_prices win', async () => {
+    const r = await run({ input_tokens: 0, cache_read_input_tokens: 1e6 }, { in: 2, out: 10, cache_read: 0.3 });
+    assert.ok(Math.abs(r.cost_usd - (0.3 + 0.01)) < 1e-9);
   });
 });

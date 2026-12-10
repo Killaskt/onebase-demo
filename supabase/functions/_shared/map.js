@@ -5,6 +5,8 @@
 // (tests/unit/server-map.test.mjs). Never the whole file: more than 5 rows, or any other field, is refused.
 
 // Switch the model here (and add its price to ops_config.model_prices). Sonnet now; Haiku after a quality test.
+import { cachedSystem, appUsage } from './cost.js';
+
 export const MAP_MODEL = 'claude-sonnet-5-5';
 // The map system prompt must start with this line (and its SHA-256 must be in allowed_prompt_hashes). The builder and
 // chat kinds refuse a prompt that starts with it, and the map kind refuses every other prompt.
@@ -160,7 +162,7 @@ export function upstreamBody({ system, request }, maxTokens) {
     max_tokens: Math.min(MAP_MAX_TOKENS, Number(maxTokens) || MAP_MAX_TOKENS),
     stream: false,
     output_config: { effort: 'low' },
-    system,
+    system: cachedSystem(system),
     messages: [{ role: 'user', content: userText(request) }],
   };
 }
@@ -190,6 +192,5 @@ export function filterReply(data, request) {
   let mapping = null;
   try { const o = extractJson(text); if (o) mapping = checkMapping(o, request.columns, request.targets); } catch { mapping = null; }
   const u = (data && data.usage) || {};
-  const tokIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  return { mapping, usage: { input_tokens: tokIn, output_tokens: u.output_tokens || 0 } };
+  return { mapping, usage: appUsage(u) };
 }

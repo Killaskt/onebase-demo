@@ -2,7 +2,7 @@
 // No network: every test replaces globalThis.fetch.
 import { test, describe, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { getKey, setKey, askModel, getModel, setModel, MODELS, FREE_MODEL } from '../../js/agent.js';
+import { getKey, setKey, askModel, getModel, setModel, MODELS, FREE_MODELS, FREE_FALLBACK, freeModelFor, modelLabel } from '../../js/agent.js';
 import { validateSpec } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
 import { trainingLog } from '../../js/seed.js';
@@ -610,15 +610,99 @@ describe('free AI through the OneBase server', () => {
     assert.ok(out.spec);
   });
 
-  test('free building is always Sonnet, even if Opus was picked with a key earlier', async () => {
+  test('free building never uses the picked model: new apps are Sonnet, even if Opus was picked with a key earlier', async () => {
     localStorage.setItem('onebase.model', 'claude-opus-5-5');
     try {
       mockFetch(() => sseOf(fenced(SPEC)));
       await ask();
       assert.equal(calls[0].url, ENDPOINT);
-      assert.equal(calls[0].body.model, FREE_MODEL);
-      assert.equal(FREE_MODEL, 'claude-sonnet-5-5');
+      assert.equal(calls[0].body.model, freeModelFor('new'));
+      assert.equal(calls[0].body.model, 'claude-sonnet-5-5');
     } finally { localStorage.removeItem('onebase.model'); }
+  });
+
+  test('freeModelFor: Sonnet builds new apps, Haiku makes edits, anything else is Sonnet; fallback is Sonnet', () => {
+    assert.equal(freeModelFor('new'), 'claude-sonnet-5-5');
+    assert.equal(freeModelFor('edit'), 'claude-haiku-5-5');
+    assert.equal(freeModelFor('chat'), 'claude-sonnet-5-5');
+    assert.equal(FREE_MODELS.edit, 'claude-haiku-5-5');
+    assert.equal(FREE_FALLBACK, 'claude-sonnet-5-5');
+    assert.equal(modelLabel('claude-haiku-5-5'), 'Haiku');
+  });
+
+  describe('free edits: Haiku first, one Sonnet retry', () => {
+    const withNote = () => { const s = clone(SPEC); s.needs[0].columns.push({ key: 'note', kind: 'text' }); s.blocks[0].fields.push({ col: 'note' }); return s; };
+    const dropsMiles = () => { const s = clone(SPEC); s.needs[0].columns = [{ key: 'date', kind: 'date' }]; s.blocks[0].fields = [{ col: 'date' }]; return s; };
+    const edit = (text, extra = {}) => ask(text, { currentSpec: clone(SPEC), ...extra });
+
+    test('a good Haiku edit is used as is: one request, on Haiku, named Haiku', async () => {
+      mockFetch(() => sseOf(fenced(withNote())));
+      const out = await edit('Add a notes field');
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].body.model, 'claude-haiku-5-5');
+      assert.equal(calls[0].body.kind, 'edit');
+      assert.equal(out.model, 'Haiku');
+      assert.ok(!out.redone);
+      assert.ok(out.spec.needs[0].columns.some((c) => c.key === 'note'));
+    });
+
+    test('an edit that loses a column goes once to Sonnet with the same messages; its result is used', async () => {
+      const stages = [];
+      mockFetch(() => sseOf(fenced(dropsMiles())), () => sseOf(fenced(withNote())));
+      const out = await edit('Add a notes field', { onProgress: (s) => stages.push(s) });
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].body.model, 'claude-haiku-5-5');
+      assert.equal(calls[1].body.model, 'claude-sonnet-5-5');
+      assert.deepEqual(calls[1].body.messages, calls[0].body.messages);
+      assert.equal(out.model, 'Sonnet');
+      assert.equal(out.redone, true);
+      assert.ok(out.spec.needs[0].columns.some((c) => c.key === 'note'));
+      assert.ok(stages.includes('rechecking'));
+    });
+
+    test('an unparsable or invalid Haiku answer falls back too', async () => {
+      mockFetch(() => sseOf('Done.\n```json\n{ not json\n```'), () => sseOf(fenced(withNote())));
+      assert.equal((await edit('Add a notes field')).redone, true);
+      calls = [];
+      mockFetch(() => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced(withNote())));
+      const out = await edit('Add a notes field');
+      assert.equal(calls.length, 2);
+      assert.equal(out.model, 'Sonnet');
+    });
+
+    test('a plain answer with no spec stays with Haiku', async () => {
+      mockFetch(() => sseOf('It tracks miles per trip.'));
+      const out = await edit('What does this app track?');
+      assert.equal(calls.length, 1);
+      assert.equal(out.spec, null);
+    });
+
+    test('asking to remove something lets Haiku drop it: no retry', async () => {
+      mockFetch(() => sseOf(fenced(dropsMiles())));
+      const out = await edit('Remove the miles field');
+      assert.equal(calls.length, 1);
+      assert.equal(out.model, 'Haiku');
+    });
+
+    test('when Sonnet fails too, the failure is the same as today (Sonnet gets its usual repair)', async () => {
+      mockFetch(() => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced({ name: 'Bad' })));
+      const out = await edit('Add a notes field');
+      assert.equal(calls.length, 3);
+      assert.deepEqual(calls.map((c) => c.body.model), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      assert.equal(out.spec, null);
+      assert.match(out.reply, /couldn't produce a valid interface/);
+    });
+
+    test('own key: the picked model makes the edit, no Haiku step, no retry, and it is named', async () => {
+      setKey(FAKE);
+      setModel('claude-opus-5-5');
+      mockFetch(textReply(fenced(dropsMiles())));
+      const out = await edit('Add a notes field');
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages');
+      assert.equal(calls[0].body.model, 'claude-opus-5-5');
+      assert.equal(out.model, 'Opus');
+    });
   });
 
   test('edits use kind edit and effort low; repair calls keep the kind', async () => {

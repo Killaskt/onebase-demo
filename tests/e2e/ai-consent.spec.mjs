@@ -68,7 +68,10 @@ test('free building: asks first on a fresh device; Not now sends nothing; Contin
   await dlg.getByRole('button', { name: 'Continue' }).click();
   await expect(dlg).toHaveCount(0);
   await expect(page.locator('.draft .item-title')).toHaveText('Stock What-If', { timeout: 15_000 });
-  expect(seen.free).toHaveLength(1);
+  // The scripted Training Log is already the draft, so this message is an edit of it: Haiku first, and because the
+  // calculator replaces everything in the draft the guard sends it once to Sonnet (see js/edit-guard.js).
+  expect(seen.free).toHaveLength(2);
+  expect(seen.free.map((b) => JSON.parse(b).model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
   expect(seen.api).toHaveLength(0);
   expect(await page.evaluate(() => localStorage.getItem('onebase.aiConsent'))).toBe('2');
 
@@ -76,7 +79,7 @@ test('free building: asks first on a fresh device; Not now sends nothing; Contin
   await page.locator(MSG).fill('make the worth three times');
   await page.locator('form[data-form="chat"] .send').click();
   await expect(page.locator('.msg.them .bubble').last()).toBeVisible();
-  await expect.poll(() => seen.free.length).toBe(2);
+  await expect.poll(() => seen.free.length).toBe(3); // one more request: Haiku's edit of the calculator is fine, no retry
   await expect(dlg).toHaveCount(0);
   expect(errors).toEqual([]);
 });

@@ -64,18 +64,20 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-10)
 
+- **0.11.0 (in review, PR from `claude/eager-mendel-xc3ns6`):** free edits start on Haiku with a one-time Sonnet retry when a guard flags the result (the model picker and the "what changed" card say which model ran); "Ask your life" (`onebase__compare`, own-key chat only for now, docs/ask-your-life.md); opt-in evals for edit models and compare planning; the free server uses prompt caching (live as `ai` v7).
 - **Live on main: 0.10.0.**
-  - **0.10.0:** App look (S2 M1–M4): `spec.look`, layout B, Home as Modules tiles, and the App look sheet.
+  - **0.10.0:** App look (S2 M1–M5): `spec.look`, layout B, Home as Modules tiles, the App look sheet, and the agent picks the look (M5, #27).
   - **0.9.0:** import phase 2: photo import, Android share target, a cost check for imports over 2¢, and an import quality harness.
   - **0.8.0:** CSV, TSV, JSON and paste import with AI-assisted mapping and undo.
   - **0.7.x:** agent chat with interface tools and per-action consent; free AI over our server with caps; free summary-only chat; a one-time AI notice.
   - **0.6.x:** floating glass nav and agent button.
   - **0.5.x:** richer blocks (choice, rating, slider, duration, timers, progress, calc values, search, reorder, share, calculator).
   - **0.4.x:** app-like screens and flows, model picker.
-- **Free AI server:** the Supabase edge function `ai` (v6) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
-- **Story S2, App look:** M1–M4 shipped in 0.10.0.
-  - Next: M4b (role colours), M5 (the agent picks the look) and M6 (screenshots and docs).
+- **Free AI server:** the Supabase edge function `ai` (v7, prompt caching) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
+- **Story S2, App look:** M1–M5 shipped in 0.10.0.
+  - Parked: M4b (role colours, only if the watch item shows a need) and M6 (screenshot comparison, once the design settles).
   - See docs/app-look.md.
+- **Next:** one agent, aware of where you are (docs/unified-agent.md), planned for the release after 0.11.0.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there.
 
@@ -119,7 +121,7 @@ In Sports Stats, "Edit ranking rule" changes the sort (highest, lowest, most rec
 - Every interface has a session where the user can ask what it does or request changes. Changes apply live.
 - If a change needs more access (for example read to write), the binding sheet reopens for approval.
 - Every change is a version; history has one-tap undo and restore.
-- With your own Claude API key (stored only on the device, outside the database), it calls the model directly and you can pick the model. Without one, building and editing use the free server (Sonnet, capped), and chat is summary-only (Haiku). With the server off, it falls back to scripted sessions.
+- With your own Claude API key (stored only on the device, outside the database), it calls the model directly and you can pick the model. Without one, building and editing use the free server (capped): new apps are built with Sonnet, changes to an existing app use Haiku first and are redone once on Sonnet if the result fails a guard (see Model below). Chat is summary-only (Haiku). With the server off, it falls back to scripted sessions.
 - Agent chat (0.7.0) can use an interface's tools (read, add, change, delete) with consent per action. Deletes always ask.
 
 ### Uninstall
@@ -131,7 +133,7 @@ Long-press an interface or use its menu. The confirmation names the tables and r
 - **Storage:** real SQLite in the browser (sql.js, bundled in `vendor/`), saved to the device's IndexedDB after every write. App bookkeeping (installed interfaces, bindings, versions, chats) lives in hidden `_ob_*` tables in the same database.
 - **Spec:** JSON with `needs` (table slots with column kinds and read/write/delete access), `screens` or `blocks` (form, stats, chart, list, collection, card, button, action, timer, progress, filter, search, calculator, note), optional `tools` for the agent chat, and optional `look` (S2). A validator rejects anything outside that vocabulary.
 - **Rendering:** a spec plus its bindings becomes screens and parameterised database queries.
-- **Model:** your own key: pick Opus, Sonnet or Haiku. Free server: Sonnet for building, import mapping and photos; Haiku for summary chat.
+- **Model:** your own key: pick Opus, Sonnet or Haiku, and it applies to everything. Free server: Sonnet builds new apps, maps imports and reads photos; Haiku makes edits to an existing app and runs summary chat. A free Haiku edit is checked by `guardEdit` (`js/edit-guard.js`): the spec must be valid, add no new lint problems and lose nothing the request did not ask to lose (a table binding, column, screen, block, a column the blocks used, or access on a table; skipped when the request says remove, delete, drop, rename, replace, get rid of or without). If it fails, or the answer does not parse, the same edit is sent once to Sonnet (`FREE_FALLBACK`), with the progress line "Double-checking this change…". The chat footer says this in one line, and the "What changed" card says "Made with Haiku" or "Redone with Sonnet after a check" (own key: "Made with <model>"). Why Haiku: `tests/eval/edit-eval.mjs` (opt-in, goes through the free server) ran the same edits on both models. Haiku: 22/22 valid, 0 destructive, 19/22 did what was asked, about 0.2 cents per edit. Sonnet: 11/13 did what was asked, about 4.4 cents per edit.
 - **Offline and install:** a service worker caches every file; a web manifest and icons make it installable to a home screen.
 - **No build step:** plain HTML, CSS and JavaScript, hosted on GitHub Pages.
 

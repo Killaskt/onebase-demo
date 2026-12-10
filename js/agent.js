@@ -6,6 +6,7 @@ import { trainingLog } from './seed.js';
 import { lintSpec, shapesOf } from './lint.js';
 import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
 import { aiEndpoint } from './ai-config.js';
+import { needsFallback } from './edit-guard.js';
 
 const KEY_STORE = 'onebase.apiKey';
 // Pasted keys can carry invisible characters (zero-width spaces, line breaks,
@@ -27,8 +28,14 @@ export const getModel = () => {
   try { const m = localStorage.getItem(MODEL_STORE); if (MODELS.some((x) => x.id === m)) return m; } catch { /* private mode */ }
   return MODELS[0].id;
 };
-// Free building (the owner's key, capped per device) is Sonnet only; the other models need your own key.
-export const FREE_MODEL = 'claude-sonnet-5-5';
+// Free building (the owner's key, capped per device): new apps are built with Sonnet, edits to an existing app start on Haiku
+// (about 20x cheaper per edit, same quality on the eval in tests/eval/edit-eval.mjs). When Haiku's edit fails the guard in
+// js/edit-guard.js, the same edit is redone once on FREE_FALLBACK. Opus and the free choice need your own key.
+export const FREE_MODELS = { new: 'claude-sonnet-5-5', edit: 'claude-haiku-5-5' };
+export const FREE_FALLBACK = 'claude-sonnet-5-5';
+export const freeModelFor = (kind) => FREE_MODELS[kind] || FREE_MODELS.new;
+// Short name of a model id for the UI: "Haiku", "Sonnet", "Opus".
+export const modelLabel = (id) => { const m = MODELS.find((x) => x.id === id); return m ? m.label : String(id || ''); };
 export const setModel = (m) => { if (!MODELS.some((x) => x.id === m)) return; try { localStorage.setItem(MODEL_STORE, m); } catch { /* private mode */ } };
 
 // ---------- free AI through the OneBase server ----------
@@ -259,7 +266,7 @@ async function readStream(res, { signal, touch, onText }) {
 
 // onText(textSoFar) is called as the reply streams in. Falls back to reading a plain JSON
 // reply when the response is not an event stream (old browsers, proxies).
-async function post(key, messages, effort = 'low', signal = null, onText = null, kind = 'new') {
+async function post(key, messages, effort = 'low', signal = null, onText = null, kind = 'new', model = null) {
   const server = !key && serverAvailable();
   if (!server && !/^[\x21-\x7E]+$/.test(key)) throw new Error('Your API key contains characters that can\'t be sent. Remove it in the key settings and paste it again.');
   if (signal && signal.aborted) throw stopped();
@@ -280,7 +287,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
       method: 'POST',
       signal: ctl.signal,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId(), model: FREE_MODEL }),
+      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId(), model: model || freeModelFor(kind) }),
     } : {
       method: 'POST',
       signal: ctl.signal,
@@ -292,7 +299,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
-        model: getModel(),
+        model: model || getModel(),
         max_tokens: 16000,
         stream: true,
         output_config: { effort },
@@ -339,7 +346,8 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
 }
 
 // chat: [{role:'user'|'agent', text}]. Returns {reply, spec|null, gaps: string[], brief?, suggestions?}.
-// onProgress(stage): thinking, planning, writing, building, checking, fixing.
+// onProgress(stage): thinking, planning, writing, building, checking, fixing, rechecking (Sonnet redoing a free edit).
+// A result with a spec also carries `model` ("Haiku"...) and, when Sonnet redid a free edit, `redone: true`.
 // New interfaces get a thinking step (the brief), domain recipes and effort 'medium'.
 export async function askModel({ chat, schema, currentSpec, signal, onProgress }) {
   const key = getKey();
@@ -374,35 +382,61 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
   };
 
   let stage = '';
+  let locked = false; // while Sonnet re-does an edit, the streamed text must not replace "Double-checking this change…"
   const progress = (st) => { if (st !== stage) { stage = st; if (onProgress) { try { onProgress(st); } catch { /* UI only */ } } } };
+  const streamed = (t) => { if (!locked) progress(stageOf(t)); };
+  const kind = isNew ? 'new' : 'edit';
+  const free = !key && serverAvailable();
+  const lastUser = [...chat].reverse().find((m) => m.role === 'user');
+  const request = lastUser ? lastUser.text : '';
+  // Which model ends up making the change, for the "Made with ..." note: a pinned model on the free path, else the picker's.
+  const labelOf = (model) => modelLabel(model || (free ? freeModelFor(kind) : getModel()));
   progress('thinking');
-  const raw = await post(key, messages, effort, signal, (t) => progress(stageOf(t)), isNew ? 'new' : 'edit');
-  progress('checking');
-  let out = extractSpec(raw);
-  let { hard, soft } = check(out);
-  if (hard.length || soft.length) {
-    // One repair attempt: show the model exactly what the validator and the quality lint found.
-    const note = [hard.length ? `That spec was rejected by the validator:\n- ${hard.join('\n- ')}` : '',
-      soft.length ? `Quality problems to fix:\n- ${soft.join('\n- ')}` : ''].filter(Boolean).join('\n');
-    const retry = [...messages,
-      { role: 'assistant', content: hard.length ? '(previous attempt contained an invalid spec)' : '(previous attempt had quality problems)' },
-      { role: 'user', content: `${note}\nSend a corrected reply with the complete spec.` }];
-    const first = out;
-    const firstHard = hard;
-    progress('fixing');
-    out = extractSpec(await post(key, retry, effort, signal, null, isNew ? 'new' : 'edit'));
+
+  // The normal flow: ask, validate and lint, and one repair attempt that shows the model what the validator found.
+  const run = async (model) => {
+    const raw = await post(key, messages, effort, signal, streamed, kind, model);
     progress('checking');
-    ({ hard, soft } = check(out));
-    if (hard.length) {
-      // A spec that only had soft problems is still better than a failed repair.
-      if (!firstHard.length && first.spec) return done(first);
-      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [], errors: hard, failedSpec: out.spec || null };
+    let out = extractSpec(raw);
+    let { hard, soft } = check(out);
+    if (hard.length || soft.length) {
+      const note = [hard.length ? `That spec was rejected by the validator:\n- ${hard.join('\n- ')}` : '',
+        soft.length ? `Quality problems to fix:\n- ${soft.join('\n- ')}` : ''].filter(Boolean).join('\n');
+      const retry = [...messages,
+        { role: 'assistant', content: hard.length ? '(previous attempt contained an invalid spec)' : '(previous attempt had quality problems)' },
+        { role: 'user', content: `${note}\nSend a corrected reply with the complete spec.` }];
+      const first = out;
+      const firstHard = hard;
+      progress('fixing');
+      out = extractSpec(await post(key, retry, effort, signal, null, kind, model));
+      progress('checking');
+      ({ hard, soft } = check(out));
+      if (hard.length) {
+        // A spec that only had soft problems is still better than a failed repair.
+        if (!firstHard.length && first.spec) return done(first);
+        return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [], errors: hard, failedSpec: out.spec || null };
+      }
+      if (!out.brief && first.brief) out.brief = first.brief;
+      if (!out.next && first.next) out.next = first.next;
+      if (!out.gaps && first.gaps) out.gaps = first.gaps;
     }
-    if (!out.brief && first.brief) out.brief = first.brief;
-    if (!out.next && first.next) out.next = first.next;
-    if (!out.gaps && first.gaps) out.gaps = first.gaps;
+    return done(out);
+  };
+  // Only edits carry the model: it is shown under "What changed".
+  const named = (res, model, redone = false) => (res.spec && !isNew ? { ...res, model: labelOf(model), ...(redone ? { redone: true } : {}) } : res);
+
+  if (free && !isNew) {
+    // Free edits start on Haiku with no repair loop of its own: one look at the answer (js/edit-guard.js), and if it is
+    // invalid, adds lint problems or loses something that was not asked for, the same messages go once to Sonnet.
+    const model = FREE_MODELS.edit;
+    const out = extractSpec(await post(key, messages, effort, signal, streamed, kind, model));
+    progress('checking');
+    if (!needsFallback(out, currentSpec, request).length) return named(done(out), model);
+    locked = true;
+    progress('rechecking');
+    return named(await run(FREE_FALLBACK), FREE_FALLBACK, true);
   }
-  return done(out);
+  return named(await run(null), null);
 }
 
 // ---------- scripted sessions (no key, or offline) ----------

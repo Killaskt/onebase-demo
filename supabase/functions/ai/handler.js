@@ -9,6 +9,7 @@
 //     env: { ANTHROPIC_API_KEY, ONEBASE_HASH_SALT, TURNSTILE_SECRET?, ONEBASE_ALLOW_NO_ORIGIN? }
 //     fetch, now: injected for tests. log: optional (defaults to console.log); never given prompts.
 import { ALLOWED_ORIGINS, corsHeaders, fail, json, clientIp, saltedHash, sha256Hex, utcDay } from '../_shared/http.js';
+import { cachedSystem, tokenCounts, countsOfAppUsage, usageCost, validPrice } from '../_shared/cost.js';
 import {
   CHAT_MODEL, CHAT_MARKER, CHAT_MAX_BODY, CHAT_PER_DAY, checkChatRequest, isChatError, upstreamBody, filterReply,
 } from '../_shared/chat.js';
@@ -105,7 +106,7 @@ export async function handleAi(req, deps) {
   const price = typeof model !== 'string' ? null
     : Object.prototype.hasOwnProperty.call(priced, model) ? priced[model]
       : model === cfg.ai_model ? { in: cfg.price_in_per_mtok, out: cfg.price_out_per_mtok } : null;
-  if (!price || !(Number(price.in) > 0) || !(Number(price.out) > 0)) return reject(400, 'model_not_allowed', 'That model is not offered.');
+  if (!validPrice(price)) return reject(400, 'model_not_allowed', 'That model is not offered.');
 
   const hash = await sha256Hex(system);
   if (!(cfg.allowed_prompt_hashes || []).includes(hash)) return reject(403, 'prompt_not_allowed', 'This version of OneBase needs an update.');
@@ -187,7 +188,7 @@ export async function handleAi(req, deps) {
         model,
         max_tokens: Math.min(Number(body.max_tokens) || maxTokens, maxTokens),
         stream: true,
-        system,
+        system: cachedSystem(system), // 5-minute prompt cache; the hash check above used the client's string
         messages,
         output_config: { effort },
       }),
@@ -202,7 +203,7 @@ export async function handleAi(req, deps) {
   // Pass the SSE bytes straight through while reading token usage from the events.
   const reader = upstream.body.getReader();
   const dec = new TextDecoder();
-  let buf = ''; let tokIn = 0; let tokOut = 0; let recorded = false;
+  let buf = ''; let tc = tokenCounts(null); let tokOut = 0; let recorded = false;
   const scan = (text) => {
     for (const block of text.split(/\r?\n\r?\n/)) {
       const line = block.split(/\r?\n/).find((l) => l.startsWith('data:'));
@@ -210,15 +211,15 @@ export async function handleAi(req, deps) {
       let d; try { d = JSON.parse(line.slice(5)); } catch { continue; }
       if (d.type === 'message_start' && d.message && d.message.usage) {
         const u = d.message.usage;
-        tokIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        tc = tokenCounts(u);
       } else if (d.type === 'message_delta' && d.usage && d.usage.output_tokens != null) tokOut = d.usage.output_tokens;
     }
   };
   const record = async () => {
     if (recorded) return; recorded = true;
-    const cost = (tokIn * Number(price.in) + tokOut * Number(price.out)) / 1e6;
-    for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
-    log({ fn: 'ai', status: 200, kind, model, in: tokIn, out: tokOut, cost, ms: Date.now() - t0 });
+    const cost = usageCost(price, tc, tokOut);
+    for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
+    log({ fn: 'ai', status: 200, kind, model, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, ms: Date.now() - t0 });
   };
   const stream = new ReadableStream({
     async pull(ctrl) {
@@ -264,10 +265,10 @@ async function chatReply({ chat, system, cfg, env, doFetch, price, subjects, bum
     return fail(502, 'upstream', 'The AI service is unavailable. Try again in a moment.', origin);
   }
   const out = filterReply(data, chat.tools);
-  const tokIn = out.usage.input_tokens; const tokOut = out.usage.output_tokens;
-  const cost = (tokIn * Number(price.in) + tokOut * Number(price.out)) / 1e6;
-  for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
-  log({ fn: 'ai', status: 200, kind: 'chat', model: CHAT_MODEL, in: tokIn, out: tokOut, cost, steps: chat.steps, ms: Date.now() - t0 });
+  const tc = countsOfAppUsage(out.usage); const tokOut = out.usage.output_tokens;
+  const cost = usageCost(price, tc, tokOut);
+  for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
+  log({ fn: 'ai', status: 200, kind: 'chat', model: CHAT_MODEL, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, steps: chat.steps, ms: Date.now() - t0 });
   return json(200, out, origin, { 'cache-control': 'no-store' });
 }
 
@@ -288,10 +289,10 @@ async function mapReply({ map, system, cfg, env, doFetch, price, subjects, bump,
     return fail(502, 'upstream', 'The AI service is unavailable. Try again in a moment.', origin);
   }
   const out = filterMapReply(data, map);
-  const tokIn = out.usage.input_tokens; const tokOut = out.usage.output_tokens;
-  const cost = (tokIn * Number(price.in) + tokOut * Number(price.out)) / 1e6;
-  for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
-  log({ fn: 'ai', status: 200, kind: 'map', model: MAP_MODEL, in: tokIn, out: tokOut, cost, ok: !!out.mapping, ms: Date.now() - t0 });
+  const tc = countsOfAppUsage(out.usage); const tokOut = out.usage.output_tokens;
+  const cost = usageCost(price, tc, tokOut);
+  for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
+  log({ fn: 'ai', status: 200, kind: 'map', model: MAP_MODEL, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, ok: !!out.mapping, ms: Date.now() - t0 });
   return json(200, out, origin, { 'cache-control': 'no-store' });
 }
 
@@ -313,9 +314,9 @@ async function photoReply({ photo, system, cfg, env, doFetch, price, subjects, b
     return fail(502, 'upstream', 'The AI service is unavailable. Try again in a moment.', origin);
   }
   const out = filterPhotoReply(data, photo);
-  const tokIn = out.usage.input_tokens; const tokOut = out.usage.output_tokens;
-  const cost = (tokIn * Number(price.in) + tokOut * Number(price.out)) / 1e6;
-  for (const s of subjects) { try { await bump(s, { input: tokIn, output: tokOut, cost }); } catch { /* logged below */ } }
-  log({ fn: 'ai', status: 200, kind: 'photo', model: PHOTO_MODEL, in: tokIn, out: tokOut, cost, ok: !!out.table, ms: Date.now() - t0 });
+  const tc = countsOfAppUsage(out.usage); const tokOut = out.usage.output_tokens;
+  const cost = usageCost(price, tc, tokOut);
+  for (const s of subjects) { try { await bump(s, { input: tc.total, output: tokOut, cost }); } catch { /* logged below */ } }
+  log({ fn: 'ai', status: 200, kind: 'photo', model: PHOTO_MODEL, in: tc.total, cache_read: tc.read, cache_write: tc.write, out: tokOut, cost, ok: !!out.table, ms: Date.now() - t0 });
   return json(200, out, origin, { 'cache-control': 'no-store' });
 }

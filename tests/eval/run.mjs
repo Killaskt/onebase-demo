@@ -1,7 +1,7 @@
 // Opt-in evaluation: generate each vague prompt with the real model, validate and lint it,
 // save the spec and print a scorecard. Costs a few cents per prompt.
 //   ANTHROPIC_API_KEY=sk-ant-... npm run eval
-//   EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/run.mjs --subset   (through the free server; no local key)
+//   EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/run.mjs --subset   (through the free server; no local key; add EVAL_MODEL=haiku to try Haiku)
 // Skipped without a key or EVAL_SERVER, and never runs when CI is set.
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { setKey, askModel } from '../../js/agent.js';
 import { validateSpec, screensOf, allBlocks } from '../../js/spec.js';
 import { lintSpec, shapesOf } from '../../js/lint.js';
 import { PROMPTS, SUBSET } from './prompts.mjs';
-import { AI_SERVER } from '../../js/ai-config.js';
+import { installServerFetch } from './server-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -69,11 +69,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (process.env.CI) console.log('eval: CI is set, skipping.');
   else if (process.env.EVAL_SERVER) {
     // Through the free server, as the app would call it: no local key, the app's origin header.
-    globalThis.__obAiConfig = { endpoint: AI_SERVER.endpoint };
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (url, init = {}) => (String(url) === AI_SERVER.endpoint
-      ? realFetch(url, { ...init, headers: { ...(init.headers || {}), origin: 'https://killaskt.github.io' } })
-      : realFetch(url, init));
+    // EVAL_MODEL=haiku|sonnet (or --model haiku) overrides the model; without it the agent's own choice (Sonnet) is used.
+    const mi = process.argv.indexOf('--model');
+    installServerFetch({ model: process.env.EVAL_MODEL || (mi > 0 ? process.argv[mi + 1] : undefined) });
     const only = process.env.EVAL_ONLY;
     const list = process.argv.includes('--subset') ? SUBSET : PROMPTS;
     await runEval({ prompts: only ? list.filter((p) => p.slug === only) : list });

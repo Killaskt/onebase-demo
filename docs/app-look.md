@@ -75,9 +75,8 @@ coloured header), and Dark apps are dark in both modes.
 
 - **M4b:** Advanced colours by role (background, surface, accent, text) with contrast enforced. The hook is marked
   `// M4b: role overrides` in `lookSheet()`.
-- **M5:** the agent picks a look at build time and handles look edits. The builder prompt changes, so new prompt
-  hashes must be added to the server allowlist before merge.
+- **M5: done** (PR #27, merged on main as part of 0.10.0): the agent picks a look at build time and handles look edits.
 - **M6:** screenshot tests and docs.
-- **Released in 0.10.0** (M1–M4). M5 and M6 follow in a later release.
+- **Released in 0.10.0** (M1–M5). M4b and M6 are parked (see the watch item).
 - **Ongoing watch item:** check that apps feel different enough without a colour setting per element. If people ask
   for more control, add a role or a choice, never per-element colour.

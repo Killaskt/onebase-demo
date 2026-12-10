@@ -6,6 +6,9 @@
 //                     candidate whose stops reach 3:1 against the app's backgrounds and whose icon (white or dark)
 //                     reaches 3:1 on both stops; ties go to the hue nearest the complement. If none qualifies, the most
 //                     vivid fill at the complement is kept and the lip carries the 3:1 edge (as on Home's amber).
+//                     Complements in the yellow-green band (purple and violet apps) also try +40/50/60 degrees and
+//                     prefer rich greens to olive or lime; in dark mode no stop is lighter than L 0.80 (never neon).
+//   The icon is white whenever white reaches 3:1 on both stops, otherwise the dark ink.
 //   Grey or near-colourless accents fall back to amber. Results are memoised per input.
 // The drawer seam (styles.css, .edge-seam) reads the same variables, so it always matches the button.
 import { lookTokens, normalizeLook, oklch, contrast } from './look.js';
@@ -66,27 +69,37 @@ export const FAB_L_STEPS = Object.freeze({
   dark: Object.freeze([0.62, 0.66, 0.7, 0.74, 0.78, 0.82]),
 });
 export const FAB_CANDIDATES = FAB_HUE_OFFSETS.length * FAB_L_STEPS.light.length; // 42, the same for every call
+// The yellow-green band: complements here (purple and violet apps) turn olive when dark enough for a pale page and lime
+// when light enough for a dark one. Their window also reaches toward green and teal, and they prefer RICH hues.
+export const FAB_BAND = Object.freeze([90, 145]); // complement OKLCH hue, inclusive ("roughly 95-140", with a little margin)
+export const FAB_BAND_EXTRA = Object.freeze([40, 50, 60]);
+export const FAB_BAND_CANDIDATES = (FAB_HUE_OFFSETS.length + FAB_BAND_EXTRA.length) * FAB_L_STEPS.light.length; // 60
+const RICH = [150, 200]; // greens, emeralds and teals: stay rich when dark, soft (mint, emerald) when light
+export const FAB_DARK_L_CAP = 0.8; // dark mode: no stop lighter than this (with C_MAX, nothing glows neon)
 const LIP_STEPS = Object.freeze([0.17, 0.25, 0.33, 0.41]); // how far the lip sits under the fill, tried in order
 const C_MAX = 0.2; // vivid, not neon
 const STOP_LIFT = 0.06;
 const TIE = 0.002; // chroma within this counts as a tie; the hue nearer the complement wins
 
 const chroma = (hex) => hexToOklch(hex)[1];
-let work = 0; // candidates scored by the last uncached call (for tests: always FAB_CANDIDATES)
+let work = 0; // candidates scored by the last uncached call (for tests: FAB_CANDIDATES, or FAB_BAND_CANDIDATES in the band)
 export const fabSearchWork = () => work;
 
-function candidate(L, h, bg) {
+function candidate(L, h, bg, dark) {
   work++;
-  const a = oklch(Math.min(0.97, L + STOP_LIFT), C_MAX, h - 4);
+  const La = Math.min(0.97, L + STOP_LIFT);
+  const a = oklch(La, C_MAX, h - 4);
   const b = oklch(L, C_MAX, h + 4);
-  const white = minC(FAB_ICON_LIGHT, [a, b]);
-  const dark = minC(FAB_ICON_DARK, [a, b]);
+  const whiteC = minC(FAB_ICON_LIGHT, [a, b]);
+  const darkC = minC(FAB_ICON_DARK, [a, b]);
   return {
     L, h, a, b,
     vivid: Math.min(chroma(a), chroma(b)),
     fits: minC(a, bg) >= MIN_CONTRAST && minC(b, bg) >= MIN_CONTRAST,
-    iconOk: Math.max(white, dark) >= MIN_CONTRAST,
-    icon: white >= dark ? FAB_ICON_LIGHT : FAB_ICON_DARK,
+    capped: dark && La > FAB_DARK_L_CAP + 1e-9, // too light for a dark page: neon
+    iconOk: Math.max(whiteC, darkC) >= MIN_CONTRAST,
+    // White whenever it reads (3:1 on both stops); the dark ink only where white does not.
+    icon: whiteC >= MIN_CONTRAST ? FAB_ICON_LIGHT : FAB_ICON_DARK,
   };
 }
 
@@ -95,17 +108,26 @@ function search(ctx) {
   const [, , accentH] = hexToOklch(ctx.accent);
   const comp = (accentH + 180) % 360;
   const steps = FAB_L_STEPS[ctx.dark ? 'dark' : 'light'];
-  let best = null; // the most vivid candidate that meets both rules
+  const band = comp >= FAB_BAND[0] && comp <= FAB_BAND[1];
+  const offsets = band ? [...FAB_HUE_OFFSETS, ...FAB_BAND_EXTRA] : FAB_HUE_OFFSETS;
+  const better = (c, cur) => !cur || c.vivid > cur.vivid + TIE || (Math.abs(c.vivid - cur.vivid) <= TIE && c.off < cur.off);
+  let best = null; // the most vivid candidate that meets every rule
+  let bestRich = null; // the same, among rich greens and teals (band only)
   let atComp = null; // the most vivid candidate at the true complement whose icon reads (the fallback)
-  for (const off of FAB_HUE_OFFSETS) {
+  for (const off of offsets) {
     for (const L of steps) {
-      const c = candidate(L, (comp + off + 360) % 360, ctx.bg);
+      const h = (comp + off + 360) % 360;
+      const c = candidate(L, h, ctx.bg, ctx.dark);
       c.off = Math.abs(off);
+      if (c.capped) continue;
       if (off === 0 && c.iconOk && (!atComp || c.vivid > atComp.vivid)) atComp = c;
       if (!c.fits || !c.iconOk) continue;
-      if (!best || c.vivid > best.vivid + TIE || (Math.abs(c.vivid - best.vivid) <= TIE && c.off < best.off)) best = c;
+      if (better(c, best)) best = c;
+      if (band && h >= RICH[0] && h <= RICH[1] && better(c, bestRich)) bestRich = c;
     }
   }
+  // Band: an olive or lime never wins while a rich green or teal passes.
+  if (bestRich) best = bestRich;
   const pick = best || atComp;
   if (!pick) return null;
   // The lip: normally 0.17 under the fill. When no fill reaches 3:1 on the background (the fallback), the lip and edge

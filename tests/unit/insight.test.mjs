@@ -293,15 +293,18 @@ describe('consent card and wiring', () => {
     assert.match(pv.lines[0], /no rows/);
     assert.match(previewCompare({ ...plan(), x: 1 }, ifaces()).error, /Unknown key/);
   });
-  test('onebase__compare is an own-key tool: offered by the own-key chat, never by free chat; the system prompt is untouched', () => {
+  test('onebase__compare is offered by the own-key chat in full and by the free chat as a flattened copy the free server accepts', () => {
     const t = builtinTools(['isleep', 'igym']).find((x) => x.name === 'onebase__compare');
     assert.ok(t);
     assert.deepEqual(t.input_schema.properties.a.properties.interface.enum, ['isleep', 'igym']);
     assert.equal(t.input_schema.additionalProperties, false);
     assert.deepEqual(t.input_schema.properties.bucket.enum, ['day', 'week', 'month']);
     assert.ok(t.description.length < 500);
-    assert.ok(!freeBuiltinTools(['isleep']).some((x) => /compare/.test(x.name)));
-    assert.ok(!FREE_OPS.includes('compare'));
+    const free = freeBuiltinTools(['isleep']).find((x) => x.name === 'onebase__compare');
+    assert.ok(free);
+    assert.equal(free.op, 'compare');
+    assert.ok(free.description.length <= 240);
+    assert.ok(!FREE_OPS.includes('compare')); // FREE_OPS is the list of interface tool ops; compare is a built-in
     assert.ok(!/compare/i.test(CHAT_SYSTEM));
   });
   test('sw.js precaches js/insight.js', () => {

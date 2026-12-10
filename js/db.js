@@ -465,6 +465,18 @@ export function createTable(name, cols) {
   return run(`CREATE TABLE ${qi(name)} (id INTEGER PRIMARY KEY AUTOINCREMENT, ${defs})`);
 }
 
+// Preview tables (_ob_pv_*): empty stand-ins so a draft app can be drawn before it is saved. Hidden like every _ob_ table,
+// dropped when the preview closes and on every start. They never hold or touch the person's data.
+export function createPreviewTable(name, cols) {
+  if (!/^_ob_pv_\d+$/.test(name)) throw new Error('Not a preview table name');
+  return createTable(name, cols);
+}
+export function dropPreviewTables() {
+  const names = query("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '\\_ob\\_pv\\_%' ESCAPE '\\'").map((r) => r.name);
+  if (!names.length) return Promise.resolve(true);
+  return batch((exec) => { for (const n of names) exec(`DROP TABLE ${qi(n)}`); });
+}
+
 // Add columns to an existing table. Existing rows keep their data; the new columns start empty.
 // Never drops or rewrites anything. The statements run before this returns; the promise is the save.
 export function addColumns(table, cols) {

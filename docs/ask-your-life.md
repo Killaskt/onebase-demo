@@ -31,23 +31,23 @@ The model receives only the plan's echo, the statistics and at most 30 bucket pa
 - Both apps need a date column bound to a real table. Interfaces whose tools are off, and tables in `CONNECTOR_TABLES`, are not comparable.
 - Seed data: Bowling and Expenses overlap in dates but only for about three weeks, so the default seed is unchanged. Tests build their own fixtures.
 
-## Free chat: not enabled
+## Free chat: built on branch claude/unified-agent, not deployed
 
-The free server path (`js/free-chat.js` and `supabase/functions/ai`, `_shared/chat.js`) validates more than the system prompt:
+Free chat offers `onebase__compare` through a flattened definition (`freeCompareTool()` in `js/free-chat.js`) with op `compare`. The server (`supabase/functions/_shared/chat.js`) allows the `compare` op only under the name `onebase__compare`, and a `compare` result must be exactly the aggregate shape `runCompare` in `js/insight.js` returns: the echo of the plan, the statistics, at most 6 short caveats and at most 30 bucket pairs, numbers and fixed words only, in at most 4000 characters (`fitCompareForFree` drops the oldest pairs to fit). Anything extra is refused as rows.
 
-- Every tool must carry an `op` in `FREE_OPS` (`aggregate`, `navigate`); anything else is refused with `tool_not_allowed`.
-- Every tool result must match a per-op shape in `RESULT_SHAPES` (an aggregate is `{value, table}` only) and be under 4000 characters; anything else is refused as rows.
-- The system prompt hash allowlist (`ops_config.allowed_prompt_hashes`) only matters if `FREE_CHAT_SYSTEM` changes. It would not need to: the tool's description carries the instructions.
-
-So allowing compare in free chat needs a **server deploy** (no prompt hash change): a new op (for example `compare`) in `FREE_OPS`, a `compare` entry in `RESULT_SHAPES` that checks the output shape and size, matching server unit tests, and `freeBuiltinTools` offering the tool with that op. Until then it is own-key only; free chat refuses it and shows the own-key note.
+- The definition is flat for `checkTools`: no schema descriptions, no type arrays, lag as an integer 0 to 1, schema JSON under 2048 characters (939 now), description at most 240 characters (203 now).
+- The same change adds the hand-off ops `build` and `edit` (tools `onebase__build_interface` and `onebase__edit_interface`); their result is `{status: 'handed_off' | 'asked_person'}` and nothing else. Rows stay off on the free tier.
+- The summary gains a boolean `onScreen` so the model knows which app the person is using.
+- `FREE_CHAT_SYSTEM` changed, so its new SHA-256 (`node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --chat`) must be added to `ops_config.allowed_prompt_hashes`. Deploy needs: redeploy the `ai` edge function with the new `_shared/chat.js`, and add the hash. The old hash can stay for old clients. Not done yet (needs Shaz's approval).
+- Eval: `tests/eval/compare-quality.mjs` now sends the real free definition (no test-only workaround).
 
 ## Prompt hash
 
-`CHAT_SYSTEM` and `FREE_CHAT_SYSTEM` are unchanged, so no hash changes. The tool is described in its own definition.
+`CHAT_SYSTEM` gained one sentence about `[on screen]`, and `FREE_CHAT_SYSTEM` changed (hand-off and compare lines), so the free hash changes: see above. The own-key chat is not hash-checked.
 
 ## Does a real model plan it right? (opt-in eval)
 
-`EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/compare-quality.mjs` (add `--hints` to try the experimental description, `--only 4,5` for some questions, `--dry` to check the request and fixtures offline). It sends 12 questions through the free server as device `eval-compare-quality` and reads only the first reply (planning step, no tool_result is ever sent). Test-only workarounds: compare is declared with `op: 'aggregate'` so the server forwards it, and the definition is cut down to what `checkTools` accepts (description 240 characters, no schema descriptions, no type array, lag as min/max). Each plan is validated and run on synthetic data with planted relationships. About 4 cents a run; skipped in CI and without `EVAL_SERVER`.
+`EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/compare-quality.mjs` (add `--hints` to try the experimental description, `--only 4,5` for some questions, `--dry` to check the request and fixtures offline). It sends 12 questions through the free server as device `eval-compare-quality` and reads only the first reply (planning step, no tool_result is ever sent). It sends the real free definition (`freeCompareTool()`). Each plan is validated and run on synthetic data with planted relationships. About 4 cents a run; skipped in CI and without `EVAL_SERVER`.
 
 ## Tests
 

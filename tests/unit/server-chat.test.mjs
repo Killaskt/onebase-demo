@@ -189,7 +189,7 @@ describe('rows are refused (D1)', () => {
 
 describe('write tools are refused (D8)', () => {
   test('a tool definition with any op but the summary ops', async () => {
-    assert.deepEqual(FREE_OPS, ['aggregate', 'navigate', 'list_tools', 'needs_own_key']);
+    assert.deepEqual(FREE_OPS, ['aggregate', 'navigate', 'list_tools', 'needs_own_key', 'build', 'edit', 'compare']);
     for (const op of ['insert', 'update', 'delete', 'query', undefined, 'write']) {
       const t = tools(); t.push({ name: 'igym__add_set', op, description: 'Add a set', input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false } });
       const res = await call(body({ tools: t }));
@@ -354,5 +354,75 @@ describe('migration and function wiring', () => {
   test('index.ts sends p_chat only when non-zero, so builds work before the migration', () => {
     const ts = readFileSync(new URL('../../supabase/functions/ai/index.ts', import.meta.url), 'utf8');
     assert.match(ts, /\.\.\.\(a\.chat \? \{ p_chat: a\.chat \} : \{\}\)/);
+  });
+});
+
+// ---------- 0.12: hand-off ops and compare on the free tier ----------
+import { checkTools, checkToolResult, checkSummary, HANDOFF_STATUS } from '../../supabase/functions/_shared/chat.js';
+import { freeBuiltinTools, freeCompareTool, fitCompareForFree, freeSummary, COMPARE_DESCRIPTION } from '../../js/free-chat.js';
+
+const aSide = { interface: 'a1', slot: 'nights', date: 'day', value: 'hours', agg: 'avg' };
+const bSide = { interface: 'b1', slot: 'sessions', date: 'at', value: 'volume', agg: 'sum' };
+const compareOut = (n = 3) => ({
+  ok: true, a: aSide, b: bSide, bucket: 'day', lag: 0, window: { from: '2026-11-01', to_before: '2026-12-01' }, pairs: n, r: 0.62, strength: 'strong', direction: 'positive',
+  b_mean_when_a_high: 120.5, b_mean_when_a_low: 80, caveats: ['Few days of data.'],
+  series: Array.from({ length: n }, (_, i) => ({ bucket: `2026-11-${String(i % 28 + 1).padStart(2, '0')}`, a: 7.5, b: 800.25 })),
+});
+const refused = (fn) => assert.throws(fn, (e) => ['rows_not_allowed', 'bad_request', 'tool_not_allowed'].includes(e.code));
+
+describe('hand-off and compare ops (free tier)', () => {
+  test('the free built-in tools pass the server tool check, compare description is short', () => {
+    const tools = freeBuiltinTools(['a1', 'b1']);
+    assert.deepEqual(checkTools(tools).map((t) => t.op).sort(), ['build', 'compare', 'edit', 'list_tools', 'needs_own_key']);
+    assert.ok(COMPARE_DESCRIPTION.length <= 240);
+    assert.ok(JSON.stringify(freeCompareTool().input_schema).length <= 2048);
+  });
+  test('hand-off and compare ops are allowed only under their own built-in names', () => {
+    const t = (name, op) => [{ name, description: 'x', input_schema: { type: 'object', properties: {} }, op }];
+    for (const [name, op] of [['onebase__build_interface', 'build'], ['onebase__edit_interface', 'edit'], ['onebase__compare', 'compare']]) assert.equal(checkTools(t(name, op)).length, 1);
+    refused(() => checkTools(t('sneaky', 'build')));
+    refused(() => checkTools(t('sneaky', 'compare')));
+    refused(() => checkTools(t('onebase__compare', 'aggregate')));
+    refused(() => checkTools(t('onebase__build_interface', 'edit')));
+  });
+  test('rows tools are still refused on the free tier', () => {
+    for (const op of ['rows', 'recent', 'add', 'update', 'delete', 'write']) refused(() => checkTools([{ name: 'x', description: 'x', input_schema: { type: 'object', properties: {} }, op }]));
+  });
+  test('hand-off results are a status word and nothing else', () => {
+    for (const status of HANDOFF_STATUS) { checkToolResult(JSON.stringify({ status }), 'build'); checkToolResult(JSON.stringify({ status }), 'edit'); }
+    refused(() => checkToolResult(JSON.stringify({ status: 'handed_off', request: 'secret' }), 'build'));
+    refused(() => checkToolResult(JSON.stringify({ status: 'rows: Alice' }), 'edit'));
+    refused(() => checkToolResult(JSON.stringify({}), 'build'));
+    refused(() => checkToolResult(JSON.stringify({ status: 'handed_off' }), 'aggregate'));
+  });
+  test('compare results: the exact aggregate shape, at the size cap, accepted; anything else refused', () => {
+    checkToolResult(JSON.stringify(compareOut(0)), 'compare');
+    const max = fitCompareForFree(compareOut(30));
+    assert.ok(JSON.stringify(max).length <= 4000);
+    checkToolResult(JSON.stringify(max), 'compare');
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(2), rows: [{ note: 'Alice' }] }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(2), caveats: ['line\nbreak'] }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(2), series: [{ bucket: '2026-11-01', a: 1, b: 2, note: 'x' }] }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(2), series: [{ bucket: 'Alice', a: 1, b: 2 }] }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(2), a: { ...aSide, value: 'Alice\nBob' } }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(2), r: 7 }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify({ ...compareOut(31), series: compareOut(31).series }), 'compare'));
+    refused(() => checkToolResult(JSON.stringify(compareOut(2)), 'build'));
+    refused(() => checkToolResult(JSON.stringify(compareOut(30)) + ' '.repeat(4000), 'compare'));
+  });
+  test('fitCompareForFree drops the oldest pairs to fit', () => {
+    const big = compareOut(30);
+    big.caveats = Array.from({ length: 6 }, () => 'c'.repeat(200));
+    const fit = fitCompareForFree(big, 2500);
+    assert.ok(JSON.stringify(fit).length <= 2500);
+    assert.ok(fit.series.length < 30);
+  });
+  test('the on-screen flag is a boolean in the summary and shows in the summary block', () => {
+    const s = freeSummary({ id: 'a1', name: 'A', tables: [], toolsOff: false }, [], { onScreen: true });
+    assert.equal(s.onScreen, true);
+    assert.equal(checkSummary([s])[0].onScreen, true);
+    assert.match(summaryBlock([s]), /\[on screen\]/);
+    assert.equal('onScreen' in freeSummary({ id: 'a1', name: 'A', tables: [], toolsOff: false }, []), false);
+    assert.equal(checkSummary([{ ...s, onScreen: 'yes' }])[0].onScreen, false); // anything but true reads as false
   });
 });

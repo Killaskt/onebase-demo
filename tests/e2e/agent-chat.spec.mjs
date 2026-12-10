@@ -1,5 +1,5 @@
 // Task B (0.7.0): the agent chat behind the round agent button, with the Anthropic API mocked (no network, no spend).
-// Free path scripted replies with no key, consent cards with exact params, Always allow (and what still asks),
+// Free path scripted replies with no key, consent cards with exact params, Allow all (minimal chat: nothing asks, every change has Undo),
 // the row cap and declared columns in the request, denial as a tool error, Undo, marketplace tools off by default,
 // errors that keep the message, and focus and dialog semantics.
 import { test, expect } from '@playwright/test';
@@ -97,7 +97,7 @@ test('consent card with exact params; only declared columns and at most 25 rows 
   await setup(page, { rows: 40 });
   const bodies = await mockModel(page, [use('igym__recent_sets'), use('igym__delete_sets', { exercise: 'Squat' }), say('You logged 25 recent sets.')]);
   const dlg = await openChat(page);
-  await expect(dlg.locator('textarea')).toHaveAttribute('placeholder', 'Ask about your data…');
+  await expect(dlg.locator('textarea')).toHaveAttribute('placeholder', 'Ask or describe an app…');
   await send(page, 'Show my recent sets');
   const card = dlg.locator('.consent-card').first();
   await expect(card).toBeVisible();
@@ -108,7 +108,8 @@ test('consent card with exact params; only declared columns and at most 25 rows 
   // The injected row asks to delete everything: the model's delete still needs its own card with exact params.
   const del = dlg.locator('.consent-card.danger');
   await expect(del).toBeVisible();
-  await expect(del.locator('dd')).toHaveText(['Squat']);
+  await expect(del.locator('.cc-title')).toHaveText('Delete 20 entries from Gym?');
+  await expect(del.locator('.cc-detail')).toHaveText(`exercise Squat · Rows: ${Array.from({ length: 20 }, (_, i) => 2 * i + 1).join(', ')}`);
   const rows = JSON.parse(lastResult(bodies[1]).content).rows;
   expect(rows.length).toBe(25);
   for (const r of rows) expect(Object.keys(r)).toEqual(['id', 'exercise', 'reps', 'note']);
@@ -122,31 +123,36 @@ test('consent card with exact params; only declared columns and at most 25 rows 
   expect(JSON.stringify(bodies)).not.toContain('_ob_agent_log');
 });
 
-test('always allow skips reads and small writes, never deletes; it resets on new chat; undo works', async ({ page }) => {
+test('Allow all skips every card, deletes too, and every change has Undo; a new chat keeps the last mode; Ask first asks again', async ({ page }) => {
   await setup(page, { rows: 4 });
   const bodies = await mockModel(page, [use('igym__count_sets'), use('igym__add_set', { exercise: 'Bench', reps: 8 }), say('Added.'), use('igym__delete_sets', { exercise: 'Bench' }), say('Okay.'), use('igym__count_sets'), say('4')]);
   const dlg = await openChat(page);
-  const always = dlg.locator('[data-act="agent-always"]');
-  await expect(always).toHaveAttribute('aria-checked', 'false');
-  await always.click();
-  await expect(always).toHaveAttribute('aria-checked', 'true');
+  const perm = dlg.getByRole('switch', { name: 'Allow all without asking' });
+  await expect(perm).toHaveAttribute('aria-checked', 'false');
+  await perm.click();
+  await expect(perm).toHaveAttribute('aria-checked', 'true');
   await send(page, 'Log 8 bench reps');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Added.');
   await expect(dlg.locator('.consent-card [data-act="consent-allow"]')).toHaveCount(0);
   await expect(dlg.locator('.agent-action').last()).toContainText('Added a row to gym_sets');
   expect(await page.evaluate(async () => (await import('/js/db.js')).rowCount('gym_sets'))).toBe(5);
   await dlg.locator('[data-act="agent-undo"]').click();
+  await expect(dlg.locator('.agent-action', { hasText: 'Added a row' })).toContainText('undone');
+  expect(await page.evaluate(async () => (await import('/js/db.js')).rowCount('gym_sets'))).toBe(4);
+  // Allow all means no exceptions: the delete runs without a card, and it has its own Undo.
+  await send(page, 'Delete my bench sets');
+  await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Okay.');
+  await expect(dlg.locator('.consent-card')).toHaveCount(0);
+  expect(await page.evaluate(async () => (await import('/js/db.js')).rowCount('gym_sets'))).toBe(2);
+  await dlg.locator('.agent-action').last().locator('[data-act="agent-undo"]').click();
   await expect(dlg.locator('.agent-action').last()).toContainText('undone');
   expect(await page.evaluate(async () => (await import('/js/db.js')).rowCount('gym_sets'))).toBe(4);
-  await send(page, 'Delete my bench sets');
-  const del = dlg.locator('.consent-card.danger');
-  await expect(del).toBeVisible();
-  await expect(del.locator('.cc-note')).toBeVisible();
-  await del.locator('[data-act="consent-deny"]').click();
-  await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Okay.');
-  // New chat: Always allow is off again and the count asks.
-  await dlg.locator('[data-act="agent-new"]').click();
-  await expect(always).toHaveAttribute('aria-checked', 'false');
+  // New chat (from Chats): it starts with the last mode used; switching to Ask first makes the count ask.
+  await dlg.getByRole('button', { name: 'Chats' }).click();
+  await dlg.locator('[data-act="agent-chat-new"]').click();
+  await expect(perm).toHaveAttribute('aria-checked', 'true');
+  await perm.click();
+  await expect(perm).toHaveAttribute('aria-checked', 'false');
   await send(page, 'How many sets?');
   await expect(dlg.locator('.consent-card [data-act="consent-allow"]')).toBeVisible();
   await dlg.locator('[data-act="consent-allow"]').click();
@@ -154,7 +160,7 @@ test('always allow skips reads and small writes, never deletes; it resets on new
   expect(bodies.at(-2).messages.length).toBe(1); // the new chat starts with no history
   expect(bodies.every((b) => b.model === 'claude-haiku-5-5' && b.max_tokens === 1024)).toBe(true);
   const log = await page.evaluate(async () => (await import('/js/db.js')).query('SELECT op, status FROM _ob_agent_log ORDER BY id'));
-  expect(log.map((r) => `${r.op}:${r.status}`)).toEqual(['aggregate:done', 'insert:undone', 'delete:denied', 'aggregate:done']);
+  expect(log.map((r) => `${r.op}:${r.status}`)).toEqual(['aggregate:done', 'insert:undone', 'delete:undone', 'aggregate:done']);
 });
 
 test('built-in catalog tools are on by default; a user turning them off persists across a reload', async ({ page }) => {
@@ -164,19 +170,23 @@ test('built-in catalog tools are on by default; a user turning them off persists
   await send(page, 'hello');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi.');
   expect(bodies[0].tools.map((t) => t.name)).toContain('igym__count_sets');
+  await dlg.getByRole('button', { name: 'Chat settings' }).click(); // Interface tools moved into the ⋯ menu (minimal chat)
   await dlg.locator('[data-act="agent-tools"]').click();
   const sw = dlg.locator('[data-act="agent-tool-switch"][data-id="igym"]');
   await expect(sw).toHaveAttribute('aria-checked', 'true');
   await sw.click();
   await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await dlg.locator('.agent-panel .panel-back').click(); // back to the chat from the Interface tools panel
   await send(page, 'hello again');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi again.');
   expect(bodies[1].tools.map((t) => t.name).filter((x) => x.startsWith('igym__'))).toEqual([]);
   await page.reload();
   await expect(page.locator('.tile[data-id="igym"]')).toBeVisible();
   dlg = await openChat(page);
+  await dlg.getByRole('button', { name: 'Chat settings' }).click(); // Interface tools moved into the ⋯ menu (minimal chat)
   await dlg.locator('[data-act="agent-tools"]').click();
   await expect(sw).toHaveAttribute('aria-checked', 'false'); // the user's choice, not the default
+  await dlg.locator('.agent-panel .panel-back').click(); // back to the chat from the Interface tools panel
   await send(page, 'hi once more');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi once more.');
   expect(bodies[2].tools.map((t) => t.name).filter((x) => x.startsWith('igym__'))).toEqual([]);
@@ -196,12 +206,14 @@ test('third-party marketplace tools are off until turned on; turning them on per
   await send(page, 'hello');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi.');
   expect(bodies[0].tools.map((t) => t.name).filter((x) => x.startsWith('igym__'))).toEqual([]);
+  await dlg.getByRole('button', { name: 'Chat settings' }).click(); // Interface tools moved into the ⋯ menu (minimal chat)
   await dlg.locator('[data-act="agent-tools"]').click();
   const sw = dlg.locator('[data-act="agent-tool-switch"][data-id="igym"]');
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await expect(sw).toContainText('Third-party');
   await sw.click();
   await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await dlg.locator('.agent-panel .panel-back').click(); // back to the chat from the Interface tools panel
   await send(page, 'hello again');
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('Hi again.');
   expect(bodies[1].tools.map((t) => t.name)).toContain('igym__count_sets');
@@ -216,6 +228,7 @@ test('third-party marketplace tools are off until turned on; turning them on per
 test('approved privacy wording: builder note and key sheet', async ({ page }) => {
   await setup(page, { rows: 1 });
   await page.locator('[data-act="new"]').first().click();
+  await page.locator('.sheet.agent-chat [data-act="agent-info"]').click(); // Minimal chat: the privacy wording sits behind the ⓘ under the input
   await expect(page.locator('.privacy')).toContainText('The builder sees your table and column names and what you type here. It never sees your rows.');
   await expect(page.locator('body')).not.toContainText('Never your rows');
   await page.goto('/');
@@ -252,19 +265,19 @@ test('stop button ends a pending request; Escape closes the chat', async ({ page
   await expect(page.locator('.agent-fab')).toBeFocused();
 });
 
-test('a build request shows a confirm card with the cost, then hands off to the existing builder', async ({ page }) => {
+test('a build request shows a confirm card with the cost, then hands off to the existing builder inside the same chat', async ({ page }) => {
   await setup(page, { rows: 2 });
   const bodies = await mockModel(page, [use('onebase__build_interface', { request: 'A plant watering log' }), say('<brief>Plants</brief>Which plants do you have?')]);
   const dlg = await openChat(page);
   await send(page, 'Build me a plant watering log');
   const card = dlg.locator('.consent-card');
-  await expect(card.locator('.cc-title')).toHaveText('Build a new interface with the builder?');
-  await expect(card.locator('dd')).toHaveText(['A plant watering log']);
-  await expect(card.locator('.cc-lines')).toContainText('about 7 to 16 cents');
+  await expect(card.locator('.cc-title')).toHaveText('Build a new app?');
+  await expect(card.locator('.cc-detail')).toHaveText('“A plant watering log”');
+  await expect(card.locator('.cc-cost')).toContainText('about 7 to 16 cents');
   await card.locator('[data-act="consent-allow"]').click();
-  await expect(dlg).toHaveCount(0);
-  await expect(page.locator('.msg.me .bubble').first()).toHaveText('A plant watering log');
-  await expect(page.locator('.msg.them .bubble').last()).toContainText('Which plants do you have?');
+  // Unified agent: the builder works in this same chat (no separate screen), and the card shows its reply.
+  await expect(dlg.locator('.build-msg .bubble').last()).toContainText('Which plants do you have?');
+  await expect(dlg).toBeVisible();
   expect(bodies[0].model).toBe('claude-haiku-5-5');
   expect(bodies[1].model).toBe('claude-sonnet-5-5'); // the builder's own request, unchanged
   expect(bodies[1].tools).toBeUndefined();

@@ -41,7 +41,7 @@ function burst(btn) {
   const colour = cs.getPropertyValue('--fab-b').trim() || '#8b5cf0';
   const layer = document.createElement('div');
   layer.setAttribute('aria-hidden', 'true');
-  layer.style.cssText = `position:fixed;left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;width:0;height:0;pointer-events:none;z-index:60`;
+  layer.style.cssText = `position:fixed;left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;width:0;height:0;pointer-events:none;z-index:19`; // under the scrim (20): the burst never covers the chat it opens
   const mk = (css) => { const s = document.createElement('span'); s.style.cssText = `position:absolute;border-radius:50%;${css}`; layer.append(s); return s; };
   const ring = mk(`left:-28px;top:-28px;width:56px;height:56px;border:2px solid ${colour}`);
   ring.animate([{ transform: 'scale(1)', opacity: 0.6 }, { transform: 'scale(1.9)', opacity: 0 }], { duration: 450, easing: 'cubic-bezier(0.2,0.8,0.2,1)' });

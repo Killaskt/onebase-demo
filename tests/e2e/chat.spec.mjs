@@ -1,4 +1,4 @@
-// The two chat surfaces (New interface screen and the agent sheet): textarea composer, clear,
+// The one chat sheet (opened by the New interface tile, Edit with agent and the agent button): textarea composer, clear,
 // copy, draft survival across renders, scripted sessions, and keeping the box above the keyboard.
 // Desktop Chromium with a fine pointer: Enter sends, Shift+Enter is a newline.
 import { test, expect } from '@playwright/test';
@@ -48,16 +48,14 @@ test('new interface chat: multi-line, clear, send, copy, draft survives a render
   await expect(msg).toBeFocused();
   await expect(send).toBeDisabled();
 
-  // Draft survives a re-render (open and close the API key sheet).
+  // Draft survives a re-render (the app re-renders when the connection drops).
   await msg.fill('half written thought');
-  await page.locator('[data-act="key"]').first().click();
-  await expect(page.locator('.sheet')).toBeVisible();
-  await page.locator('.scrim').click({ position: { x: 200, y: 100 } });
-  await expect(page.locator('.sheet')).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await expect(page.locator('.sheet.agent-chat')).toBeVisible();
   await expect(msg).toHaveValue('half written thought');
   await expect(page.getByRole('button', { name: 'Clear message' })).toBeVisible();
 
-  await aboveKeyboard(page, '.screen', 300);
+  await aboveKeyboard(page, '.sheet.agent-chat', 300);
 
   // Enter sends; the scripted agent answers.
   await msg.fill(PROMPT);
@@ -69,11 +67,13 @@ test('new interface chat: multi-line, clear, send, copy, draft survives a render
   const replyText = await reply.innerText();
 
   // Copy puts the full message on the clipboard and shows the toast.
+  await page.locator('.msg.them').last().hover(); // Minimal chat: message actions show on hover (pointer), long-press or focus
   await page.locator('.msg.them').last().getByRole('button', { name: 'Copy message' }).click();
   await expect(page.locator('.toast')).toHaveText('Copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(replyText.trim());
 
   // Edit puts the last user message back in the composer without deleting history.
+  await page.locator('.msg.me').last().hover();
   await page.getByRole('button', { name: 'Edit message' }).click();
   await expect(msg).toHaveValue(PROMPT);
   await expect(page.locator('.msg.me')).toHaveCount(1);
@@ -99,14 +99,14 @@ test('agent sheet in an installed interface: textarea, scripted edit applies, ke
   await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
-  const sheet = page.locator('.sheet.tall');
+  const sheet = page.locator('.sheet.agent-chat');
   const msg = sheet.locator(MSG);
   await expect(msg).toHaveJSProperty('tagName', 'TEXTAREA');
 
-  await aboveKeyboard(page, '.sheet.tall', 300);
+  await aboveKeyboard(page, '.sheet.agent-chat', 300);
   // The header stays inside the window with the keyboard up.
   await page.evaluate(() => { window.__obKeyboardSim = true; document.documentElement.style.setProperty('--kb', '300px'); });
-  expect((await sheet.locator('.version-bar').boundingBox()).y).toBeGreaterThanOrEqual(0);
+  expect((await sheet.locator('.agent-chat-head').boundingBox()).y).toBeGreaterThanOrEqual(0);
   await page.evaluate(() => { window.__obKeyboardSim = null; document.documentElement.style.removeProperty('--kb'); });
 
   const chip = sheet.locator('.chip').first();
@@ -120,7 +120,9 @@ test('agent sheet in an installed interface: textarea, scripted edit applies, ke
   await msg.fill('hello there');
   await msg.press('Enter');
   await expect(sheet.locator('.msg.me .bubble').last()).toHaveText('hello there');
-  await expect(sheet.locator('.msg.them').last().getByRole('button', { name: 'Copy message' })).toBeVisible({ timeout: 15_000 });
+  await expect(sheet.locator('.msg.them').last().getByRole('button', { name: 'Copy message' })).toBeAttached({ timeout: 15_000 });
+  await sheet.locator('.msg.them').last().hover(); // shown on hover (minimal chat)
+  await expect(sheet.locator('.msg.them').last().getByRole('button', { name: 'Copy message' })).toBeVisible();
 });
 
 test('starter ideas: cards on an empty New interface chat, a tap sends the scripted prompt, they vanish', async ({ page }) => {
@@ -161,17 +163,18 @@ test('a scripted edit shows the what-changed card and its Undo restores the prev
   await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
-  const sheet = page.locator('.sheet.tall');
-  const before = (await sheet.locator('.version-bar .v-text').innerText()).trim();
+  const sheet = page.locator('.sheet.agent-chat');
+  const versionCount = () => page.evaluate(async () => { const db = await import('/js/db.js'); return db.query('SELECT COUNT(*) AS n FROM _ob_versions WHERE iface = (SELECT id FROM _ob_interfaces WHERE json_extract(spec, \'$.name\') = \'Bowling Scorer\')')[0].n; });
+  const before = await versionCount();
   await sheet.locator('.chip', { hasText: 'Add a chart by' }).click();
   const card = sheet.locator('.changes');
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card).toContainText('What changed');
   await expect(card.locator('li').first()).toContainText('added a chart');
-  await expect(sheet.locator('.version-bar .v-text')).not.toHaveText(before);
+  expect(await versionCount()).toBe(before + 1);
   await card.getByRole('button', { name: 'Undo' }).click();
   await expect(sheet.locator('.msg.them .bubble').last()).toContainText('Undid');
-  await expect(sheet.locator('.version-bar .v-text')).toHaveText(before);
+  expect(await versionCount()).toBe(before);
   // The card is no longer the active one: it shows its version instead of Undo.
   await expect(card.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await expect(card).toContainText('Version 2');
@@ -194,12 +197,15 @@ test('a message with a brief shows the collapsed "How I thought about this" disc
   await page.locator('.tile[data-id]').first().click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
-  const plan = page.locator('.sheet.tall details.plan');
-  await expect(plan.locator('summary')).toHaveText('How I thought about this');
+  // Minimal chat: the thinking sits inside the collapsed summary line above the reply.
+  const plan = page.locator('.sheet.agent-chat details.turn-sum').last();
   await expect(plan).not.toHaveAttribute('open', '');
+  await expect(plan.locator('.plan-h')).toBeHidden();
   await plan.locator('summary').click();
+  await expect(plan.locator('.plan-h')).toHaveText('How I thought about this');
   await expect(plan.locator('.plan-body')).toContainText('For someone who bowls weekly.');
   await expect(plan.locator('.plan-body')).toContainText('<b>not html</b> & more');
-  await expect(page.locator('.sheet.tall .next-chips .chip')).toHaveCount(2);
-  await expect(page.locator('.sheet.tall .msg.them .bubble').last()).not.toContainText('brief');
+  // Its next-step suggestions are the chips above the input.
+  await expect(page.locator('.sheet.agent-chat .chips .chip[data-next]')).toHaveText(['Add a chart of scores', 'Show my best game']);
+  await expect(page.locator('.sheet.agent-chat .msg.them .bubble').last()).not.toContainText('brief');
 });

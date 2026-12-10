@@ -64,8 +64,9 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-10)
 
-- **0.11.1 (in review, PR from `claude/eager-mendel-xc3ns6`):** nav polish: a stronger edge and shadow on the floating nav; the agent button is a violet gradient with idle particles, a springy press with a burst, and best-effort haptics (docs/nav-polish.md, js/agent-fab.js).
-- **Live on main: 0.11.0.**
+- **0.12.0 (merging; the `ai` server was redeployed (v8) and the new chat prompt hash added on 2026-12-10):** one agent, aware of where you are (docs/unified-agent.md). The agent button, the New interface tile and Edit with agent open the same chat sheet; builds show as a build card (plan, progress, full-screen preview, what changed with Undo, model note); an unsaved draft is pinned with Save and Discard and survives reload; free chat gains build/edit hand-off and `onebase__compare` (server deployed 2026-12-10). `js/unified.js` holds the pure routing and draft logic. The chat itself is now minimal (docs/unified-agent.md, "Chat look"): location pill, Chats list, inline permission cards with Ask first / Allow all, one summary line per turn, suggestion chips above the box, and the sheet grows out of the agent button. A fresh Home chat also shows the app idea cards (a tap starts a build).
+- **Live on main: 0.11.1.**
+  - **0.11.1:** nav polish: a stronger edge and shadow on the floating nav; the agent button is a violet gradient with idle particles, a springy press with a burst, and best-effort haptics (docs/nav-polish.md, js/agent-fab.js).
   - **0.11.0:** free edits start on Haiku with a one-time Sonnet retry when a guard flags the result (the model picker and the "what changed" card say which model ran); "Ask your life" (`onebase__compare`, own-key chat only for now, docs/ask-your-life.md); opt-in evals for edit models and compare planning; the free server uses prompt caching (`ai` v7).
   - **0.10.0:** App look (S2 M1–M5): `spec.look`, layout B, Home as Modules tiles, the App look sheet, and the agent picks the look (M5, #27).
   - **0.9.0:** import phase 2: photo import, Android share target, a cost check for imports over 2¢, and an import quality harness.
@@ -78,7 +79,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 - **Story S2, App look:** M1–M5 shipped in 0.10.0.
   - Parked: M4b (role colours, only if the watch item shows a need) and M6 (screenshot comparison, once the design settles).
   - See docs/app-look.md.
-- **Next:** one agent, aware of where you are (docs/unified-agent.md), built on `claude/unified-agent`, next PR after 0.11.1. Then the My Data → "My Base" redesign (design in review).
+- **Next (order set by Shaz 2026-12-10):** agent button PR (opposite of the app's colour, amber on Home; energy beam ring; drawer light seam B); then "My Base" (the My Data redesign, design approved); then swipe gestures. Later: builder grid/matrix (open question). An Expo trial is ticketed (Notion Story; web PWA and the Expo app supported side by side for about 3 months past MVP), not started. The name "Agent" stays for now.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there.
 
@@ -118,8 +119,8 @@ In Sports Stats, "Edit ranking rule" changes the sort (highest, lowest, most rec
 
 ### Agent sessions
 
-- "New interface" opens a chat; the agent returns a spec, the user binds data, and it appears on Home.
-- Every interface has a session where the user can ask what it does or request changes. Changes apply live.
+- "New interface" opens the one agent chat in build mode (starter ideas); the build card shows the plan, progress and a full-screen preview; Save binds data and the app appears on Home. An unsaved draft stays pinned at the top of the chat. A second build request asks: save first or replace.
+- Every interface has the same chat, scoped to it (Edit with agent) or reached from the agent button, which on Home builds a new app and inside an app edits that app; questions are answered by chat. Changes apply live.
 - If a change needs more access (for example read to write), the binding sheet reopens for approval.
 - Every change is a version; history has one-tap undo and restore.
 - With your own Claude API key (stored only on the device, outside the database), it calls the model directly and you can pick the model. Without one, building and editing use the free server (capped): new apps are built with Sonnet, changes to an existing app use Haiku first and are redone once on Sonnet if the result fails a guard (see Model below). Chat is summary-only (Haiku). With the server off, it falls back to scripted sessions.
@@ -148,6 +149,7 @@ Long-press an interface or use its menu. The confirmation names the tables and r
 | `js/seed.js` | Seed data and the marketplace catalog |
 | `js/look.js` | App look: spec.look into readable colours (S2) |
 | `js/tools.js`, `js/chat.js`, `js/free-chat.js` | Agent chat tools, consent, the free summary chat |
+| `js/unified.js` | The one chat's pure logic: routing, hand-offs, pinned draft, save-or-replace |
 | `js/import*.js` | File, paste and photo import, mapping, undo |
 | `supabase/functions/ai/` | The free AI server (Deno edge function) |
 | `sw.js`, `manifest.webmanifest` | Offline and home-screen install |

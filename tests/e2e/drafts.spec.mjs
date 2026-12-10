@@ -1,4 +1,5 @@
-// Saved New interface chats: leaving, reloading and reopening lose nothing (scripted agent, no key).
+// Saved New interface chats (the build chat opened by the New interface tile): leaving, reloading and reopening lose nothing
+// (scripted agent, no key). The unsaved draft is pinned at the top of the chat with Save and Discard.
 import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -23,12 +24,13 @@ test('a chat survives leaving, install, reload and delete', async ({ page }) => 
 
   // An empty chat leaves nothing behind.
   await page.locator('.tile[data-act="new"]').click();
-  await page.locator('[data-act="back"]').click();
+  await page.locator('.sheet.agent-chat [data-act="close-sheet"]').click();
   await expect(page.locator('.recent')).toHaveCount(0);
 
   await startChat(page);
   await expect(page.locator('.draft .item-title')).toHaveText('Alley Leaderboard', { timeout: 15_000 });
-  await page.locator('[data-act="back"]').click();
+  await expect(page.locator('.pin-draft')).toContainText('Alley Leaderboard'); // pinned at the top while unsaved
+  await page.locator('.sheet.agent-chat [data-act="close-sheet"]').click();
 
   const recent = page.locator('.recent');
   await expect(recent.locator('.row.item .item-title').first()).toHaveText('Alley Leaderboard');
@@ -38,16 +40,16 @@ test('a chat survives leaving, install, reload and delete', async ({ page }) => 
   // Reopen: messages and the install button are back.
   await recent.locator('[data-act="draft-open"]').first().click();
   await expect(page.locator('.msg.me .bubble').last()).toHaveText(PROMPT);
-  await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible();
+  await expect(page.locator('.pin-draft [data-act="draft-bind"]')).toBeVisible();
   await expect(page.locator(MSG)).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/dr-chat.png` });
 
   // Reload inside the chat: it is restored.
   await page.reload();
   await expect(page.locator('.msg.me .bubble').last()).toHaveText(PROMPT);
-  await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible();
+  await expect(page.locator('.pin-draft [data-act="draft-bind"]')).toBeVisible();
 
-  // Install from the draft; it opens, and the chat keeps an installed mark.
+  // Install from the draft (Save on the pinned bar); it opens, and the chat keeps an installed mark.
   await page.locator('[data-act="draft-bind"]').click();
   await page.locator('[data-act="bind-allow"]').click();
   await expect(page.getByText('Alley Leaderboard installed')).toBeVisible();
@@ -56,9 +58,10 @@ test('a chat survives leaving, install, reload and delete', async ({ page }) => 
   await page.reload();
   await expect(page.locator('.recent .item-sub').first()).toContainText('Installed as Alley Leaderboard');
   await page.locator('.recent [data-act="draft-open"]').first().click();
-  await expect(page.locator('.draft [data-act="draft-bind"]')).toHaveCount(0);
-  await expect(page.locator('.draft [data-act="open"]')).toHaveText('Open Alley Leaderboard');
-  await page.locator('.draft [data-act="open"]').click();
+  await expect(page.locator('.pin-draft')).toHaveCount(0); // saved: nothing is pinned any more
+  await expect(page.locator('.draft [data-act="build-open"]')).toHaveText('Open ›'); // minimal chat, compact card: the name is the card title
+  await expect(page.locator('.draft [data-act="build-open"]')).toHaveAttribute('aria-label', 'Open Alley Leaderboard');
+  await page.locator('.draft [data-act="build-open"]').click();
   await expect(page.locator('.navbar, .iface-head, .iface-scroll').first()).toBeVisible();
   await expect(page.locator('.msg.me')).toHaveCount(0);
 
@@ -67,7 +70,7 @@ test('a chat survives leaving, install, reload and delete', async ({ page }) => 
   await page.reload();
   await startChat(page, 'Build me a workout tracker');
   await expect(page.locator('.draft')).toBeVisible({ timeout: 15_000 });
-  await page.locator('[data-act="back"]').click();
+  await page.locator('.sheet.agent-chat [data-act="close-sheet"]').click();
   await expect(page.locator('.recent .row.item')).toHaveCount(3); // two chats + See all
   await page.locator('[data-act="drafts-all"]').click();
   await expect(page.locator('.sheet .row.item.split')).toHaveCount(2);
@@ -90,8 +93,8 @@ test('leaving while a reply is pending still saves the reply', async ({ page }) 
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
   await startChat(page);
-  await page.locator('[data-act="back"]').click(); // the scripted agent takes ~650 ms
+  await page.locator('.sheet.agent-chat [data-act="close-sheet"]').click(); // the scripted agent takes ~650 ms
   await expect(page.locator('.recent .item-sub').first()).toContainText('App ready to install', { timeout: 15_000 });
   await page.locator('.recent [data-act="draft-open"]').first().click();
-  await expect(page.locator('.draft [data-act="draft-bind"]')).toBeVisible();
+  await expect(page.locator('.pin-draft [data-act="draft-bind"]')).toBeVisible();
 });

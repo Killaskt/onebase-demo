@@ -1,6 +1,6 @@
 // Free model routing, with the free server mocked (no network, no spend; nothing reaches a real model or the feedback inbox).
 // New apps are built with Sonnet; edits to an existing app start on Haiku and are redone once on Sonnet when the answer
-// fails the guard (js/edit-guard.js). The picker line and the "What changed" card say which model did the work.
+// fails the guard (js/edit-guard.js). The Free button's note and the summary line above the reply say which model did the work.
 import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -39,7 +39,7 @@ async function openEditChat(page) {
   await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
-  const sheet = page.locator('.sheet.tall');
+  const sheet = page.locator('.sheet.agent-chat');
   await expect(sheet).toBeVisible();
   return sheet;
 }
@@ -68,16 +68,18 @@ test('free edit: Haiku answers well, it is applied, one request on Haiku, the ca
   good.blocks.push({ type: 'note', text: 'Tip: log a game right after you finish it.' });
   const seen = await mocks(page, () => ({ text: fenced(good, 'Added a tip.') }));
   const sheet = await openEditChat(page);
-  await expect(sheet.locator('.model-pick')).toHaveText(PICKER);
+  await expect(sheet.locator('.model-pick')).toHaveText('Free');
+  await sheet.locator('.model-pick').click(); // Minimal chat: the explanation shows on tap
+  await expect(sheet.locator('.model-note')).toHaveText(PICKER);
   await sendEdit(sheet, 'Add a tip about logging games');
   const card = sheet.locator('.changes');
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await expect(card.locator('.changes-model')).toHaveText('Made with Haiku');
+  await expect(sheet.locator('.turn-sum .turn-text').last()).toHaveText('Changed with Haiku'); // the model note moved to the summary line
   expect(seen.free).toHaveLength(1);
   expect(seen.free[0].kind).toBe('edit');
   expect(seen.free[0].model).toBe('claude-haiku-5-5');
   expect(seen.api).toEqual([]);
-  await expect(sheet.locator('.version-bar .v-text')).toBeVisible();
+  await expect(card.locator('.changes-head')).toContainText('What changed');
 });
 
 test('free edit that drops a block: redone once on Sonnet, its result is applied, the card says so', async ({ page }) => {
@@ -96,7 +98,7 @@ test('free edit that drops a block: redone once on Sonnet, its result is applied
   await expect(sheet.locator('.status .label')).toHaveText('Double-checking this change…', { timeout: 10_000 });
   const card = sheet.locator('.changes');
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await expect(card.locator('.changes-model')).toHaveText('Redone with Sonnet after a check');
+  await expect(sheet.locator('.turn-sum .turn-text').last()).toHaveText('Redone with Sonnet after a check');
   expect(seen.free.map((b) => b.model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
   expect(seen.free[1].kind).toBe('edit');
   expect(seen.free[1].messages).toEqual(seen.free[0].messages);
@@ -112,7 +114,8 @@ test('a new app is built with Sonnet', async ({ page }) => {
   const seen = await mocks(page, () => ({ text: `<brief>Shape: calculator.</brief>Built Stock What-If.\n\n\`\`\`json\n${JSON.stringify(NEW_SPEC)}\n\`\`\`` }));
   await page.goto('/');
   await page.locator('.tile[data-act="new"]').click();
-  await expect(page.locator('.model-pick')).toHaveText(PICKER);
+  await page.locator('.model-pick').click();
+  await expect(page.locator('.model-note')).toHaveText(PICKER);
   await page.locator(MSG).fill('an app to simply calculate stock what ifs');
   await page.locator('form[data-form="chat"] .send').click();
   await expect(page.locator('.draft .item-title')).toHaveText('Stock What-If', { timeout: 15_000 });
@@ -125,7 +128,8 @@ test('the free picker line names Sonnet for building and Haiku for changes; with
   await start(page);
   await page.goto('/');
   await page.locator('.tile[data-act="new"]').click();
-  const line = page.locator('.model-pick');
+  await page.locator('.model-pick').click();
+  const line = page.locator('.model-note');
   await expect(line).toContainText('Sonnet builds new apps');
   await expect(line).toContainText('Haiku makes changes');
   await expect(line).toContainText('Sonnet re-checks');

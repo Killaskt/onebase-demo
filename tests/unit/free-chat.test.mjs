@@ -137,12 +137,12 @@ describe('the free request', () => {
     assert.doesNotThrow(() => checkChatRequest(b));
     assert.equal(typeof (await freeChatPromptHash()), 'string');
   });
-  test('only summary tools are offered (aggregate, navigate) plus list_tools and needs_own_key; no build hand-off', () => {
+  test('summary tools (aggregate, navigate) plus list_tools, needs_own_key, the build and edit hand-off and compare; never a row tool', () => {
     const g = seedGym({ n: 1 });
     const defs = freeHost(() => [g]).tools();
     assert.deepEqual(FREE_OPS, ['aggregate', 'navigate']);
-    assert.deepEqual(defs.map((d) => d.name).sort(), ['igym__count_sets', 'igym__open_history', 'igym__week_volume', 'onebase__list_tools', 'onebase__needs_own_key']);
-    assert.ok(defs.every((d) => ['aggregate', 'navigate', 'list_tools', 'needs_own_key'].includes(d.op)));
+    assert.deepEqual(defs.map((d) => d.name).sort(), ['igym__count_sets', 'igym__open_history', 'igym__week_volume', 'onebase__build_interface', 'onebase__compare', 'onebase__edit_interface', 'onebase__list_tools', 'onebase__needs_own_key']);
+    assert.ok(defs.every((d) => ['aggregate', 'navigate', 'list_tools', 'needs_own_key', 'build', 'edit', 'compare'].includes(d.op)));
     assert.doesNotThrow(() => checkTools(defs));
   });
   test('the summary names summary tools and counts the ones that need the person\'s own key', () => {

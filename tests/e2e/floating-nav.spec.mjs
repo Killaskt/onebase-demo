@@ -334,10 +334,11 @@ test('agent button is on interface screens too, and hidden while the drawer or a
     return !hit.closest('.fnav') && !!hit.closest('.scrim, .drawer');
   });
   expect(covered).toBe(true);
-  // The New-interface chat has no agent button.
+  // The New interface tile opens the same chat sheet (in build mode, unified agent); the button hides while it is open.
   await backHome(page);
   await page.locator('[data-act="new"]').click();
-  await expect(page.locator('.agent-fab')).toHaveCount(0);
+  await expect(page.locator('.sheet.agent-chat')).toBeVisible();
+  await expect(page.locator('.agent-fab')).toBeHidden();
 });
 
 test('edge tab and edge swipe still open the drawer; a swipe starting on the agent button never does', async ({ page }) => {
@@ -429,8 +430,13 @@ test('reduced motion: no press, open or tab animation', async ({ page }) => {
   const t = await page.evaluate(() => [getComputedStyle(document.querySelector('.agent-fab')).transitionDuration, getComputedStyle(document.querySelector('.fpill .tab')).transitionDuration]);
   for (const d of t) expect(d.split(',').every((x) => parseFloat(x) === 0)).toBe(true);
   await page.locator('.agent-fab').click();
-  const anim = await page.evaluate(() => getComputedStyle(document.querySelector('.sheet.agent-chat')).animationName);
-  expect(anim).toBe('none');
+  // The agent sheet may only fade (opacity keyframes) in reduced motion: no rise, no morph from the button.
+  const look = await page.evaluate(() => {
+    const el = document.querySelector('.sheet.agent-chat');
+    return { anim: getComputedStyle(el).animationName, scripted: el.getAnimations().filter((a) => !(a instanceof CSSAnimation)).length };
+  });
+  expect(['none', 'fade']).toContain(look.anim);
+  expect(look.scripted).toBe(0);
 });
 
 test('agent button shows the Orbit icon in white on the accent fill (light and dark)', async ({ page }) => {

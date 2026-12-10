@@ -331,3 +331,104 @@ describe('prompt caching', () => {
     assert.ok(Math.abs(r.cost_usd - (0.3 + 0.01)) < 1e-9);
   });
 });
+
+// The free-usage share (0.13.0): x-onebase-free-used (integer percent of this device's monthly free allowance)
+// and x-onebase-free-resets (first day of next month, UTC). Never a dollar figure or the cap.
+describe('free usage share headers', async () => {
+  const { freeUsedPct, nextMonthStart, corsHeaders } = await import('../../supabase/functions/_shared/http.js');
+  const devSpend = async (usd, device = 'dev-1') => { const s = await saltedHash(device, 'salt'); usage.set(`2026-12-01|device|${s}`, { day: '2026-12-01', scope: 'device', subject: s, cost_usd: usd, new_count: 0, edit_count: 0 }); };
+  const noMoney = async (res, text) => {
+    const all = [...res.headers.entries()].map(([k, v]) => `${k}: ${v}`).join('\n') + '\n' + text;
+    assert.ok(!all.includes('$'), 'no dollar sign');
+    assert.ok(!/0\.3\b|0\.30|0\.12/.test(all), 'no cap or spend value');
+  };
+
+  test('freeUsedPct: 0 for nothing, at least 1 for any spend, rounded down, 100 only at the cap, null when off', () => {
+    assert.equal(freeUsedPct(0, 0.3), 0);
+    assert.equal(freeUsedPct(0.000001, 0.3), 1);
+    assert.equal(freeUsedPct(0.12, 0.3), 40);
+    assert.equal(freeUsedPct(0.2999, 0.3), 99);
+    assert.equal(freeUsedPct(0.3, 0.3), 100);
+    assert.equal(freeUsedPct(5, 0.3), 100); // clamped
+    assert.equal(freeUsedPct(0.1, 0), null);
+    assert.equal(freeUsedPct(0.1, undefined), null);
+    assert.equal(nextMonthStart('2026-12-05'), '2027-01-01');
+    assert.equal(nextMonthStart('2026-01-31'), '2026-02-01');
+    assert.equal(nextMonthStart('2026-09-30'), '2026-10-01');
+  });
+
+  test('new and edit (streamed): the share before this call, sent with the stream; the stream still passes through', async () => {
+    cfg.device_month_cap_usd = 0.3;
+    for (const kind of ['new', 'edit']) {
+      usage = new Map();
+      await devSpend(0.12);
+      const res = await call(req(body({ kind })));
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('x-onebase-free-used'), '40', kind); // before this call's cost (0.0175 would make it 45)
+      assert.equal(res.headers.get('x-onebase-free-resets'), '2027-01-01');
+      const text = await res.text();
+      assert.equal(text, sse);
+      await noMoney(res, text);
+    }
+  });
+
+  test('a tiny spend shows as 1, and no spend as 0', async () => {
+    cfg.device_month_cap_usd = 0.3;
+    let res = await call(req(body({ device: 'dev-9' })));
+    assert.equal(res.headers.get('x-onebase-free-used'), '0'); await res.text();
+    await devSpend(0.00001);
+    res = await call(req(body()));
+    assert.equal(res.headers.get('x-onebase-free-used'), '1'); await res.text();
+  });
+
+  test('cap off: no free-used header, resets only, and no device spend read', async () => {
+    cfg.device_month_cap_usd = 0;
+    const reads = [];
+    const d = deps(); const mc = d.db.monthCost; d.db.monthCost = (...a) => { reads.push(a); return mc(...a); };
+    const res = await call(req(), d);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-onebase-free-used'), null);
+    assert.equal(res.headers.get('x-onebase-free-resets'), '2027-01-01');
+    assert.ok(!reads.some((a) => a[1] === 'device'), 'no per-device read when the cap is off');
+    await res.text();
+  });
+
+  test('device_cap 429 says 100 and when it refills; the body is unchanged and has no money', async () => {
+    cfg.device_month_cap_usd = 0.3;
+    await devSpend(0.31);
+    const res = await call(req());
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get('x-onebase-free-used'), '100');
+    assert.equal(res.headers.get('x-onebase-free-resets'), '2027-01-01');
+    const text = await res.text();
+    assert.deepEqual(JSON.parse(text), { error: { code: 'device_cap', message: 'Monthly free limit reached on this device.' } });
+    await noMoney(res, text);
+    assert.equal(upstreamCalls().length, 0);
+  });
+
+  test('other errors send nothing new', async () => {
+    cfg.device_month_cap_usd = 0.3;
+    await devSpend(0.12);
+    upstreamStatus = 500;
+    let res = await call(req());
+    assert.equal(res.status, 502);
+    assert.equal(res.headers.get('x-onebase-free-used'), null); assert.equal(res.headers.get('x-onebase-free-resets'), null);
+    upstreamStatus = 200;
+    cfg.device_new_per_day = 0;
+    res = await call(req());
+    assert.equal(res.status, 429); assert.equal(await code(res), 'rate_limited');
+    assert.equal(res.headers.get('x-onebase-free-used'), null); assert.equal(res.headers.get('x-onebase-free-resets'), null);
+    res = await call(req(body({ effort: 'nope' })));
+    assert.equal(res.status, 400); assert.equal(res.headers.get('x-onebase-free-used'), null);
+  });
+
+  test('the browser may read both headers: Access-Control-Expose-Headers on replies and preflight', async () => {
+    assert.equal(corsHeaders(ORIGIN)['Access-Control-Expose-Headers'], 'x-onebase-free-used, x-onebase-free-resets');
+    cfg.device_month_cap_usd = 0.3;
+    const res = await call(req());
+    assert.equal(res.headers.get('access-control-expose-headers'), 'x-onebase-free-used, x-onebase-free-resets'); await res.text();
+    const pre = await call(req(undefined, { method: 'OPTIONS' }));
+    assert.equal(pre.status, 204);
+    assert.match(pre.headers.get('access-control-expose-headers'), /x-onebase-free-used/);
+  });
+});

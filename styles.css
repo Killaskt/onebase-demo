@@ -310,7 +310,7 @@ html[data-theme="dark"] {
 .slab { background: var(--slab); color: var(--slab-ink); border-radius: 28px; padding: 10px; margin-top: 18px; box-shadow: var(--float); }
 html[data-theme="dark"] .slab { box-shadow: var(--float), 0 0 0 1px var(--line); }
 .slab .iface-grid { gap: 8px; }
-.slab-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 6px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--slab-ink2); }
+.slab-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 10px 8px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--slab-ink2); }
 .slab-count { display: flex; flex-direction: column; gap: 3px; }
 .slab-count small { font-size: 10px; letter-spacing: 0.08em; opacity: 1; color: var(--slab-ink2); }
 .slab-dev { display: inline-flex; align-items: center; white-space: nowrap; }
@@ -795,7 +795,7 @@ html[data-kb] .sheet.edit { padding-bottom: 14px; }
 #feedback-card .sheet-actions:empty { display: none; }
 
 /* Recent chats */
-.recent { margin: 4px 0 16px; }
+.recent { margin: 22px 0 16px; } /* same rhythm as .sec-h */
 .recent-h { font-family: var(--mono); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); margin: 0 2px 8px; }
 .recent .row.item.tap { min-height: 52px; }
 .item-title.see-all { color: var(--ink); font-weight: 600; }

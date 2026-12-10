@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  validateLook, normalizeLook, lookTokens, lookStyle, lookClasses, oklch, contrast, AA,
+  validateLook, normalizeLook, lookTokens, lookStyle, lookClasses, oklch, contrast, AA, tileColors, HUE_STEPS, swatchColor, lookEquals,
   LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, LOOK_DEFAULT, STARTER_LOOKS,
 } from '../../js/look.js';
 import { validateSpec } from '../../js/spec.js';
@@ -105,4 +105,40 @@ describe('style and classes', () => {
 test('sw.js precaches js/look.js (app.js imports it, so offline start needs it)', async () => {
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /'js\/look\.js'/);
+});
+
+describe('tileColors (Home tiles)', () => {
+  test('no look, no tint', () => { assert.equal(tileColors(null), null); assert.equal(tileColors({ hue: 999 }), null); });
+  test('name and caption read at AA on the tint: every hue x mood x scheme', () => {
+    for (let hue = 0; hue < 360; hue += 5) {
+      for (const mood of LOOK_MOODS) {
+        for (const scheme of ['light', 'dark']) {
+          const t = tileColors({ hue, mood }, scheme);
+          assert.match(t.bg, /^#[0-9a-f]{6}$/);
+          assert.ok(contrast(t.ink, t.bg) >= AA, `ink ${hue} ${mood} ${scheme}: ${contrast(t.ink, t.bg).toFixed(2)}`);
+          assert.ok(contrast(t.ink2, t.bg) >= AA, `ink2 ${hue} ${mood} ${scheme}: ${contrast(t.ink2, t.bg).toFixed(2)}`);
+        }
+      }
+    }
+  });
+  test('light tiles are light, dark moods and dark mode are dark', () => {
+    const lum = (hex) => parseInt(hex.slice(1, 3), 16);
+    assert.ok(lum(tileColors({ hue: 150, mood: 'calm' }, 'light').bg) > 180);
+    assert.ok(lum(tileColors({ hue: 150, mood: 'calm' }, 'dark').bg) < 90);
+    assert.ok(lum(tileColors({ hue: 150, mood: 'dark' }, 'light').bg) < 90);
+  });
+});
+
+describe('look sheet helpers', () => {
+  test('12 hue swatches, every 30 degrees', () => {
+    assert.equal(HUE_STEPS.length, 12);
+    assert.deepEqual([HUE_STEPS[0], HUE_STEPS[1], HUE_STEPS[11]], [0, 30, 330]);
+    assert.match(swatchColor(200), /^#[0-9a-f]{6}$/);
+  });
+  test('lookEquals compares filled looks', () => {
+    assert.ok(lookEquals({ hue: 150 }, STARTER_LOOKS.sage));
+    assert.ok(!lookEquals({ hue: 151 }, STARTER_LOOKS.sage));
+    assert.ok(lookEquals(null, undefined));
+    assert.ok(!lookEquals(null, STARTER_LOOKS.sage));
+  });
 });

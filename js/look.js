@@ -174,3 +174,29 @@ export function lookClasses(look) {
   const k = normalizeLook(look);
   return k ? `look look-${k.surface} look-${k.shape} look-${k.density} look-${k.mood}` : '';
 }
+
+// ---------- Home tiles (S2 M3) ----------
+// The tile colours for one app on Home: a soft tint of its hue with text that reads on it. `ink` is the name and the
+// number, `ink2` the small caps (no opacity tricks, so both stay at AA). null when the app has no valid look, and the
+// tile keeps the neutral colours from styles.css. A Dark app gets a dark tile in both modes; Bold is a little stronger.
+export function tileColors(look, scheme = 'light') {
+  const k = normalizeLook(look);
+  if (!k) return null;
+  const h = k.hue;
+  const bold = k.mood === 'bold';
+  const dark = k.mood === 'dark' || scheme === 'dark';
+  const bg = dark ? oklch(bold ? 0.34 : 0.3, bold ? 0.085 : 0.055, h) : oklch(bold ? 0.86 : 0.915, bold ? 0.09 : 0.05, h);
+  const ink = dark ? readable(0.93, 0.05, h, [bg]) : readable(0.3, 0.07, h, [bg]);
+  const ink2 = dark ? readable(0.8, 0.05, h, [bg]) : readable(0.42, 0.07, h, [bg]);
+  return { bg, ink, ink2 };
+}
+
+// The 12 hue swatches of the look sheet: every 30 degrees.
+export const HUE_STEPS = Object.freeze(Array.from({ length: 12 }, (_, i) => i * 30));
+// A swatch colour for a hue (a fixed lightness and chroma, so the row reads as one set).
+export const swatchColor = (hue) => oklch(0.66, 0.15, hue);
+export const lookEquals = (a, b) => {
+  const x = normalizeLook(a); const y = normalizeLook(b);
+  if (!x || !y) return !x && !y;
+  return LOOK_KEYS.every((key) => x[key] === y[key]);
+};

@@ -89,3 +89,69 @@ test('a dark look stays dark in light mode, and calm follows dark mode', async (
     await ctx.close();
   }
 });
+
+// ---------- S2 M3: Home as Modules tiles ----------
+const rgb = (s) => s.match(/\d+/g).slice(0, 3).map(Number);
+const lum = ([r, g, b]) => { const c = [r, g, b].map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const ratio = (a, b) => { const x = lum(rgb(a)); const y = lum(rgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+
+test('Home: interfaces are tiles on a slab, with a row count; a tile opens its app; the add slot starts a new one', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await install(page, 'iplain', base(null));
+  await page.reload();
+  const slab = page.locator('.slab');
+  await expect(slab).toBeVisible();
+  const tile = slab.locator('.tile[data-id="iplain"]');
+  await expect(tile).toContainText('Lifts');
+  await expect(tile.locator('.tile-val')).toHaveText('1'); // one row in its first table
+  await expect(tile.locator('.tile-cap')).toHaveText('row');
+  await expect(tile.locator('.tag')).toHaveText(['t_iplain']);
+  // Two to a row, on the dark slab.
+  const xs = await slab.locator('.tile[data-id]').evaluateAll((els) => els.slice(0, 2).map((e) => Math.round(e.getBoundingClientRect().left)));
+  expect(xs[1]).toBeGreaterThan(xs[0]);
+  // Still here: the offline indicator and the database summary.
+  await expect(slab.locator('.slab-dev')).toContainText('On this device');
+  await expect(page.locator('.db-card')).toContainText('onebase.sqlite');
+  // The tile opens the app.
+  await tile.click();
+  await expect(page.locator('.iface-head .large-title')).toHaveText('Lifts');
+  await page.locator('.edge-tab').click();
+  await page.locator('.drawer-row[data-act="back"]').click();
+  // The add slot opens the new-interface flow.
+  await page.locator('.slab .tile.slot[data-act="new"]').click();
+  await expect(page.locator('textarea[name="msg"]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Home: an app with a look gets a tinted tile that reads; one without keeps the neutral tile; dark mode works', async ({ browser }) => {
+  for (const scheme of ['light', 'dark']) {
+    const ctx = await browser.newContext({ colorScheme: scheme });
+    const page = await ctx.newPage();
+    await page.goto('/');
+    await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+    await install(page, 'ilook', base({ hue: 25, mood: 'calm' }));
+    await install(page, 'iplain', base(null));
+    await page.reload();
+    const look = page.locator('.tile[data-id="ilook"]');
+    const plain = page.locator('.tile[data-id="iplain"]');
+    await expect(look).toHaveClass(/tinted/);
+    await expect(plain).not.toHaveClass(/tinted/);
+    expect(await plain.getAttribute('style')).toBeNull();
+    const c = await look.evaluate((e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, ink: getComputedStyle(e.querySelector('.tile-name')).color, ink2: getComputedStyle(e.querySelector('.tile-cap')).color }; });
+    const n = await plain.evaluate((e) => { const s = getComputedStyle(e); return { bg: s.backgroundColor, ink: getComputedStyle(e.querySelector('.tile-name')).color }; });
+    expect(c.bg).not.toBe(n.bg);
+    expect(ratio(c.ink, c.bg), `${scheme} tinted name`).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(c.ink2, c.bg), `${scheme} tinted caption`).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(n.ink, n.bg), `${scheme} neutral name`).toBeGreaterThanOrEqual(4.5);
+    // The slab is dark in light mode and a dark tone in dark mode; either way the foot text reads on it.
+    const slab = await page.locator('.slab').evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, foot: getComputedStyle(e.querySelector('.slab-foot')).color }));
+    expect(lum(rgb(slab.bg))).toBeLessThan(0.05);
+    expect(ratio(slab.foot, slab.bg)).toBeGreaterThanOrEqual(4.5);
+    await look.click();
+    await expect(page.locator('#app')).toHaveAttribute('data-look', '1');
+    await ctx.close();
+  }
+});

@@ -12,7 +12,7 @@ import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
 import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
-import { normalizeLook, lookStyle, lookClasses, lookTokens } from './look.js';
+import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
@@ -222,10 +222,19 @@ function liveFlow(i) {
 }
 const fmtMinutes = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
 
-function ifaceCard(i) {
+// Home tile (S2 M3): icon, name, the tables it is bound to, and one small number: the rows in its first table.
+// An app with a look gets a soft tint of its hue; the rest keep the neutral tile from styles.css.
+function tileCount(i) {
+  const t = boundTables(i)[0];
+  if (!t) return '';
+  try { const n = rowCount(t); return `<span class="tile-stat"><span class="tile-val">${esc(fmtCount(n))}</span><span class="tile-cap">${n === 1 ? 'row' : 'rows'}</span></span>`; } catch { return ''; }
+}
+function ifaceCard(i, scheme) {
   const live = !!liveFlow(i);
-  return `<button class="tile iface-card" data-act="open" data-id="${i.id}">
-      <span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span>
+  const c = !openProblem(i.spec) ? tileColors(i.spec.look, scheme) : null;
+  const style = c ? ` style="--tile-bg:${c.bg};--tile-ink:${c.ink};--tile-ink2:${c.ink2}"` : '';
+  return `<button class="tile iface-card${c ? ' tinted' : ''}" data-act="open" data-id="${i.id}"${style}>
+      <span class="tile-top"><span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span>${tileCount(i)}</span>
       <span class="tile-name">${esc(i.spec.name)}</span>
       <span class="tags">${tableTags(i)}</span>${live ? '<span class="sr-only"> (in progress)</span>' : ''}
     </button>`;
@@ -262,16 +271,21 @@ function homeResume(list) {
 
 function homeScreen() {
   const list = loadInterfaces();
-  const tiles = list.map(ifaceCard).join('');
+  const t = THEME();
+  const scheme = t && t.resolved ? t.resolved() : 'light';
+  const tiles = list.map((i) => ifaceCard(i, scheme)).join('');
   const resume = homeResume(list);
+  const online = navigator.onLine !== false;
   return `<main class="scroll home ${resume ? 'has-bar' : ''}">
     ${installPrompt()}
+    <p class="cap date-cap">${esc(dateCap())}</p>
     <h1 class="large-title">${greeting()}</h1>
-    <div class="sec-h"><h2 class="cap">Interfaces · ${list.length}</h2>${list.length ? '<span class="sec-note">Press and hold for options</span>' : ''}</div>
-    <div class="grid iface-grid">${tiles}
-      <button class="tile iface-card new" data-act="new"><span class="iface-ico add" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span><span class="tile-sub">Pick an example or describe one</span></button>
-    </div>
-    ${list.length ? '' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
+    <section class="slab" aria-label="Your interfaces">
+      <div class="grid iface-grid">${tiles}</div>
+      <button class="tile iface-card new slot" data-act="new"><span class="slot-plus" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span></button>
+      ${list.length ? '' : '<p class="slab-empty">No interfaces installed. Your data is still in My Data.</p>'}
+      <div class="slab-foot"><span class="slab-count">${list.length} interface${list.length === 1 ? '' : 's'}${list.length ? '<small>Hold a tile for options</small>' : ''}</span><span class="slab-dev"><i class="dev-dot" aria-hidden="true"></i>On this device${online ? '' : ' · offline'}</span></div>
+    </section>
     ${recentChats(list)}
     <div class="sec-h"><h2 class="cap">Your database</h2><span class="sec-links"><button class="sec-link" data-act="import-open">Import</button><button class="sec-link" data-act="export">Export</button></span></div>
     ${dbCard()}

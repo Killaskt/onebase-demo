@@ -43,10 +43,17 @@ use the plain look.
 **Dark mode:** with the phone in dark mode, Calm and Bold apps use a dark variant of the same hue (Bold keeps a
 coloured header), and Dark apps are dark in both modes.
 
+## Status (2026-12-10)
+
+- **Built, not merged:** M1 (the look in the spec and the colour engine) and M2 (layout B), commit `e07a5b0` on
+  `claude/eager-mendel-xc3ns6`. Tests: `tests/unit/look.test.mjs` and `tests/e2e/look.spec.mjs`.
+- **Being built by a subagent:** M3 and M4 (below).
+- The design mockups are in `docs/design/app-look/`.
+
 ## Still to come (story S2)
 
-- **M3:** the Home screen as Modules tiles.
-- **M4:** the App look sheet: the five choices as swatches, plus Advanced colours by role (background, surface,
+- **M3 (in progress):** the Home screen as Modules tiles.
+- **M4 (in progress):** the App look sheet: the five choices as swatches, plus Advanced colours by role (background, surface,
   accent, text) with contrast enforced.
 - **M5:** the agent picks a look at build time. The builder prompt changes, so new prompt hashes must be added to the
   server allowlist before merge.

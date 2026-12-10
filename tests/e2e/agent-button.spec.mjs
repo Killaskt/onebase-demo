@@ -156,6 +156,8 @@ test('the seam: inside an app, in the button colour, a 44px hit area, opens by t
   expect(hit.width).toBeGreaterThanOrEqual(44);
   expect(hit.height).toBeGreaterThanOrEqual(44);
   expect(Math.round(hit.x + hit.width)).toBe(390); // on the right edge
+  // The first open plays the 1.2s slide-out hint (it moves the seam left); measure the seam at rest, after it ends.
+  await tab.evaluate((el) => Promise.all(el.querySelector('.edge-seam').getAnimations().map((a) => a.finished)));
   const look = await tab.evaluate((el) => {
     const seam = el.querySelector('.edge-seam');
     const line = getComputedStyle(seam, '::after');

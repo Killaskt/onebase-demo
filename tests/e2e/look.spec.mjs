@@ -155,3 +155,115 @@ test('Home: an app with a look gets a tinted tile that reads; one without keeps 
     await ctx.close();
   }
 });
+
+// ---------- S2 M4: the App look sheet ----------
+const savedSpec = (page, id) => page.evaluate(async (id) => {
+  const db = await import('/js/db.js');
+  await db.whenSaved();
+  const r = db.query('SELECT spec FROM _ob_interfaces WHERE id = ?', [id])[0];
+  return { look: JSON.parse(r.spec).look ?? null, versions: db.query('SELECT note FROM _ob_versions WHERE iface = ? ORDER BY id', [id]).map((v) => v.note) };
+}, id);
+const headBg = (page) => page.locator('.look-head').evaluate((e) => getComputedStyle(e).backgroundColor);
+async function openLookSheet(page, id) {
+  await page.locator(`.tile[data-id="${id}"]`).click();
+  await page.locator('.edge-tab').click();
+  await page.locator('.drawer-row[data-act="look-open"]').click();
+  await expect(page.locator('.look-panel')).toBeVisible();
+}
+
+test('App look sheet: live preview, Cancel reverts, Save persists across a reload as a new version, Plain removes it', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await install(page, 'ilook', base({ hue: 25, mood: 'bold', surface: 'sheet', shape: 'sharp', density: 'compact' }));
+  await install(page, 'iplain', base(null));
+  await page.reload();
+
+  await openLookSheet(page, 'ilook');
+  const sheet = page.locator('.look-panel');
+  await expect(sheet.locator('.hue-sw')).toHaveCount(12);
+  await expect(sheet.locator('.hue-sw.on')).toHaveCount(0); // hue 25 is between swatches
+  await expect(sheet.locator('.hue-range')).toHaveValue('25');
+  await expect(sheet.locator('.look-chip')).toHaveCount(6);
+  await expect(sheet.locator('.seg-btn.on')).toHaveText(['Bold', 'One sheet', 'Sharp', 'Compact']);
+  const before = await headBg(page);
+
+  // Live preview: swatch, fine slider, and the segmented choices all re-draw the app behind the sheet.
+  await sheet.locator('.hue-sw[data-hue="210"]').click();
+  await expect.poll(() => headBg(page)).not.toBe(before);
+  const blue = await headBg(page);
+  await sheet.locator('.hue-range').fill('100');
+  await expect.poll(() => headBg(page)).not.toBe(blue);
+  await expect(sheet.locator('.hue-fine output')).toHaveText('100');
+  await sheet.locator('.seg-btn', { hasText: 'Cards' }).click();
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-cards/);
+  await sheet.locator('.seg-btn', { hasText: 'Soft' }).click();
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-soft/);
+  await sheet.locator('.seg-btn', { hasText: 'Roomy' }).click();
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-roomy/);
+  await sheet.locator('.seg-btn', { hasText: 'Calm' }).click();
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-calm/);
+  await sheet.locator('.look-chip', { hasText: 'Night' }).click();
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-dark/);
+  // Nothing is saved yet.
+  expect((await savedSpec(page, 'ilook')).versions).toEqual(['Installed']);
+
+  // Cancel restores the original look.
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('.look-panel')).toHaveCount(0);
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-bold/);
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-sharp/);
+  expect(await headBg(page)).toBe(before);
+  expect(await savedSpec(page, 'ilook')).toMatchObject({ look: { hue: 25, mood: 'bold' }, versions: ['Installed'] });
+
+  // Save: a new version, and it survives a reload.
+  await page.locator('.edge-tab').click();
+  await page.locator('.drawer-row[data-act="look-open"]').click();
+  await page.locator('.look-panel .hue-sw[data-hue="270"]').click();
+  await page.locator('.look-panel .seg-btn', { hasText: 'Flat' }).click();
+  await page.locator('.look-panel').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.look-panel')).toHaveCount(0);
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-flat/);
+  const saved = await savedSpec(page, 'ilook');
+  expect(saved.look).toEqual({ hue: 270, mood: 'bold', surface: 'flat', shape: 'sharp', density: 'compact' });
+  expect(saved.versions).toEqual(['Installed', 'Changed the look']);
+  const after = await headBg(page);
+  await page.reload(); // the open app is still open after a reload
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-flat/);
+  expect(await headBg(page)).toBe(after);
+
+  // It is a real version: Undo from the drawer's history brings the old look back.
+  await page.locator('.edge-tab').click();
+  await page.locator('.drawer-row[data-act="menu-history"]').click();
+  await page.locator('.sheet [data-act="undo"]').click();
+  await expect(page.locator('main.iface-scroll')).toHaveClass(/look-sheet/);
+  expect((await savedSpec(page, 'ilook')).look).toMatchObject({ hue: 25 });
+  await page.locator('.sheet [data-act="close-sheet"]').first().click();
+
+  // Plain OneBase look removes spec.look (Save), as a version of its own.
+  await page.locator('.edge-tab').click();
+  await page.locator('.drawer-row[data-act="look-open"]').click();
+  await page.locator('.look-panel .look-plain').click();
+  await expect(page.locator('.look-head')).toHaveCount(0); // previewed live
+  await expect(page.locator('#app')).not.toHaveAttribute('data-look', /./);
+  await page.locator('.look-panel').getByRole('button', { name: 'Save' }).click();
+  const plain = await savedSpec(page, 'ilook');
+  expect(plain.look).toBeNull();
+  expect(plain.versions.at(-1)).toBe('Changed the look');
+  await page.reload();
+  await expect(page.locator('.iface-head .large-title')).toHaveText('Lifts');
+  await expect(page.locator('.look-head')).toHaveCount(0);
+  await expect(page.locator('.drawer-row[data-act="look-open"]')).toHaveCount(0);
+
+  // An app that never had a look can be given one.
+  await page.locator('.edge-tab').click();
+  await expect(page.locator('.drawer-row[data-act="look-open"] .dr-sub')).toHaveText('Plain OneBase look');
+  await page.locator('.drawer-row[data-act="look-open"]').click();
+  await expect(page.locator('.look-plain')).toHaveClass(/on/);
+  await page.locator('.look-panel .look-chip', { hasText: 'Sky' }).click();
+  await expect(page.locator('.look-head')).toBeVisible();
+  await page.locator('.look-panel').getByRole('button', { name: 'Save' }).click();
+  expect((await savedSpec(page, 'ilook')).look).toEqual({ hue: 240, mood: 'bold', surface: 'sheet', shape: 'soft', density: 'compact' });
+  expect(errors).toEqual([]);
+});

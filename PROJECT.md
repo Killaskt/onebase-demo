@@ -64,18 +64,20 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-10)
 
+- **0.11.0 (in review, PR from `claude/eager-mendel-xc3ns6`):** free edits start on Haiku with a one-time Sonnet retry when a guard flags the result (the model picker and the "what changed" card say which model ran); "Ask your life" (`onebase__compare`, own-key chat only for now, docs/ask-your-life.md); opt-in evals for edit models and compare planning; the free server uses prompt caching (live as `ai` v7).
 - **Live on main: 0.10.0.**
-  - **0.10.0:** App look (S2 M1–M4): `spec.look`, layout B, Home as Modules tiles, and the App look sheet.
+  - **0.10.0:** App look (S2 M1–M5): `spec.look`, layout B, Home as Modules tiles, the App look sheet, and the agent picks the look (M5, #27).
   - **0.9.0:** import phase 2: photo import, Android share target, a cost check for imports over 2¢, and an import quality harness.
   - **0.8.0:** CSV, TSV, JSON and paste import with AI-assisted mapping and undo.
   - **0.7.x:** agent chat with interface tools and per-action consent; free AI over our server with caps; free summary-only chat; a one-time AI notice.
   - **0.6.x:** floating glass nav and agent button.
   - **0.5.x:** richer blocks (choice, rating, slider, duration, timers, progress, calc values, search, reorder, share, calculator).
   - **0.4.x:** app-like screens and flows, model picker.
-- **Free AI server:** the Supabase edge function `ai` (v6) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
-- **Story S2, App look:** M1–M4 shipped in 0.10.0.
-  - Next: M4b (role colours), M5 (the agent picks the look) and M6 (screenshots and docs).
+- **Free AI server:** the Supabase edge function `ai` (v7, prompt caching) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
+- **Story S2, App look:** M1–M5 shipped in 0.10.0.
+  - Parked: M4b (role colours, only if the watch item shows a need) and M6 (screenshot comparison, once the design settles).
   - See docs/app-look.md.
+- **Next:** one agent, aware of where you are (docs/unified-agent.md), planned for the release after 0.11.0.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there.
 

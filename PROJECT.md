@@ -60,7 +60,24 @@ What this implies *(inferred, none of it decided)*:
 
 ## What exists today
 
-A clickable demo, built as an installable, offline web app. It uses the on-device storage mode only.
+An installable, offline web app (PWA). It uses the on-device storage mode only.
+
+### Status (updated 2026-12-10)
+
+- **Live on main: 0.10.0.**
+  - **0.10.0:** App look (S2 M1–M4): `spec.look`, layout B, Home as Modules tiles, and the App look sheet.
+  - **0.9.0:** import phase 2: photo import, Android share target, a cost check for imports over 2¢, and an import quality harness.
+  - **0.8.0:** CSV, TSV, JSON and paste import with AI-assisted mapping and undo.
+  - **0.7.x:** agent chat with interface tools and per-action consent; free AI over our server with caps; free summary-only chat; a one-time AI notice.
+  - **0.6.x:** floating glass nav and agent button.
+  - **0.5.x:** richer blocks (choice, rating, slider, duration, timers, progress, calc values, search, reorder, share, calculator).
+  - **0.4.x:** app-like screens and flows, model picker.
+- **Free AI server:** the Supabase edge function `ai` (v6) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
+- **Story S2, App look:** M1–M4 shipped in 0.10.0.
+  - Next: M4b (role colours), M5 (the agent picks the look) and M6 (screenshots and docs).
+  - See docs/app-look.md.
+- **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
+- **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there.
 
 - **Live:** https://killaskt.github.io/onebase-demo/
 - **Code:** https://github.com/Killaskt/onebase-demo (public)
@@ -69,10 +86,11 @@ A clickable demo, built as an installable, offline web app. It uses the on-devic
 
 ### Screens
 
-- **Home:** grid of installed interfaces, a "New interface" button, a database summary, and a persistent "Offline · on this device" indicator.
-- **Marketplace:** three working interfaces and three "Soon" placeholders (Mileage Tracker, Habit Streaks, Reading List).
+- **Home:** installed interfaces as tiles on a slab (S2 M3; tinted by each app's look), a "New interface" slot, a database summary, and a persistent "On this device" indicator.
+- **Marketplace:** the seeded interfaces plus published test-run apps from the eval.
 - **My Data:** the raw tables and rows, which interfaces use each table, and "Export database" (downloads a SQLite file).
-- **Interface view:** a flip control between using the interface and its agent session; a menu for bindings, history and uninstall.
+- **Interface view:** the app's own screens and tabs in a floating glass nav, with the amber agent button. The edge tab opens a drawer with Edit with agent, App look, Data & bindings, Version history, Import data, Import history and Send feedback.
+- **App look (0.10.0):** an app can carry `spec.look`, five closed choices (colour, mood, surface, shape, density). It is then drawn in layout B: an app-colour header with the title and the screen's one main action, and the body on one sheet, on cards or flat. Apps without a look keep the plain look. See docs/app-look.md.
 
 ### Seeded interfaces
 
@@ -101,7 +119,8 @@ In Sports Stats, "Edit ranking rule" changes the sort (highest, lowest, most rec
 - Every interface has a session where the user can ask what it does or request changes. Changes apply live.
 - If a change needs more access (for example read to write), the binding sheet reopens for approval.
 - Every change is a version; history has one-tap undo and restore.
-- With a Claude API key pasted in (stored only on the device, outside the database), it calls the model directly. Without one, it runs three scripted sessions and a handful of scripted edits.
+- With your own Claude API key (stored only on the device, outside the database), it calls the model directly and you can pick the model. Without one, building and editing use the free server (Sonnet, capped), and chat is summary-only (Haiku). With the server off, it falls back to scripted sessions.
+- Agent chat (0.7.0) can use an interface's tools (read, add, change, delete) with consent per action. Deletes always ask.
 
 ### Uninstall
 
@@ -110,9 +129,9 @@ Long-press an interface or use its menu. The confirmation names the tables and r
 ## How it works
 
 - **Storage:** real SQLite in the browser (sql.js, bundled in `vendor/`), saved to the device's IndexedDB after every write. App bookkeeping (installed interfaces, bindings, versions, chats) lives in hidden `_ob_*` tables in the same database.
-- **Spec:** JSON with `needs` (table slots, column kinds of date, number or text, and read/write access) and `blocks` (form, stats, chart, list, note). A validator rejects anything outside that vocabulary.
+- **Spec:** JSON with `needs` (table slots with column kinds and read/write/delete access), `screens` or `blocks` (form, stats, chart, list, collection, card, button, action, timer, progress, filter, search, calculator, note), optional `tools` for the agent chat, and optional `look` (S2). A validator rejects anything outside that vocabulary.
 - **Rendering:** a spec plus its bindings becomes screens and parameterised database queries.
-- **Model:** `claude-opus-5-5` at low effort, called from the browser with the user's own key.
+- **Model:** your own key: pick Opus, Sonnet or Haiku. Free server: Sonnet for building, import mapping and photos; Haiku for summary chat.
 - **Offline and install:** a service worker caches every file; a web manifest and icons make it installable to a home screen.
 - **No build step:** plain HTML, CSS and JavaScript, hosted on GitHub Pages.
 
@@ -124,6 +143,10 @@ Long-press an interface or use its menu. The confirmation names the tables and r
 | `js/agent.js` | Model call, scripted fallback, edits |
 | `js/app.js` | Screens, sheets, install/uninstall, versions |
 | `js/seed.js` | Seed data and the marketplace catalog |
+| `js/look.js` | App look: spec.look into readable colours (S2) |
+| `js/tools.js`, `js/chat.js`, `js/free-chat.js` | Agent chat tools, consent, the free summary chat |
+| `js/import*.js` | File, paste and photo import, mapping, undo |
+| `supabase/functions/ai/` | The free AI server (Deno edge function) |
 | `sw.js`, `manifest.webmanifest` | Offline and home-screen install |
 
 ### What a second storage mode means for the code
@@ -138,12 +161,12 @@ Every query goes through `js/db.js`, which is the natural seam for a cloud mode.
 ## Known limits
 
 - Only the on-device mode exists. There is no cloud database support and no way to switch modes.
-- No connectors or import of any kind; all data is typed in or seeded.
+- No connectors yet. Import exists since 0.8.0/0.9.0: CSV, TSV and JSON files, photos, and Android share (see docs/import.md).
 - The "Offline · on this device" indicator is hard-coded, so it would be wrong in cloud mode.
-- Interfaces can add rows but not edit or delete them.
+- Rows can be edited and deleted (with undo) where the binding allows it.
 - The only user-editable algorithm is list ranking (sort, one filter, count). Scoring formulas, categorisation rules and custom calculations are not expressible yet.
 - Binding is per table; there is no column-level or row-level permission.
-- Without an API key, typed requests only work if they match the scripted examples.
+- Without an API key, AI use goes through the free server and is capped per device and per month.
 - The marketplace is a fixed list in the code.
 
 ## Out of scope for the demo

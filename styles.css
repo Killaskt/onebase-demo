@@ -297,18 +297,52 @@ svg.sm { width: 15px; height: 15px; flex: none; }
 .sec-link { font-size: 13px; font-weight: 500; color: var(--ink-2); padding: 4px 0 4px 8px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 0; }
 .tile { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+/* Home as Modules tiles (S2 M3): the interfaces sit on a dark rounded slab, two to a row. An app with a look sets
+   --tile-bg / --tile-ink / --tile-ink2 inline (js/look.js tileColors); the rest use the neutral tile below. */
+:root {
+  --slab: #1B1A17; --slab-ink: #F4F2EC; --slab-ink2: #C9C4B7; --slab-line: #6A655A; --dev: #7BD88F;
+  --tile-bg: #F4F2EC; --tile-ink: #1B1A17; --tile-ink2: #55524B; --tile-chip: #E4E0D5;
+}
+html[data-theme="dark"] {
+  --slab: #26231E; --slab-ink: #F3F0E8; --slab-ink2: #C4BDB0; --slab-line: #6A655A;
+  --tile-bg: #3A362F; --tile-ink: #F3F0E8; --tile-ink2: #D2CCC0; --tile-chip: #4A453C;
+}
+.slab { background: var(--slab); color: var(--slab-ink); border-radius: 28px; padding: 10px; margin-top: 18px; box-shadow: var(--float); }
+html[data-theme="dark"] .slab { box-shadow: var(--float), 0 0 0 1px var(--line); }
+.slab .iface-grid { gap: 8px; }
+.slab-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 6px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--slab-ink2); }
+.slab-count { display: flex; flex-direction: column; gap: 3px; }
+.slab-count small { font-size: 10px; letter-spacing: 0.08em; opacity: 1; color: var(--slab-ink2); }
+.slab-dev { display: inline-flex; align-items: center; white-space: nowrap; }
+.dev-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dev); margin-right: 7px; flex: none; }
+.slab-empty { margin: 10px 8px 0; font-size: 14px; color: var(--slab-ink2); text-align: center; }
 .iface-card {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; min-height: 124px;
-  padding: 14px; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; min-height: 118px;
+  padding: 12px 14px 14px; border-radius: 18px; background: var(--tile-bg); color: var(--tile-ink); box-shadow: none; text-align: left;
   transition: transform var(--d-press) var(--ease-out);
 }
 .iface-card:active { transform: scale(0.98); }
-.iface-card.new { background: transparent; box-shadow: none; outline: 1px dashed var(--line-strong); outline-offset: -1px; }
+.iface-card.new { background: transparent; color: var(--slab-ink2); box-shadow: none; border: 1.5px dashed var(--slab-line); outline: none; }
+.slab > .iface-card.new { flex-direction: row; align-items: center; justify-content: center; gap: 8px; min-height: 52px; width: 100%; margin-top: 8px; padding: 0 14px; }
+.slab .iface-grid:empty { display: none; }
+.slab .iface-grid:empty + .iface-card.new { margin-top: 0; }
+.slot-plus { display: grid; place-items: center; }
+.slot-plus svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.iface-card.new .tile-name { font-size: 15px; font-weight: 600; color: inherit; }
+.tile-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; margin-bottom: auto; }
+.tile-stat { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.tile-val { font-family: var(--mono); font-weight: 500; font-size: 20px; line-height: 24px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.tile-cap { font-family: var(--mono); font-size: 10.5px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tile-ink2); }
+.iface-card .tile-name { color: var(--tile-ink); }
+.iface-card .tag { background: none; padding: 0; color: var(--tile-ink2); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
 .iface-ico { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--r-md); background: var(--sunk); font-size: 22px; line-height: 1; margin-bottom: auto; }
+.iface-card .iface-ico { width: 38px; height: 38px; font-size: 20px; margin-bottom: 0; background: var(--tile-chip); }
+.iface-card.tinted .iface-ico { background: color-mix(in srgb, var(--tile-ink) 12%, transparent); }
+.iface-card .iface-ico.live { background: var(--signal); }
 .iface-ico.live { background: var(--signal); }
 .iface-ico.add { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); }
 .iface-ico.add svg { width: 22px; height: 22px; stroke-width: 1.6; }
-.tile-name { font-size: 17px; line-height: 22px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.tile-name { font-size: 17px; line-height: 21px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .tile-sub { font-size: 13px; line-height: 18px; color: var(--faint); margin-top: -6px; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -2px; }
 .tags:empty { display: none; }
@@ -1091,3 +1125,78 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .imp-preview .row { min-height: 0; padding-top: 8px; padding-bottom: 8px; }
 .imp-preview .hint { margin: 0; padding: 4px 14px 8px; }
 .imp-stats { margin: 0 0 6px; }
+
+/* ---- App look (S2): layout B, set by js/look.js from spec.look ----
+   #app[data-look] carries the look's colours as inline variables (the Ledger names re-pointed, plus --look-*).
+   main.look carries the surface, shape, density and mood classes. An app without a look never gets any of this. */
+#app[data-look] {
+  color: var(--text); background: var(--bg);
+  /* Variables built from others at :root resolve there, so the look re-derives them from its own colours. */
+  --bar: color-mix(in srgb, var(--paper) 92%, transparent);
+  --glass-bg: color-mix(in srgb, var(--surface) 85%, transparent);
+  --glass-border: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.iface-scroll.look { --look-gap: 18px; display: flex; flex-direction: column; background: var(--paper); }
+#app .iface-scroll.look { padding-bottom: 0; }
+.iface-scroll.look-sheet { background: var(--look-head); }
+.look-soft { --look-r-sheet: 28px; --look-r-card: 20px; --look-r-btn: 999px; --r-md: 12px; --r-lg: 16px; --r-xl: 24px; }
+.look-sharp { --look-r-sheet: 10px; --look-r-card: 6px; --look-r-btn: 6px; --r-sm: 3px; --r-md: 6px; --r-lg: 8px; --r-xl: 10px; }
+.look-roomy { --look-gap: 22px; }
+.look-compact { --look-gap: 12px; }
+.look-roomy .row { min-height: 56px; padding-top: 14px; padding-bottom: 14px; }
+.look-compact .row { min-height: 42px; padding-top: 8px; padding-bottom: 8px; }
+
+/* The header band: app colour, the title and the screen's one action. Bleeds past the scroller's padding. */
+.look-head { margin: calc(-1 * (env(safe-area-inset-top) + 14px)) -28px 0 -20px; padding: calc(env(safe-area-inset-top) + 20px) 28px 22px 20px; background: var(--look-head); color: var(--look-head-ink); gap: 4px; }
+.look-head .date-cap { color: var(--look-head-sub); }
+.look-head .large-title { color: var(--look-head-ink); font-size: 36px; line-height: 1.05; font-weight: 700; letter-spacing: -0.035em; white-space: normal; }
+.look-sharp .look-head .large-title { text-transform: uppercase; font-weight: 800; letter-spacing: -0.02em; }
+.look-head .flow-live { color: var(--look-head-ink); }
+.btn.look-act { margin-top: 14px; min-height: 50px; background: var(--look-act); color: var(--look-act-ink); box-shadow: none; border-radius: var(--look-r-btn); }
+.look-sharp .btn.look-act { text-transform: uppercase; letter-spacing: 0.04em; font-size: 14.5px; }
+#app[data-look] .btn { border-radius: var(--look-r-btn, var(--r-md)); }
+#app[data-look] .btn.primary { background: var(--accent); color: var(--look-on-accent); }
+
+/* The body: one sheet, cards or flat. It takes over the scroller's bottom padding so a sheet reaches the bottom. */
+.look-body { flex: 1 0 auto; margin: 0 -28px 0 -20px; padding: 8px 28px calc(env(safe-area-inset-bottom) + 28px) 20px; }
+.has-fnav > .iface-scroll.look .look-body { padding-bottom: calc(var(--nav-clear) + 12px); }
+.has-fnav > .iface-scroll.look.has-bar .look-body, .has-fnav > .iface-scroll.look.has-dock .look-body { padding-bottom: 16px; }
+.look-sheet .look-body { background: var(--surface); border-radius: var(--look-r-sheet) var(--look-r-sheet) 0 0; padding-top: 14px; }
+.look-cards .look-body .card { border-radius: var(--look-r-card); box-shadow: none; }
+.look-cards .look-body > .block { margin-top: var(--look-gap); }
+.look-flat .look-body { border-top: 1px solid var(--line); margin-top: 0; }
+/* Sheet and flat: no card per block. Blocks sit on one surface, split by hairlines. */
+.look-sheet .look-body .card, .look-flat .look-body .card { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+.look-sheet .look-body .card.pad, .look-flat .look-body .card.pad { padding-left: 0; padding-right: 0; }
+.look-sheet .look-body .card > .row, .look-flat .look-body .card > .row { padding-left: 0; padding-right: 0; }
+.look-sheet .look-body .card > .row + .row::before, .look-flat .look-body .card > .row + .row::before { left: 0; }
+.look-sheet .look-body > .block + .block, .look-flat .look-body > .block + .block { margin-top: var(--look-gap); padding-top: var(--look-gap); border-top: 1px solid var(--line); }
+.look-sheet .look-body > .block:first-child, .look-flat .look-body > .block:first-child { margin-top: 4px; }
+
+/* ---- App look sheet (S2 M4) ---- */
+.scrim.clear { background: transparent; }
+.sheet.look-panel { max-height: 60%; overflow: hidden; gap: 10px; }
+.look-sec { display: flex; flex-direction: column; gap: 8px; }
+.look-sec .cap { margin: 0; }
+.look-starters { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 4px; margin: 0 -2px; scrollbar-width: none; }
+.look-starters::-webkit-scrollbar { display: none; }
+.look-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.look-chip i { width: 14px; height: 14px; border-radius: 50%; }
+.look-chip.on, .look-plain.on { box-shadow: inset 0 0 0 2px var(--ink); }
+.hue-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 3px 4px; }
+.hue-sw { height: 38px; border-radius: 12px; background: var(--sw); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.hue-sw.on { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12), 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+.hue-fine { display: flex; align-items: center; gap: 12px; }
+.hue-fine output { flex: none; min-width: 3ch; text-align: right; font-size: 13px; color: var(--ink-2); }
+.hue-range { flex: 1; min-width: 0; height: 28px; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; }
+.hue-range::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(to right, hsl(0 75% 55%), hsl(60 75% 50%), hsl(120 65% 45%), hsl(180 70% 45%), hsl(240 75% 60%), hsl(300 70% 55%), hsl(359 75% 55%)); }
+.hue-range::-moz-range-track { height: 10px; border-radius: 5px; background: linear-gradient(to right, hsl(0 75% 55%), hsl(60 75% 50%), hsl(120 65% 45%), hsl(180 70% 45%), hsl(240 75% 60%), hsl(300 70% 55%), hsl(359 75% 55%)); }
+.hue-range::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -8px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 2px var(--ink), 0 1px 3px rgba(0, 0, 0, 0.3); }
+.hue-range::-moz-range-thumb { width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 2px var(--ink); }
+.hue-range:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+.look-panel .seg-btn { min-height: 38px; }
+.look-plain { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 14px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font-size: 15px; font-weight: 600; text-align: left; }
+.look-plain .hint { font-weight: 400; }
+.look-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 0 2px 4px; margin: 0 -2px; overscroll-behavior: contain; }
+.look-actions { flex: none; padding-top: 4px; }
+.hue-sw:focus-visible, .look-chip:focus-visible, .look-plain:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

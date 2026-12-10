@@ -10,8 +10,9 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
+import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
+import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
@@ -96,6 +97,7 @@ const ICON = {
   back: svg('<path d="M15 5l-7 7 7 7"/>'),
   more: svg('<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  palette: svg('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>'),
   chev: svg('<path d="M9 5l7 7-7 7"/>', 'class="chev"'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   // "Orbit" (UI Designer, picked by Shaz Dec 7): a solid core with a satellite on an open tilted orbit.
@@ -221,10 +223,19 @@ function liveFlow(i) {
 }
 const fmtMinutes = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
 
-function ifaceCard(i) {
+// Home tile (S2 M3): icon, name, the tables it is bound to, and one small number: the rows in its first table.
+// An app with a look gets a soft tint of its hue; the rest keep the neutral tile from styles.css.
+function tileCount(i) {
+  const t = boundTables(i)[0];
+  if (!t) return '';
+  try { const n = rowCount(t); return `<span class="tile-stat"><span class="tile-val">${esc(fmtCount(n))}</span><span class="tile-cap">${n === 1 ? 'row' : 'rows'}</span></span>`; } catch { return ''; }
+}
+function ifaceCard(i, scheme) {
   const live = !!liveFlow(i);
-  return `<button class="tile iface-card" data-act="open" data-id="${i.id}">
-      <span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span>
+  const c = !openProblem(i.spec) ? tileColors(i.spec.look, scheme) : null;
+  const style = c ? ` style="--tile-bg:${c.bg};--tile-ink:${c.ink};--tile-ink2:${c.ink2}"` : '';
+  return `<button class="tile iface-card${c ? ' tinted' : ''}" data-act="open" data-id="${i.id}"${style}>
+      <span class="tile-top"><span class="iface-ico ${live ? 'live' : ''}" aria-hidden="true">${esc(i.spec.icon || '◻️')}</span>${tileCount(i)}</span>
       <span class="tile-name">${esc(i.spec.name)}</span>
       <span class="tags">${tableTags(i)}</span>${live ? '<span class="sr-only"> (in progress)</span>' : ''}
     </button>`;
@@ -261,16 +272,21 @@ function homeResume(list) {
 
 function homeScreen() {
   const list = loadInterfaces();
-  const tiles = list.map(ifaceCard).join('');
+  const t = THEME();
+  const scheme = t && t.resolved ? t.resolved() : 'light';
+  const tiles = list.map((i) => ifaceCard(i, scheme)).join('');
   const resume = homeResume(list);
+  const online = navigator.onLine !== false;
   return `<main class="scroll home ${resume ? 'has-bar' : ''}">
     ${installPrompt()}
+    <p class="cap date-cap">${esc(dateCap())}</p>
     <h1 class="large-title">${greeting()}</h1>
-    <div class="sec-h"><h2 class="cap">Interfaces · ${list.length}</h2>${list.length ? '<span class="sec-note">Press and hold for options</span>' : ''}</div>
-    <div class="grid iface-grid">${tiles}
-      <button class="tile iface-card new" data-act="new"><span class="iface-ico add" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span><span class="tile-sub">Pick an example or describe one</span></button>
-    </div>
-    ${list.length ? '' : '<p class="hint center">No interfaces installed. Your data is still in My Data.</p>'}
+    <section class="slab" aria-label="Your interfaces">
+      <div class="grid iface-grid">${tiles}</div>
+      <button class="tile iface-card new slot" data-act="new"><span class="slot-plus" aria-hidden="true">${ICON.plus}</span><span class="tile-name">New interface</span></button>
+      ${list.length ? '' : '<p class="slab-empty">No interfaces installed. Your data is still in My Data.</p>'}
+      <div class="slab-foot"><span class="slab-count">${list.length} interface${list.length === 1 ? '' : 's'}${list.length ? '<small>Hold a tile for options</small>' : ''}</span><span class="slab-dev"><i class="dev-dot" aria-hidden="true"></i>On this device${online ? '' : ' · offline'}</span></div>
+    </section>
     ${recentChats(list)}
     <div class="sec-h"><h2 class="cap">Your database</h2><span class="sec-links"><button class="sec-link" data-act="import-open">Import</button><button class="sec-link" data-act="export">Export</button></span></div>
     ${dbCard()}
@@ -629,14 +645,48 @@ function ifaceScreen() {
   const live = liveFlow(iface);
   const onFlow = live && live.screen === top.id;
   const liveTag = onFlow ? `<span class="flow-live" title="In progress"><span class="live-dot" aria-hidden="true"></span><span class="mono">${esc(fmtMinutes(live.minutes))}</span></span>` : '';
+  // App look (S2): layout B. The root screen's header takes the app colour and the screen's first primary button.
+  const look = normalizeLook(effectiveLook(iface));
+  let lift = '';
+  let skip = null;
+  if (look && stack.length === 1) {
+    const html = liftedAction((screen.blocks || [])[0]);
+    if (html) { lift = html; skip = new Set([`${screen.id}.0`]); }
+  }
   const head = stack.length > 1
     ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`
-    : `<div class="iface-head"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}</div>`;
+    : `<div class="iface-head${look ? ' look-head' : ''}"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}${lift}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top);
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true, skip });
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
-  return `${saveBanner()}<main class="scroll iface-scroll ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${parts.main}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
+  const body = look ? `<div class="look-body">${parts.main}</div>` : parts.main;
+  const html = `${saveBanner()}<main class="scroll iface-scroll ${look ? lookClasses(look) : ''} ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${body}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
+  return html;
+}
+
+// The look an app is drawn with right now: the saved one, or the pending one while the App look sheet is open
+// (that is how the sheet previews live; nothing is saved until Save).
+function effectiveLook(iface) {
+  const s = state.sheet;
+  if (s && s.kind === 'look' && s.id === iface.id) return s.plain ? null : s.look;
+  return iface.spec.look;
+}
+
+// The open app's look goes on #app itself (its CSS variables), so the screen, the floating nav, the edge tab and the
+// app's sheets all draw in it. Home, Data and the new-app screen keep the plain OneBase look. The browser bar
+// (theme-color) follows the app's header colour while it is open.
+function applyLook() {
+  const v = state.view;
+  const iface = v && v.type === 'iface' && !state.block ? getIface(v.id) : null;
+  const look = iface && !openProblem(iface.spec) ? normalizeLook(effectiveLook(iface)) : null;
+  const t = THEME();
+  const scheme = t && t.resolved ? t.resolved() : 'light';
+  const style = look ? lookStyle(look, scheme) : '';
+  if ($app.getAttribute('style') !== (style || null)) { if (style) $app.setAttribute('style', style); else $app.removeAttribute('style'); }
+  if (style) $app.dataset.look = '1'; else delete $app.dataset.look;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', look ? lookTokens(look, scheme).head : (t && t.BAR ? t.BAR[scheme] : meta.getAttribute('content')));
 }
 
 // The interface's own tabs, drawn in the floating pill: only on a tab screen at the root of the stack.
@@ -656,6 +706,64 @@ function edgeTab() {
   return `<button class="edge-tab ${pulse ? 'pulse' : ''}" data-act="drawer" aria-label="OneBase menu"><span class="edge-grip"><i></i><i></i></span></button>`;
 }
 
+// ---------- the App look sheet (S2 M4) ----------
+// A bottom sheet over the open app. state.sheet = { kind: 'look', id, look: a full look, plain: true when the plain
+// OneBase look is chosen }. Every change re-draws the app behind the sheet with the pending look (effectiveLook), and
+// nothing is saved until Save, which goes through saveSpec like any other spec edit (a new version, so Undo and
+// Version history work). Cancel just drops the pending look.
+const cap1 = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+function lookSummary(look) {
+  const k = normalizeLook(look);
+  return k ? `${cap1(k.mood)} · hue ${k.hue}` : 'Plain OneBase look';
+}
+const LOOK_SEGS = [
+  ['mood', 'Mood', LOOK_MOODS.map((m) => [m, cap1(m)])],
+  ['surface', 'Surface', LOOK_SURFACES.map((m) => [m, m === 'sheet' ? 'One sheet' : cap1(m)])],
+  ['shape', 'Shape', LOOK_SHAPES.map((m) => [m, cap1(m)])],
+  ['density', 'Density', LOOK_DENSITIES.map((m) => [m, cap1(m)])],
+];
+function lookSheet(s) {
+  const k = s.look;
+  const on = (v) => (!s.plain && v ? 'on' : '');
+  const segs = LOOK_SEGS.map(([key, label, opts]) => `<section class="look-sec"><h3 class="cap" id="lk-${key}">${label}</h3>
+      <div class="seg" role="radiogroup" aria-labelledby="lk-${key}">${opts.map(([v, text]) => `<button class="seg-btn ${on(k[key] === v)}" type="button" role="radio" aria-checked="${!s.plain && k[key] === v}" data-act="look-set" data-key="${key}" data-val="${v}">${esc(text)}</button>`).join('')}</div></section>`).join('');
+  const starters = Object.entries(STARTER_LOOKS).map(([name, l]) => `<button class="look-chip ${on(lookEquals(k, l))}" type="button" aria-pressed="${!s.plain && lookEquals(k, l)}" data-act="look-start" data-name="${name}"><i style="background:${swatchColor(l.hue)}" aria-hidden="true"></i>${esc(cap1(name))}</button>`).join('');
+  const swatches = HUE_STEPS.map((h) => `<button class="hue-sw ${on(k.hue === h)}" type="button" style="--sw:${swatchColor(h)}" aria-label="Hue ${h}" aria-pressed="${!s.plain && k.hue === h}" data-act="look-hue" data-hue="${h}"></button>`).join('');
+  return `<div class="look-scroll"><div class="sheet-head"><div><h2>App look</h2><p>Changes show on the app behind this sheet. Nothing is kept until you save.</p></div></div>
+    <section class="look-sec"><h3 class="cap">Starter looks</h3><div class="look-starters">${starters}</div></section>
+    <section class="look-sec"><h3 class="cap" id="lk-hue">Colour</h3><div class="hue-grid" role="group" aria-labelledby="lk-hue">${swatches}</div>
+      <div class="hue-fine"><input type="range" class="hue-range" min="0" max="359" step="1" value="${k.hue}" data-input="look-hue" aria-label="Fine hue"><output class="mono" aria-hidden="true">${k.hue}</output></div></section>
+    ${segs}
+    <button class="look-plain ${s.plain ? 'on' : ''}" type="button" aria-pressed="${!!s.plain}" data-act="look-plain">Plain OneBase look<span class="hint">No colours of its own. Removes the look from this app.</span></button>
+    <!-- M4b: role overrides (Advanced, collapsed): background, surface, accent and text by role, contrast enforced. -->
+    </div>
+    <div class="sheet-actions look-actions"><button class="btn" type="button" data-act="close-sheet">Cancel</button><button class="btn primary" type="button" data-act="look-save">Save</button></div>`;
+}
+// The slider moves a lot of times a second, so it does not re-render (that would drop the drag): it re-colours the app
+// and brings the sheet's own marks up to date in place.
+function syncLookSheet() {
+  const s = state.sheet;
+  if (!s || s.kind !== 'look') return;
+  const k = s.look;
+  const mark = (el, v) => { el.classList.toggle('on', !s.plain && v); if (el.hasAttribute('aria-checked')) el.setAttribute('aria-checked', String(!s.plain && v)); if (el.hasAttribute('aria-pressed')) el.setAttribute('aria-pressed', String(!s.plain && v)); };
+  $app.querySelectorAll('.hue-sw').forEach((el) => mark(el, Number(el.dataset.hue) === k.hue));
+  $app.querySelectorAll('[data-act="look-set"]').forEach((el) => mark(el, k[el.dataset.key] === el.dataset.val));
+  $app.querySelectorAll('.look-chip').forEach((el) => mark(el, lookEquals(k, STARTER_LOOKS[el.dataset.name])));
+  const plain = $app.querySelector('.look-plain');
+  if (plain) { plain.classList.toggle('on', !!s.plain); plain.setAttribute('aria-pressed', String(!!s.plain)); }
+  const out = $app.querySelector('.hue-fine output');
+  if (out) out.textContent = String(k.hue);
+}
+// A change from the sheet: update the pending look and redraw the app behind it.
+function lookChange(mut, focus) {
+  const s = state.sheet;
+  if (!s || s.kind !== 'look') return;
+  mut(s.look);
+  s.plain = false;
+  s.focus = focus || null;
+  render();
+}
+
 function drawerSheet(s) {
   const i = getIface(s.id);
   const bound = Object.values(i.bindings).map((b) => `<b>${esc(b.table)}</b> (${esc(accessLabel(b.access).toLowerCase())})`).join(', ');
@@ -672,6 +780,7 @@ function drawerSheet(s) {
     <div class="drawer-rows">
       ${row('back', ICON.homeLine, 'Home')}
       ${row('menu-bind', ICON.link, 'Data &amp; bindings', `<span class="mono">${esc(tables.join(', ') || 'no tables')}${access ? ` · ${esc(access)}` : ''}</span>`)}
+      ${row('look-open', ICON.palette, 'App look', esc(lookSummary(i.spec.look)))}
       ${row('menu-history', ICON.history, 'Version history', `${vs.length} version${vs.length === 1 ? '' : 's'} · restore any`)}
       ${row('import-open', ICON.import, 'Import data…', 'CSV, TSV or JSON into this app', `data-iface="${esc(i.id)}"`)}
       ${row('import-history', ICON.history, 'Import history', 'Undo an import')}
@@ -1439,6 +1548,12 @@ function sheetHtml() {
     const body = s.kind === 'import-src' ? importSrcSheet(s) : s.kind === 'import' ? importMapSheet(s) : s.kind === 'import-photo' ? importPhotoSheet(s) : importHistorySheet(s);
     return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit import ${fresh}" role="dialog" aria-label="Import data"><div class="grabber"></div>${body}</div>`;
   }
+  if (s.kind === 'look') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    // A clear scrim: the app behind stays fully visible to preview the look. It has no tap target, so a stray tap can't cancel.
+    return `<div class="scrim clear ${fresh}"></div><div class="sheet look-panel ${fresh}" role="dialog" aria-label="App look"><div class="grabber"></div>${lookSheet(s)}</div>`;
+  }
   if (s.kind === 'drawer') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -1503,6 +1618,7 @@ function render() {
   if (state.undo && (state.block || !state.view || state.view.type !== 'iface' || state.view.id !== state.undo.ifaceId)) dropUndo();
   if (state.block) {
     $app.innerHTML = blockScreen();
+    applyLook();
     $app.classList.remove('has-fnav');
     lastKey = '';
     return;
@@ -1528,6 +1644,8 @@ function render() {
     logKeep = { ref: logForm.dataset.form, vals: {} };
     logForm.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue || i.dataset.touched) logKeep.vals[i.name] = i.value; });
   }
+  const lookSheetEl = state.sheet && state.sheet.kind === 'look' ? $app.querySelector('.look-scroll') : null;
+  const lookTop = lookSheetEl ? lookSheetEl.scrollTop : 0;
   const chipScroll = {};
   $app.querySelectorAll('[data-chips]').forEach((el) => { chipScroll[el.dataset.chips] = el.scrollLeft; });
   let body;
@@ -1536,6 +1654,12 @@ function render() {
   else body = (state.tab === 'home' ? homeScreen() : state.tab === 'market' ? marketScreen() : dataScreen()) + tabbar();
   const immersive = !!(state.view && state.view.type === 'iface');
   $app.innerHTML = (immersive ? '' : topbar()) + body + sheetHtml() + (state.toast ? `<div class="toast">${esc(state.toast)}</div>` : '') + undoHtml();
+  applyLook();
+  if (state.sheet && state.sheet.kind === 'look') {
+    const ls = $app.querySelector('.look-scroll');
+    if (ls) ls.scrollTop = lookTop;
+    if (state.sheet.focus) { const f = $app.querySelector(state.sheet.focus); if (f) f.focus({ preventScroll: true }); state.sheet.focus = null; }
+  }
   $app.classList.toggle('has-fnav', !!$app.querySelector(':scope > .fnav'));
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
@@ -2354,6 +2478,43 @@ const actions = {
   drawer() {
     if (!state.view || state.view.type !== 'iface' || state.sheet) return;
     state.sheet = { kind: 'drawer', id: state.view.id, fresh: true };
+    render();
+  },
+  'look-open'() {
+    const d = state.sheet;
+    if (!d || d.kind !== 'drawer') return;
+    const cur = normalizeLook(getIface(d.id).spec.look);
+    state.sheet = { kind: 'look', id: d.id, fresh: true, look: cur || { ...LOOK_DEFAULT }, plain: !cur };
+    render();
+  },
+  'look-hue'(el) { lookChange((l) => { l.hue = Number(el.dataset.hue); }, `.hue-sw[data-hue="${el.dataset.hue}"]`); },
+  'look-set'(el) { lookChange((l) => { l[el.dataset.key] = el.dataset.val; }, `[data-act="look-set"][data-key="${el.dataset.key}"][data-val="${el.dataset.val}"]`); },
+  'look-start'(el) {
+    const l = STARTER_LOOKS[el.dataset.name];
+    if (l) lookChange((cur) => { Object.assign(cur, l); }, `.look-chip[data-name="${el.dataset.name}"]`);
+  },
+  'look-plain'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'look') return;
+    s.plain = true;
+    s.focus = '.look-plain';
+    render();
+  },
+  'look-save'() {
+    const s = state.sheet;
+    if (!s || s.kind !== 'look') return;
+    const iface = getIface(s.id);
+    if (!iface) return;
+    const spec = clone(iface.spec);
+    if (s.plain) delete spec.look; else spec.look = { ...s.look };
+    const errs = validateSpec(spec);
+    if (errs.length) { toast(errs[0]); return; }
+    const changed = s.plain ? iface.spec.look !== undefined : !lookEquals(iface.spec.look, s.look);
+    state.sheet = null;
+    if (changed) {
+      saveSpec(iface.id, spec, 'Changed the look');
+      toast(s.plain ? 'Back to the plain look' : 'Look saved');
+    }
     render();
   },
   'agent-chat'() {
@@ -3366,6 +3527,13 @@ $app.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset && el.dataset.search) { onSearchInput(el); return; }
   if (el.dataset && el.dataset.calc && el.dataset.key) { onCalcInput(el); return; }
+  if (el.dataset && el.dataset.input === 'look-hue' && state.sheet && state.sheet.kind === 'look') {
+    state.sheet.look.hue = Number(el.value);
+    state.sheet.plain = false;
+    applyLook();
+    syncLookSheet();
+    return;
+  }
   if (el.type === 'range') { const out = el.parentElement && el.parentElement.querySelector('output'); if (out) out.textContent = `${out.dataset.prefix || ''}${el.value}${out.dataset.suffix || ''}`; }
   if (el.form && el.form.dataset && el.form.dataset.form) syncFormWhen(el.form);
   if (el.matches('textarea[name="msg"]')) {
@@ -3395,6 +3563,7 @@ const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 // Enter sends on a desktop keyboard; on touch devices it is a newline and the button sends.
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
+  if (e.key === 'Escape' && state.sheet && state.sheet.kind === 'look') { e.preventDefault(); actions['close-sheet'](); return; }
   // The agent sheet is modal: Escape closes it and Tab cycles inside it.
   if (state.sheet && (state.sheet.kind === 'agent-chat' || state.sheet.kind === 'ai-consent')) {
     if (e.key === 'Escape') { e.preventDefault(); actions['close-sheet'](); return; }

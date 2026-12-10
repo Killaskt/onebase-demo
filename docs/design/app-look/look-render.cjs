@@ -1,0 +1,9 @@
+const { chromium } = require('playwright'); const D = __dirname + '/';
+const A = [['workout', 'Lift Log', 'Red · Bold · One sheet · Sharp · Compact'], ['journal', 'Daily Notes', 'Sage · Calm · Flat · Soft · Roomy'], ['budget', 'Money', 'Teal · Dark · Cards · Soft · Compact']];
+(async () => {
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  for (const [n] of A) { const p = await ctx.newPage(); await p.goto('file://' + D + 'look-' + n + '.html'); await p.evaluate(() => document.fonts.ready); await p.waitForTimeout(150); await p.screenshot({ path: D + 'png/look-' + n + '.png' }); }
+  const html = '<body style="margin:0;background:#EDEDEA;font-family:Geist Mono,monospace"><div style="display:flex;gap:32px;padding:40px;width:max-content">' + A.map(([n, t, k]) => '<div><img src="file://' + D + 'png/look-' + n + '.png" width="330" height="714" style="border-radius:28px;box-shadow:0 12px 30px rgba(26,26,26,.14);display:block"><div style="font:600 17px Instrument Sans,sans-serif;color:#1A1A1A;margin-top:16px">' + t + '</div><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#5E5E5A;margin-top:6px">' + k + '</div></div>').join('') + '</div><div style="padding:0 40px 36px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#5E5E5A">Same grammar: header + one action · body · pill nav · amber agent. Five choices change the rest.</div></body>';
+  require('fs').writeFileSync(D + 'looks.html', html);
+  const o = await (await b.newContext({ viewport: { width: 1180, height: 900 }, deviceScaleFactor: 2 })).newPage(); await o.goto('file://' + D + 'looks.html'); await o.evaluate(() => document.fonts.ready); await o.waitForTimeout(400); await o.screenshot({ path: D + 'png/looks-compare.png', fullPage: true }); await b.close();
+})();

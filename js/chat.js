@@ -11,6 +11,7 @@
 // about 2k tokens (js/tools.js).
 import { getKey } from './agent.js';
 import { toolDefinition, MAX_TOOLS_PER_TURN } from './tools.js';
+import { BUCKETS, COMPARE_AGGS, RANGE_MIN, RANGE_MAX } from './insight.js';
 
 export const CHAT_MODEL = 'claude-haiku-5-5';
 export const BUILD_MODEL = 'claude-sonnet-5-5';
@@ -42,9 +43,38 @@ export function builtinTools(ifaceIds) {
   const ids = ifaceIds.length ? { type: 'string', enum: [...ifaceIds] } : { type: 'string', maxLength: 64 };
   return [
     { name: 'onebase__list_tools', description: 'Load the tools of one installed interface so you can use them on the next step.', input_schema: { type: 'object', properties: { interface: ids }, required: ['interface'], additionalProperties: false } },
+    compareTool(ids),
     { name: 'onebase__build_interface', description: 'Hand a request for a NEW interface to the OneBase builder. The person confirms first.', input_schema: { type: 'object', properties: { request: { type: 'string', maxLength: 500 } }, required: ['request'], additionalProperties: false } },
     { name: 'onebase__edit_interface', description: 'Hand a change to an existing interface to the OneBase builder. The person confirms first.', input_schema: { type: 'object', properties: { interface: ids, request: { type: 'string', maxLength: 500 } }, required: ['interface', 'request'], additionalProperties: false } },
   ];
+}
+
+// "Ask your life": one fixed comparison of two interfaces over time (js/insight.js). The model only fills in this plan;
+// the app validates it, builds the SQL itself and returns aggregates (bucketed totals and a correlation), never rows.
+// Own-key chat only: the free server accepts summary tools only (docs/ask-your-life.md).
+function compareTool(ids) {
+  const side = (what) => ({
+    type: 'object', description: what, additionalProperties: false, required: ['interface', 'slot', 'date', 'agg'],
+    properties: {
+      interface: ids, slot: { type: 'string', maxLength: 64 },
+      date: { type: 'string', maxLength: 64, description: 'a date or datetime column of the slot' },
+      value: { type: ['string', 'null'], maxLength: 64, description: 'a number column of the slot; null with agg count' },
+      agg: { type: 'string', enum: COMPARE_AGGS },
+    },
+  });
+  return {
+    name: 'onebase__compare',
+    description: 'Compare two interfaces over time: both are bucketed by day, week or month and lined up. Returns the paired buckets, a correlation, and how b differs when a is high or low. Only totals, no rows. Use slot and column names from the summary. The person is asked first.',
+    input_schema: {
+      type: 'object', additionalProperties: false, required: ['a', 'b', 'bucket'],
+      properties: {
+        a: side('The series to rank by (the cause you suspect)'), b: side('The series to look at (the effect)'),
+        bucket: { type: 'string', enum: BUCKETS },
+        lag: { type: 'integer', enum: [0, 1], description: '1 pairs each bucket of a with the NEXT bucket of b' },
+        range_days: { type: 'integer', minimum: RANGE_MIN, maximum: RANGE_MAX, description: 'default 90' },
+      },
+    },
+  };
 }
 
 // The interface summary block (names, schema, counts only). `onScreen` is the id of the interface being used.

@@ -21,6 +21,7 @@ const FILES = [
   'js/agent.js',
   'js/chat.js',
   'js/tools.js',
+  'js/insight.js',
   'js/free-chat.js',
   'js/import.js',
   'js/import-store.js',

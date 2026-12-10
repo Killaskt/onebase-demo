@@ -18,6 +18,7 @@ import { diffSpecs } from './specdiff.js';
 import { getKey, setKey, askModel, serverAvailable, MODELS, getModel, setModel, scriptedNew, scriptedEdit, scriptedSuggestions, SCRIPTED_NEW } from './agent.js';
 import { availableTools, toolDefinition, previewTool, executeTool, undoAction, logAction, setLogStatus, interfaceSummary, toolsEnabled, setToolsEnabled, forgetToolsSwitch, isThirdParty, ensureOriginColumn, ORIGIN_COLUMN_SQL, splitName, toolsOf, WRITE_OPS, MAX_TOOLS_PER_TURN } from './tools.js';
 import { ensureAiConsent, setConsentAsker, hasAiConsent, setAiConsent, AI_CONSENT_COPY } from './ai-consent.js';
+import { previewCompare, runCompare } from './insight.js';
 import { runChat, builtinTools, summaryText, scriptedChat, SCRIPTED_CHAT, NO_KEY_LINE } from './chat.js';
 import { parseSource, inferColumns, guessMapping, validateMapping, setColumn, fillDateFormats, targetKey, localeDateFormat, describeForBuilder, DATE_FORMATS, DATE_FORMAT_LABEL, MAX_BYTES, sizeMessage } from './import.js';
 import { importTargets, findSavedMapping, runImport, listImports, previewUndo, undoImport, ensureImportTables, recordImportAi, importStats, importCosts } from './import-store.js';
@@ -940,6 +941,35 @@ async function agentCall(c, name, input, free = false) {
     c.inPlay.add(i.id);
     const ts = availableTools(i, { excluded: CONNECTOR_TABLES }).filter((t) => !free || isFreeTool(t));
     return { content: JSON.stringify({ interface: i.id, tools: ts.map((t) => ({ name: t.qualified, description: t.description })) }) };
+  }
+  if (name === 'onebase__compare') {
+    // "Ask your life": aggregates over two interfaces, one consent card. Own key only (free chat never offers it).
+    if (free) { ownKeyNote(c); return { content: 'Needs the person\'s own key: free chat gets summaries only.', isError: true }; }
+    const eligible = all.filter((i) => toolsEnabled(i, CATALOG_KEYS));
+    let pv;
+    try { pv = previewCompare(input, eligible, { excluded: CONNECTOR_TABLES }); } catch (e) { pv = { error: e.message }; }
+    if (pv.error) return { content: `Error: ${pv.error}`, isError: true };
+    flushStream(c);
+    const card = { kind: 'read', where: 'Ask your life · compare', title: pv.title, params: pv.params, lines: pv.lines, always: false };
+    let ok = true;
+    if (c.always) c.items.push({ ...card, role: 'consent', id: ++consentSeq, status: 'auto' });
+    else ok = await askConsent(c, card);
+    if (state.agent !== c) ok = false;
+    const logIt = (status) => { if (isWritable()) logAction({ chat: c.id, iface: null, tool: name, op: 'compare', params: input, status }); };
+    if (!ok) { logIt('denied'); return { content: 'The person denied this action. Do not try it again in this message.', isError: true }; }
+    try {
+      const out = runCompare(pv.plan);
+      logIt('done');
+      const text = `Compared ${pv.plan.a.name} with ${pv.plan.b.name} by ${pv.plan.bucket}`;
+      c.items.push({ role: 'action', text, undo: null, logId: null });
+      render();
+      return { content: JSON.stringify(out), summary: text };
+    } catch (e) {
+      logIt('failed');
+      c.items.push({ role: 'error', text: `compare failed: ${e.message}` });
+      render();
+      return { content: `Error: ${e.message}`, isError: true };
+    }
   }
   if (free && name === 'onebase__needs_own_key') { ownKeyNote(c); return { content: JSON.stringify({ shown: true }) }; }
   if (free && (name === 'onebase__build_interface' || name === 'onebase__edit_interface')) return { content: 'Building is not available in free chat. Use New interface.', isError: true };

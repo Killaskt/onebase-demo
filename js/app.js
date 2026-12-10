@@ -4124,8 +4124,17 @@ function saveEntry(form) {
   const s = state.sheet;
   if (!s || s.kind !== 'entry') return;
   if (!isWritable()) { s.error = 'OneBase is open in another tab, so nothing can be changed here.'; render(); return; }
+  // Only fields the person changed: an untouched field (a date shown in the phone's picker included) keeps its stored value.
+  // The browser may tidy a value it shows (seconds dropped from a time), so "untouched" compares with that tidied form.
   const changes = {};
-  for (const [k, val] of new FormData(form).entries()) changes[k] = val;
+  for (const el of form.querySelectorAll('input[name]')) {
+    const orig = el.dataset.orig ?? '';
+    const probe = document.createElement('input');
+    probe.type = el.type; probe.value = orig;
+    if (el.value === orig || el.value === probe.value) continue;
+    changes[el.name] = el.value;
+  }
+  if (!Object.keys(changes).length) { state.sheet = null; toast('Nothing changed'); render(); return; }
   try {
     const { before, values } = updateEntry(s.table, s.rid, changes);
     state.sheet = null;

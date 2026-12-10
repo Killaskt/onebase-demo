@@ -191,12 +191,13 @@ export function tableSummary(table, state = {}, { now = new Date(), interfaces =
   const numCol = info.find((c) => !lockedColumn(c) && !links.has(c.name) && c.kind === 'number' && validIdent(c.name));
   const tiles = [];
   const n = Number(query(`SELECT COUNT(*) AS n FROM ${qi(table)}${w.sql}`, w.params)[0].n);
-  tiles.push({ label: state.period && state.period !== 'all' ? 'Entries in period' : 'Entries', value: n });
+  // Short labels so three tiles fit at phone width; `of` is the small second line (the period or the field).
+  tiles.push({ label: 'Entries', of: state.period && state.period !== 'all' ? 'in this period' : '', value: n });
   if (numCol && n) {
     const r = query(`SELECT AVG(${qi(numCol.name)}) AS a, MAX(${qi(numCol.name)}) AS m FROM ${qi(table)}${w.sql}`, w.params)[0];
     const name = numCol.name.replace(/_/g, ' ');
     const round = (v) => (v == null ? '–' : Math.round(Number(v) * 10) / 10);
-    tiles.push({ label: `Average ${name}`, value: round(r.a) }, { label: `Top ${name}`, value: round(r.m) });
+    tiles.push({ label: 'Average', of: name, value: round(r.a) }, { label: 'Top', of: name, value: round(r.m) });
   }
   return tiles;
 }

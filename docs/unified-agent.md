@@ -63,7 +63,9 @@ free/own-key model rules, server validation, Undo or draft persistence changed. 
   (`onebase.agentChats`, the last 20, text only) and give the model its questions and answers back when reopened. New
   chat never deletes anything.
 - **Empty state.** One grey line ("Ask about your apps, or describe a new one." / "Ask about Expense Log or describe a
-  change."). Build mode keeps its starter ideas.
+  change."). Build mode keeps its starter ideas, and a fresh chat on Home shows the same idea cards under the line:
+  a tap turns the chat into a build chat (free: sends the quick idea; own key: fills the box). Not inside an app.
+  Later these cards are where data-based app suggestions go.
 - **Suggestions.** A slim row of 2 to 4 chips is always just above the message box (not in the stream), refreshed
   after every turn by simple rules, no AI: Home ideas to ask or build; inside an app a question from its own columns plus
   "Add a field…", "Change the look", "Add a chart"; with a pinned draft "Preview" and "Refine…"; after a build or edit the

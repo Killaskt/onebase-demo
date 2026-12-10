@@ -721,7 +721,7 @@ html[data-theme="dark"] .active-bar { box-shadow: 0 0 0 1px var(--line), var(--f
 .starter { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 11px 12px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); text-align: left; touch-action: manipulation; min-width: 0; }
 .starter:active { background: var(--fill); }
 .starter-icon { font-size: 22px; line-height: 1.1; }
-.starter b { font-size: 14.5px; }
+.starter b { font-size: 14.5px; font-weight: 600; }
 .starter span:last-child { font-size: 12.5px; line-height: 1.35; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .status .dot { animation: none; } .plan summary::before { transition: none; } }
 

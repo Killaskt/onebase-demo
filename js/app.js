@@ -1064,6 +1064,8 @@ function agentChatSheet() {
       const es = emptyState({ onScreen: here ? { name: here.spec.name, needs: here.spec.needs } : null });
       lead = `<div class="agent-empty-wrap"><p class="agent-empty">${esc(es.line)}</p></div>`;
     }
+    // A fresh chat on Home also shows the app idea cards; tapping one turns the chat into a build chat.
+    if (!here) lead += startersHtml();
   }
   // The suggestions row above the message box: always there, refreshed after every turn from where the person is.
   // Without AI the scripted examples stay (they are the only things that answer).
@@ -3201,6 +3203,8 @@ const actions = {
     const c = state.agent;
     const st = STARTERS[Number(el.dataset.i)];
     if (!st || c.busy || (c.build && c.build.chat.length)) return;
+    // From a fresh Home chat the idea starts a build, as on the New interface tile.
+    if (c.mode !== 'build') { if (c.items.length) return; c.mode = 'build'; c.scope = null; }
     if (!getKey()) { if (st.quick) sendAgent(st.quick); return; }
     // With a key the idea goes into the box, so the user can adjust it before sending.
     state.drafts.agent = st.prompt;

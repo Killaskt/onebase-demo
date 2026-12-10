@@ -463,3 +463,33 @@ for (const theme of ['light', 'dark']) {
     });
   });
 }
+
+test('a fresh Home chat shows the app idea cards; a tap starts a build; none inside an app', async ({ page }) => {
+  const seen = await setup(page);
+  const dlg = await open(page);
+  // Free: the ideas that work without a key, under the one empty line.
+  await expect(dlg.locator('.agent-empty')).toBeVisible();
+  await expect(dlg.locator('.starter')).toHaveCount(2);
+  await dlg.locator('.starter', { hasText: 'Workout log' }).click();
+  await expect(dlg.locator('.loc-pill')).toHaveText('New app');
+  await expect.poll(() => seen.build.length).toBe(1);
+  await expect(dlg.locator('.starter')).toHaveCount(0);
+  await expect(dlg.locator('.msg.me').first()).toContainText('Build me a workout tracker');
+});
+
+test('idea cards with a key: all six on Home, a tap fills the box in a build chat; inside an app there are none', async ({ page }) => {
+  const seen = await setup(page, { key: true });
+  let dlg = await open(page);
+  await expect(dlg.locator('.starter')).toHaveCount(6);
+  await dlg.locator('.starter', { hasText: 'Plant care' }).click();
+  await expect(dlg.locator('.loc-pill')).toHaveText('New app');
+  await expect(dlg.locator(MSG)).toHaveValue(/Keep track of my plants/);
+  expect(seen.build.length + seen.chat.length).toBe(0);
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await page.locator('.tile[data-id="iexp"]').click();
+  dlg = await open(page);
+  await dlg.getByRole('button', { name: 'Chats' }).click();
+  await dlg.getByRole('button', { name: /New chat/ }).click();
+  await expect(dlg.locator('.loc-pill')).toHaveText('in Spend Log');
+  await expect(dlg.locator('.starter')).toHaveCount(0);
+});

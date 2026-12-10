@@ -73,9 +73,10 @@ test('"Do I lift more on days I sleep well?": compare across two apps, one card,
 
   const card = dlg.locator('.consent-card');
   await expect(card).toBeVisible();
-  await expect(card.locator('.cc-title')).toHaveText('Compare Sleep with Gym by day');
-  await expect(card.locator('dd').nth(0)).toContainText('avg of hours in Sleep (sleep_nights)');
-  await expect(card.locator('dd').nth(1)).toContainText('sum of volume in Gym (gym_sessions)');
+  await expect(card.locator('.cc-title')).toHaveText('Compare Sleep with Gym?');
+  await expect(card.locator('.cc-detail')).toContainText('avg of hours in Sleep (sleep_nights)');
+  await expect(card.locator('.cc-detail')).toContainText(' vs sum of volume in Gym (gym_sessions)');
+  await expect(card.locator('.cc-detail')).toContainText('last 30 days');
   await expect(card).toContainText('no rows');
   expect(JSON.stringify(bodies)).not.toContain('"series"'); // nothing computed before consent
   // The model was offered the tool, with the installed interface ids as its enum.

@@ -83,11 +83,14 @@ test('free chat answers from summaries: one count, after consent; only names and
   await setup(page);
   const m = await mockFree(page, [use('igym__count_sets'), say('You have logged 12 sets.')]);
   const dlg = await openChat(page);
-  await expect(dlg.locator('.free-chat-note')).toContainText('Free chat sees summaries only');
+  await expect(dlg.locator('.free-chat-note')).toContainText('Free · rows never leave your phone');
+  await dlg.getByRole('button', { name: 'About privacy' }).click(); // Minimal chat: the full wording sits behind the ⓘ
+  await expect(dlg.locator('.privacy')).toContainText('Free chat sees summaries only');
   await expect(dlg.getByRole('button', { name: 'How many rows are in each table?' })).toHaveCount(0); // no scripted chips
   await send(page, 'How many sets have I logged?');
   const card = dlg.locator('.consent-card');
-  await expect(card.locator('.cc-title')).toContainText('Work out a count');
+  await expect(card.locator('.cc-title')).toHaveText('Read your Gym?');
+  await expect(card.locator('.cc-detail')).toContainText('Totals only');
   await card.locator('[data-act="consent-allow"]').click();
   await expect(dlg.locator('.msg.them .bubble').last()).toHaveText('You have logged 12 sets.');
   expect(m.sent).toHaveLength(2);

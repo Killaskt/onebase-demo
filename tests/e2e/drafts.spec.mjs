@@ -59,7 +59,8 @@ test('a chat survives leaving, install, reload and delete', async ({ page }) => 
   await expect(page.locator('.recent .item-sub').first()).toContainText('Installed as Alley Leaderboard');
   await page.locator('.recent [data-act="draft-open"]').first().click();
   await expect(page.locator('.pin-draft')).toHaveCount(0); // saved: nothing is pinned any more
-  await expect(page.locator('.draft [data-act="build-open"]')).toHaveText('Open Alley Leaderboard');
+  await expect(page.locator('.draft [data-act="build-open"]')).toHaveText('Open ›'); // minimal chat, compact card: the name is the card title
+  await expect(page.locator('.draft [data-act="build-open"]')).toHaveAttribute('aria-label', 'Open Alley Leaderboard');
   await page.locator('.draft [data-act="build-open"]').click();
   await expect(page.locator('.navbar, .iface-head, .iface-scroll').first()).toBeVisible();
   await expect(page.locator('.msg.me')).toHaveCount(0);

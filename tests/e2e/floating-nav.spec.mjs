@@ -430,8 +430,13 @@ test('reduced motion: no press, open or tab animation', async ({ page }) => {
   const t = await page.evaluate(() => [getComputedStyle(document.querySelector('.agent-fab')).transitionDuration, getComputedStyle(document.querySelector('.fpill .tab')).transitionDuration]);
   for (const d of t) expect(d.split(',').every((x) => parseFloat(x) === 0)).toBe(true);
   await page.locator('.agent-fab').click();
-  const anim = await page.evaluate(() => getComputedStyle(document.querySelector('.sheet.agent-chat')).animationName);
-  expect(anim).toBe('none');
+  // The agent sheet may only fade (opacity keyframes) in reduced motion: no rise, no morph from the button.
+  const look = await page.evaluate(() => {
+    const el = document.querySelector('.sheet.agent-chat');
+    return { anim: getComputedStyle(el).animationName, scripted: el.getAnimations().filter((a) => !(a instanceof CSSAnimation)).length };
+  });
+  expect(['none', 'fade']).toContain(look.anim);
+  expect(look.scripted).toBe(0);
 });
 
 test('agent button shows the Orbit icon in white on the accent fill (light and dark)', async ({ page }) => {

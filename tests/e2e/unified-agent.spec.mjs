@@ -70,9 +70,11 @@ test('(a) the New interface tile opens the shared chat in build mode; a build gi
   // The one chat sheet, in build mode: the starter ideas, the model line, no separate screen.
   await expect(sheet(page)).toBeVisible();
   await expect(page.locator('.navbar')).toHaveCount(0);
-  await expect(sheet(page).locator('.agent-scene')).toContainText('Building a new app');
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('New app'); // Minimal chat: the location pill replaces the scene sentence
   await expect(sheet(page).locator('.starter')).toHaveCount(2); // free: the ideas that work without a key
-  await expect(sheet(page).locator('.model-pick')).toContainText('Sonnet builds new apps');
+  await sheet(page).locator('.model-pick').click(); // the Free button explains the models on tap
+  await expect(sheet(page).locator('.model-note')).toContainText('Sonnet builds new apps');
+  await sheet(page).locator('.model-pick').click();
   await page.screenshot({ path: `${SHOTS}/a-build-mode.png` });
 
   await say_(page, 'an app to simply calculate stock what ifs');
@@ -83,12 +85,16 @@ test('(a) the New interface tile opens the shared chat in build mode; a build gi
   // The build card: the reply, the plan (collapsed), the preview card of the app; the draft is pinned with Save and Discard.
   const card = sheet(page).locator('.build-msg').last();
   await expect(card.locator('.draft .item-title')).toHaveText('Stock What-If', { timeout: 15_000 });
-  await expect(card.locator('details.plan summary')).toHaveText('How I thought about this');
-  await expect(card.locator('details.plan')).not.toHaveAttribute('open', '');
+  // The thinking is folded into the one summary line above the reply (minimal chat).
+  const sum = card.locator('details.turn-sum');
+  await expect(sum).not.toHaveAttribute('open', '');
+  await sum.locator('summary').click();
+  await expect(sum.locator('.plan-h')).toHaveText('How I thought about this');
+  await sum.locator('summary').click();
   const pin = sheet(page).locator('.pin-draft');
   await expect(pin).toContainText('Stock What-If');
   await expect(pin.locator('[data-act="draft-bind"]')).toHaveText('Save');
-  await expect(pin.locator('[data-act="draft-discard"]')).toBeVisible();
+  await expect(pin.getByRole('button', { name: 'More for Stock What-If' })).toBeVisible(); // Discard sits in the ⋯ menu
   await page.screenshot({ path: `${SHOTS}/a-build-card.png` });
 
   // The builder got the request and nothing else; new apps are built with Sonnet.
@@ -153,18 +159,18 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
 
   await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
   await page.locator('.agent-fab').click();
-  await expect(sheet(page).locator('.agent-scene')).toContainText('You are in Bowling Scorer');
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('in Bowling Scorer');
   await say_(page, 'add a mood field');
   const consent = sheet(page).locator('.consent-card');
-  await expect(consent.locator('.cc-title')).toHaveText('Change Bowling Scorer with the builder?');
-  await expect(consent.locator('dd')).toHaveText(['add a mood field']);
+  await expect(consent.locator('.cc-title')).toHaveText('Change Bowling Scorer?');
+  await expect(consent.locator('.cc-detail')).toHaveText('“add a mood field”');
   await expect(consent).toContainText('Haiku first');
   await consent.locator('[data-act="consent-allow"]').click();
 
   // The change is made in this chat: a build card with what changed, Undo and the model note. The chat stays open.
   const card = sheet(page).locator('.build-msg').last();
   await expect(card.locator('.changes')).toBeVisible({ timeout: 15_000 });
-  await expect(card.locator('.changes-model')).toHaveText('Made with Haiku');
+  await expect(card.locator('.turn-sum .turn-text')).toHaveText('Changed with Haiku'); // the model note is on the summary line
   await expect(card.getByRole('button', { name: 'Undo' })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/b-edit-card.png` });
   const now = await bowling(page);
@@ -191,7 +197,7 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
   await expect(sheet(page)).toBeVisible();
-  await expect(sheet(page).locator('.agent-scene')).toContainText('Changing Bowling Scorer');
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('Editing Bowling Scorer');
   await expect(sheet(page).locator('.pin-draft')).toHaveCount(0);
   const chatRequests = seen.chat.length;
   await say_(page, 'add a mood field again');
@@ -207,8 +213,10 @@ test('(c) the agent button on Home answers a question without building anything'
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
   await page.locator('.agent-fab').click();
-  await expect(sheet(page).locator('.agent-scene')).toContainText('Ask about anything, or describe a new app');
-  await expect(sheet(page).locator('.model-pick')).toHaveCount(0); // chat is Haiku; no model menu
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('Home');
+  await expect(sheet(page).locator('.agent-empty')).toHaveText('Ask about your apps, or describe a new one.');
+  await expect(sheet(page).locator('select[data-change="model"]')).toHaveCount(0); // chat is Haiku; no model menu, only the Free note
+  await expect(sheet(page).locator('.model-pick')).toHaveText('Free');
   await say_(page, 'What do I have?');
   await expect(sheet(page).locator('.msg.them .bubble').last()).toContainText('You have 3 interfaces');
   expect(seen.chat).toHaveLength(1);
@@ -238,7 +246,7 @@ test('(d) an unsaved draft stays pinned after asking a question and after a relo
   await sheet(page).locator('[data-act="close-sheet"]').click();
   await expect(page.locator('.agent-fab')).toHaveAttribute('data-draft', '1');
   await page.locator('.agent-fab').click();
-  await expect(sheet(page).locator('.agent-scene')).toContainText('Ask about anything');
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('Home');
   await expect(sheet(page).locator('.pin-draft')).toContainText('Stock What-If');
   // A question is answered by chat; the draft stays where it is and the builder is not touched.
   await say_(page, 'How many interfaces do I have?');
@@ -259,7 +267,7 @@ test('(d) an unsaved draft stays pinned after asking a question and after a relo
   // A second build request while the draft is unsaved asks. Cancel keeps everything as it was.
   await say_(page, 'build me a tip splitter');
   const ask = sheet(page).locator('.consent-card').last();
-  await expect(ask.locator('.cc-title')).toContainText('You have an unsaved draft: Stock What-If');
+  await expect(ask.locator('.cc-title')).toHaveText('Unsaved draft: Stock What-If');
   await expect(ask.locator('[data-act="consent-choice"]')).toHaveText(['Save it first', 'Replace it', 'Cancel']);
   await page.screenshot({ path: `${SHOTS}/d-save-or-replace.png` });
   await ask.locator('[data-choice="cancel"]').click();
@@ -279,11 +287,15 @@ test('(d) an unsaved draft stays pinned after asking a question and after a relo
 
   // Discard asks first, then removes the draft (and only the draft).
   await page.locator('.agent-fab').click();
-  await sheet(page).locator('.pin-draft [data-act="draft-discard"]').click();
+  const discard = async () => { // in the pinned line's ⋯ menu (minimal chat)
+    await sheet(page).getByRole('button', { name: 'More for Tip Split' }).click();
+    await sheet(page).locator('.pin-menu [data-act="draft-discard"]').click();
+  };
+  await discard();
   await expect(sheet(page).locator('.pin-draft')).toContainText('Discard Tip Split?');
   await sheet(page).locator('[data-act="draft-discard-no"]').click();
   await expect(sheet(page).locator('.pin-draft')).toContainText('Tip Split');
-  await sheet(page).locator('.pin-draft [data-act="draft-discard"]').click();
+  await discard();
   await sheet(page).locator('[data-act="draft-discard-yes"]').click();
   await expect(sheet(page).locator('.pin-draft')).toHaveCount(0);
   expect(await page.evaluate(async () => (await import('/js/db.js')).query('SELECT COUNT(*) AS n FROM _ob_interfaces')[0].n)).toBe(3);
@@ -300,7 +312,9 @@ test('(d2) "Save it first" installs the pinned draft, then builds the new reques
   await page.locator('.tile[data-act="new"]').click();
   await say_(page, 'an app to simply calculate stock what ifs');
   await expect(sheet(page).locator('.pin-draft')).toContainText('Stock What-If', { timeout: 15_000 });
-  await sheet(page).locator('[data-act="mode-any"]').click();
+  await sheet(page).locator('.loc-pill').click(); // leave build mode from the location menu (minimal chat; was the "Ask anything" link)
+  await sheet(page).locator('.loc-menu [data-to="home"]').click();
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('Home');
   await say_(page, 'build me a tip splitter');
   await sheet(page).locator('.consent-card').last().locator('[data-choice="save"]').click();
   const allow = page.locator('[data-act="bind-allow"]');
@@ -356,7 +370,8 @@ test('(e) free path: the chat hands a build to the builder and runs a compare; e
   await page.locator('.agent-fab').click();
   await say_(page, 'Do I lift more on days I slept well?');
   const card = sheet(page).locator('.consent-card').last();
-  await expect(card.locator('.cc-title')).toHaveText('Compare Sleep with Gym by day');
+  await expect(card.locator('.cc-title')).toHaveText('Compare Sleep with Gym?');
+  await expect(card.locator('.cc-detail')).toContainText('by day');
   await card.locator('[data-act="consent-allow"]').click();
   await expect(sheet(page).locator('.msg.them .bubble').last()).toContainText('more sleep goes with more lifting');
   // Rows stay off on the free tier: the request had the flattened compare tool, and only aggregates came back.
@@ -372,7 +387,7 @@ test('(e) free path: the chat hands a build to the builder and runs a compare; e
   // The same chat hands a build to the builder (free server, Sonnet), confirmed first.
   await say_(page, 'build me a stock what-if calculator');
   const ask = sheet(page).locator('.consent-card').last();
-  await expect(ask.locator('.cc-title')).toHaveText('Build a new interface with the builder?');
+  await expect(ask.locator('.cc-title')).toHaveText('Build a new app?');
   await expect(ask).toContainText('free AI');
   await ask.locator('[data-act="consent-allow"]').click();
   await expect(sheet(page).locator('.pin-draft')).toContainText('Stock What-If', { timeout: 15_000 });

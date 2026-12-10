@@ -13,6 +13,7 @@
 import { aiEndpoint } from './ai-config.js';
 import { deviceId, getKey, getModel } from './agent.js';
 import { costUsd, estimateTokens } from './ai-prices.js';
+import { markFreeCapped } from './ai-usage.js';
 
 // Must match MAP_MARKER and MAP_MODEL in supabase/functions/_shared/map.js (a unit test checks both).
 export const IMPORT_MARKER = 'OneBase import mapping.';
@@ -178,6 +179,7 @@ export async function askFree(request, { signal, onUsage } = {}) {
   const data = await readJson(res);
   if (!res.ok) {
     const code = data && data.error && data.error.code;
+    if (code === 'device_cap') markFreeCapped();
     throw new Error(IMPORT_ERRORS[code] || `Free AI returned an error (${res.status}). Try again in a moment.`);
   }
   if (onUsage) onUsage(normUsage(data && data.usage));

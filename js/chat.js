@@ -10,6 +10,7 @@
 // max_tokens STEP_MAX_TOKENS per request, history trimmed to HISTORY_MAX messages, tool results at most 25 rows and
 // about 2k tokens (js/tools.js).
 import { getKey } from './agent.js';
+import { recordAiUsage } from './ai-usage.js';
 import { toolDefinition, MAX_TOOLS_PER_TURN } from './tools.js';
 import { BUCKETS, COMPARE_AGGS, RANGE_MIN, RANGE_MAX } from './insight.js';
 
@@ -207,12 +208,17 @@ export async function chatRequest(body, { key = getKey(), signal, onText } = {})
       body: JSON.stringify(body),
     });
     const type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
-    if (res.ok && /text\/event-stream/i.test(type) && res.body && typeof res.body.getReader === 'function') return await readChatStream(res, { signal: ctl.signal, onText, touch });
+    if (res.ok && /text\/event-stream/i.test(type) && res.body && typeof res.body.getReader === 'function') {
+      const out = await readChatStream(res, { signal: ctl.signal, onText, touch });
+      recordAiUsage({ path: 'own', model: body.model, usage: out.usage }); // counted on this phone for My Base
+      return out;
+    }
     const raw = await res.text();
     let data = null;
     try { data = JSON.parse(raw); } catch { /* not JSON */ }
     if (!res.ok) throw httpError(res.status, data);
     if (!data) throw new Error('Claude sent a reply OneBase couldn\'t read. Try again.');
+    if (data.usage) recordAiUsage({ path: 'own', model: body.model, usage: data.usage });
     return { content: data.content || [], stop: data.stop_reason || null, usage: data.usage || {} };
   } catch (e) {
     if (byUser) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });

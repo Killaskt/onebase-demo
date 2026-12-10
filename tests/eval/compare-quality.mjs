@@ -117,14 +117,15 @@ function stripSchema(s) { // what checkTools accepts: no 'description' key, type
   return o;
 }
 export function compareForServer(ids) {
-  const full = builtinTools(ids).find((t) => t.name === 'onebase__compare');
-  return { name: full.name, description: (HINTS ? HINT_DESC : full.description).slice(0, 240), input_schema: stripSchema(clone(full.input_schema)), op: 'aggregate' };
+  // The real free definition (js/free-chat.js freeCompareTool), as the app sends it. --hints swaps only the description.
+  const t = freeBuiltinTools(ids).find((x) => x.name === 'onebase__compare');
+  return HINTS ? { ...t, description: HINT_DESC.slice(0, 240) } : t;
 }
 function requestFor(question) {
   const list = ifaces();
   const ids = list.map((i) => i.id);
   const summary = list.map((i) => freeSummary(interfaceSummary(i), availableTools(i)));
-  const tools = [...freeBuiltinTools(ids), compareForServer(ids)];
+  const tools = freeBuiltinTools(ids).map((t) => (t.name === 'onebase__compare' ? compareForServer(ids) : t));
   for (const i of list) for (const t of availableTools(i)) if (isFreeTool(t)) tools.push(freeToolDefinition(toolDefinition(t), t));
   return { ...freeChatBody({ summary, messages: [{ role: 'user', content: question }], tools }), device: DEVICE };
 }

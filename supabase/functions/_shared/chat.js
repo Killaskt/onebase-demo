@@ -3,8 +3,10 @@
 // only, so it runs in Supabase's Deno runtime and in Node tests (tests/unit/server-chat.test.mjs).
 //
 // What the app may send: a structured summary of its interfaces (names, tables, columns, row COUNTS, tool
-// names), tool definitions for summary tools only (aggregate, navigate, list_tools, needs_own_key), the user's
-// typed messages, and tool results of those summary shapes. Anything carrying rows, or any other tool, is
+// names), tool definitions for summary tools (aggregate, navigate, list_tools, needs_own_key), the build and edit
+// hand-off tools and onebase__compare (docs/unified-agent.md), the user's typed messages, and tool results of
+// those summary shapes (a hand-off result is a short status, a compare result is the aggregate shape of
+// js/insight.js runCompare). Anything carrying rows, or any other tool, is
 // refused before Anthropic is called. The reply is read in full (no streaming) and filtered: only text and
 // tool calls to the tools the request offered are passed back.
 
@@ -24,7 +26,9 @@ export const CHAT_RESPONSE_MAX = 16 * 1024;
 export const USER_TEXT_MAX = 2000;
 export const REPLY_TEXT_MAX = 4000;
 export const ERROR_TEXT_MAX = 400;
-export const FREE_OPS = ['aggregate', 'navigate', 'list_tools', 'needs_own_key'];
+export const FREE_OPS = ['aggregate', 'navigate', 'list_tools', 'needs_own_key', 'build', 'edit', 'compare'];
+// The three built-in tools that are not summary tools. Each op belongs to exactly one tool name.
+export const BUILTIN_OP_NAMES = { build: 'onebase__build_interface', edit: 'onebase__edit_interface', compare: 'onebase__compare' };
 export const TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const SCHEMA_KEYS = ['type', 'properties', 'required', 'enum', 'minimum', 'maximum', 'maxLength', 'format', 'additionalProperties'];
 const ACCESS = ['read', 'write', 'delete'];
@@ -51,7 +55,7 @@ export function checkSummary(summary) {
   if (!Array.isArray(summary) || summary.length > 40) bad('Invalid summary.');
   return summary.map((s) => {
     if (!isObj(s)) bad('Invalid summary.');
-    onlyKeys(s, ['id', 'name', 'about', 'tables', 'tools', 'toolsOff', 'ownKeyTools'], 'summary');
+    onlyKeys(s, ['id', 'name', 'about', 'tables', 'tools', 'toolsOff', 'ownKeyTools', 'onScreen'], 'summary');
     if (!Array.isArray(s.tables) || s.tables.length > 12) bad('Invalid summary tables.');
     const tables = s.tables.map((t) => {
       if (!isObj(t)) bad('Invalid summary table.');
@@ -72,7 +76,7 @@ export function checkSummary(summary) {
     if (!Number.isInteger(ownKeyTools) || ownKeyTools < 0 || ownKeyTools > 48) bad('Invalid summary.');
     return {
       id: str(s.id, 64, 'id'), name: str(s.name, 60, 'name'), about: s.about == null ? '' : str(s.about, 120, 'about', { empty: true }),
-      tables, tools, toolsOff: s.toolsOff === true, ownKeyTools,
+      tables, tools, toolsOff: s.toolsOff === true, ownKeyTools, onScreen: s.onScreen === true,
     };
   });
 }
@@ -81,7 +85,7 @@ export function checkSummary(summary) {
 export function summaryBlock(summaries) {
   const lines = ['Installed interfaces (summary only: names, columns and row counts; no row values):'];
   for (const s of summaries) {
-    lines.push(`- id ${s.id}: ${s.name}${s.about ? ` (${s.about})` : ''}`);
+    lines.push(`- id ${s.id}: ${s.name}${s.about ? ` (${s.about})` : ''}${s.onScreen ? ' [on screen]' : ''}`);
     for (const t of s.tables) lines.push(`  table ${t.table} (slot ${t.slot}, ${t.access}${t.rows == null ? '' : `, ${t.rows} rows`}): ${t.columns.join(', ')}`);
     if (s.toolsOff) lines.push('  tools: off (the person has not turned them on)');
     else lines.push(`  summary tools: ${s.tools.length ? s.tools.join(', ') : 'none'}${s.ownKeyTools ? `; ${s.ownKeyTools} more need the person's own key (row reads or changes)` : ''}`);
@@ -118,7 +122,9 @@ export function checkTools(tools) {
     onlyKeys(t, ['name', 'description', 'input_schema', 'op'], 'tool');
     if (!FREE_OPS.includes(t.op)) throw new ChatError('tool_not_allowed', 'Free chat offers summary tools only. Row reads and changes need your own key.');
     if (typeof t.name !== 'string' || !TOOL_NAME_RE.test(t.name) || seen.has(t.name)) bad('Invalid tool name.');
-    if (/^onebase__(build|edit)_interface$/.test(t.name)) throw new ChatError('tool_not_allowed', 'Free chat offers summary tools only.');
+    // Hand-off and compare are allowed only as the one built-in tool each op belongs to, and under no other op.
+    const builtIn = Object.entries(BUILTIN_OP_NAMES).find(([, n]) => n === t.name);
+    if (builtIn ? builtIn[0] !== t.op : BUILTIN_OP_NAMES[t.op]) throw new ChatError('tool_not_allowed', 'Free chat offers summary tools only. Row reads and changes need your own key.');
     seen.add(t.name);
     str(t.description, 240, 'tool description');
     checkSchema(t.input_schema);
@@ -138,7 +144,38 @@ const RESULT_SHAPES = {
     && o.tools.every((t) => isObj(t) && Object.keys(t).every((k) => k === 'name' || k === 'description')
       && typeof t.name === 'string' && TOOL_NAME_RE.test(t.name) && typeof t.description === 'string' && t.description.length <= 240),
   needs_own_key: (o) => Object.keys(o).every((k) => k === 'shown') && o.shown === true,
+  // A hand-off to the builder: a status word and nothing else. The request text never comes back.
+  build: (o) => handoffShape(o),
+  edit: (o) => handoffShape(o),
+  compare: (o) => compareShape(o),
 };
+export const HANDOFF_STATUS = ['handed_off', 'asked_person'];
+const handoffShape = (o) => Object.keys(o).length === 1 && HANDOFF_STATUS.includes(o.status);
+
+// "Ask your life" (js/insight.js runCompare): an echo of the plan, the statistics and at most 30 bucket pairs, numbers
+// and fixed words only. Every field is checked; anything extra, or free text, is refused as rows.
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const numOrNull = (v) => v === null || num(v);
+const word = (v, max = 64) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\r\n]/.test(v);
+const bucketKeyOk = (v) => typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?$/.test(v);
+const COMPARE_AGGS = ['sum', 'avg', 'count', 'max', 'min'];
+const COMPARE_KEYS = ['ok', 'a', 'b', 'bucket', 'lag', 'window', 'pairs', 'r', 'strength', 'direction', 'b_mean_when_a_high', 'b_mean_when_a_low', 'caveats', 'series'];
+const sideShape = (s) => isObj(s) && Object.keys(s).every((k) => ['interface', 'slot', 'date', 'value', 'agg'].includes(k))
+  && word(s.interface) && word(s.slot) && word(s.date) && (s.value == null || word(s.value)) && COMPARE_AGGS.includes(s.agg);
+function compareShape(o) {
+  return Object.keys(o).every((k) => COMPARE_KEYS.includes(k)) && o.ok === true
+    && sideShape(o.a) && sideShape(o.b)
+    && ['day', 'week', 'month'].includes(o.bucket) && (o.lag === 0 || o.lag === 1)
+    && isObj(o.window) && Object.keys(o.window).every((k) => k === 'from' || k === 'to_before') && bucketKeyOk(o.window.from) && bucketKeyOk(o.window.to_before)
+    && Number.isInteger(o.pairs) && o.pairs >= 0 && o.pairs <= 400
+    && numOrNull(o.r) && (o.r === null || Math.abs(o.r) <= 1)
+    && (o.strength === null || ['none', 'weak', 'moderate', 'strong'].includes(o.strength))
+    && (o.direction === null || ['positive', 'negative'].includes(o.direction))
+    && numOrNull(o.b_mean_when_a_high) && numOrNull(o.b_mean_when_a_low)
+    && Array.isArray(o.caveats) && o.caveats.length <= 6 && o.caveats.every((c) => typeof c === 'string' && c.length <= 200 && !/[\r\n]/.test(c))
+    && Array.isArray(o.series) && o.series.length <= 30
+    && o.series.every((p) => isObj(p) && Object.keys(p).every((k) => k === 'bucket' || k === 'a' || k === 'b') && bucketKeyOk(p.bucket) && num(p.a) && num(p.b));
+}
 export function checkToolResult(content, op) {
   if (typeof content !== 'string' || content.length > 4000) rowsRefused();
   let o;
@@ -174,7 +211,7 @@ export function checkMessages(messages, tools) {
         onlyKeys(b, ['type', 'id', 'name', 'input'], 'tool_use');
         // A call from an earlier message may name a tool that is no longer offered (another screen); its result
         // must then fit one of the summary shapes. The model can only call tools offered in this request.
-        if (typeof b.name !== 'string' || !TOOL_NAME_RE.test(b.name) || /^onebase__(build|edit)_interface$/.test(b.name)) throw new ChatError('tool_not_allowed', 'Free chat offers summary tools only.');
+        if (typeof b.name !== 'string' || !TOOL_NAME_RE.test(b.name)) throw new ChatError('tool_not_allowed', 'Free chat offers summary tools only.');
         if (!isObj(b.input) || JSON.stringify(b.input).length > 2048) bad('Invalid tool input.');
         pending.set(str(b.id, 64, 'tool id'), opOf.get(b.name) || '*');
         return { type: 'tool_use', id: b.id, name: b.name, input: b.input };

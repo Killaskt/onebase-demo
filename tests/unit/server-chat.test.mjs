@@ -118,6 +118,7 @@ describe('what goes to Anthropic', () => {
     assert.equal(b.stream, false);
     assert.deepEqual(b.output_config, { effort: 'low' });
     assert.equal(b.system[0].text, FREE_CHAT_SYSTEM);
+    assert.deepEqual(b.system[1].cache_control, { type: 'ephemeral' }, 'the last system block carries the cache breakpoint');
     assert.equal(b.system[1].text, summaryBlock(checkChatRequest(body()).summary));
     assert.match(b.system[1].text, /table sets_igym \(slot sets, delete, 30 rows\)/);
     assert.match(b.system[1].text, /4 more need the person's own key/);
@@ -215,7 +216,7 @@ describe('write tools are refused (D8)', () => {
     ], stop_reason: 'tool_use', usage: { input_tokens: 5, cache_read_input_tokens: 5, output_tokens: 2 } }, tools());
     assert.deepEqual(out.content, [{ type: 'text', text: 'Counting.' }, { type: 'tool_use', id: 't2', name: 'igym__count_sets', input: {} }]);
     assert.equal(out.stop_reason, 'tool_use');
-    assert.deepEqual(out.usage, { input_tokens: 10, output_tokens: 2 });
+    assert.deepEqual(out.usage, { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 5 });
     const only = filterReply({ content: [{ type: 'tool_use', id: 't1', name: 'igym__delete_sets', input: {} }], stop_reason: 'tool_use' }, tools());
     assert.deepEqual(only.content, []);
     assert.equal(only.stop_reason, 'end_turn', 'no offered tool call left, so the loop ends');

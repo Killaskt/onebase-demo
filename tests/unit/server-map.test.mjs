@@ -215,7 +215,7 @@ describe('what goes to Anthropic', () => {
     assert.equal(u.body.model, MAP_MODEL);
     assert.equal(u.body.stream, false);
     assert.equal(u.body.max_tokens, MAP_MAX_TOKENS);
-    assert.equal(u.body.system, IMPORT_SYSTEM);
+    assert.deepEqual(u.body.system, [{ type: 'text', text: IMPORT_SYSTEM, cache_control: { type: 'ephemeral' } }]);
     assert.equal(u.body.tools, undefined);
     assert.equal(u.body.messages.length, 1);
     assert.equal(u.body.messages[0].role, 'user');

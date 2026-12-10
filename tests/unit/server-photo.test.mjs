@@ -229,7 +229,7 @@ describe('what goes to Anthropic', () => {
     assert.equal(u.body.model, PHOTO_MODEL);
     assert.equal(u.body.stream, false);
     assert.equal(u.body.max_tokens, PHOTO_MAX_TOKENS);
-    assert.equal(u.body.system, PHOTO_SYSTEM);
+    assert.deepEqual(u.body.system, [{ type: 'text', text: PHOTO_SYSTEM, cache_control: { type: 'ephemeral' } }]);
     assert.equal(u.body.tools, undefined);
     assert.equal(u.body.messages.length, 1);
     const [img, txt] = u.body.messages[0].content;

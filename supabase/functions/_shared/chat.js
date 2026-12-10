@@ -8,6 +8,8 @@
 // refused before Anthropic is called. The reply is read in full (no streaming) and filtered: only text and
 // tool calls to the tools the request offered are passed back.
 
+import { appUsage } from './cost.js';
+
 export const CHAT_MODEL = 'claude-haiku-5-5';
 // The free chat system prompt must start with this line (and its SHA-256 must be in allowed_prompt_hashes).
 // The builder kinds (new, edit) refuse a prompt that starts with it, so neither prompt works for the other kind.
@@ -222,7 +224,8 @@ export function upstreamBody({ system, summary, tools, messages }, maxTokens) {
     max_tokens: Math.min(CHAT_MAX_TOKENS, Number(maxTokens) || CHAT_MAX_TOKENS),
     stream: false,
     output_config: { effort: 'low' },
-    system: [{ type: 'text', text: system }, { type: 'text', text: summaryBlock(summary) }],
+    // cache_control on the last system block caches tools + system up to there (per conversation, as the tools vary per user).
+    system: [{ type: 'text', text: system }, { type: 'text', text: summaryBlock(summary), cache_control: { type: 'ephemeral' } }],
     ...(tools.length ? { tools: tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) } : {}),
     messages,
   };
@@ -247,6 +250,5 @@ export function filterReply(data, tools) {
   let stop = data && typeof data.stop_reason === 'string' ? data.stop_reason : 'end_turn';
   if (stop === 'tool_use' && !hasTool) stop = 'end_turn';
   const u = (data && data.usage) || {};
-  const tokIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  return { content, stop_reason: stop, usage: { input_tokens: tokIn, output_tokens: u.output_tokens || 0 } };
+  return { content, stop_reason: stop, usage: appUsage(u) };
 }

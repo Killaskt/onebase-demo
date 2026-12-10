@@ -139,13 +139,30 @@ only through those two entry points (a unit test checks the gate comes first). A
 - **Per-send taps** are separate from this screen. Sample rows of an imported file: the "Send 5 sample rows to help the AI read this file?" card (see `docs/import.md`). Photos (0.9.0): "Send this photo to the AI to read it? It leaves your device.", asked for every photo before
   anything is sent, and `importPhotoSend()` calls `ensureAiConsent()` first; see "Free photo import" above and `docs/import.md`.
 
+## Prompt caching
+
+Every upstream request (new, edit, chat, map, photo) sends the system prompt as one text block with
+`cache_control: {type: "ephemeral"}` (5-minute cache, `cachedSystem()` in `_shared/cost.js`). The text is not changed, and the
+`allowed_prompt_hashes` check runs on the client's string before the block is built. Build and edit have no tools, so their prefix
+is the same for everyone and caches across devices; chat puts the breakpoint on its last system block, so tools plus system cache per
+conversation (useful inside a tool loop).
+
+Cost is worked out in one place, `usageCost()` in `_shared/cost.js`, from Anthropic's three disjoint input counts:
+plain `input_tokens` at `in`, `cache_read_input_tokens` at `cache_read` (default 0.1 x `in`), `cache_creation_input_tokens` at
+`cache_write` (default 1.25 x `in`), output at `out`. Live prices: `{"claude-haiku-5-5":{"in":0.1,"out":0.5,"cache_read":0.01,"cache_write":0.125},
+"claude-sonnet-5-5":{"in":2,"out":10,"cache_read":0.1,"cache_write":2.5}}`. `usage_daily.input_tokens` and the `usage.input_tokens` returned to
+the app still mean the total of all three input counts; the non-streamed kinds also return `cache_read_input_tokens` and
+`cache_creation_input_tokens` when non-zero, the streamed builds pass Anthropic's `message_start` usage through, and the logs carry
+`cache_read` and `cache_write`. The DB has no columns for the split, so it is not stored. A prompt shorter than the model's minimum
+cacheable length is simply not cached (no error, no write charge).
+
 ## Settings: `ops_config` (one row, id = 1)
 
 | Field | Default | Meaning |
 |---|---|---|
 | `ai_enabled` | true | Kill switch for free AI. false returns `paused`. |
 | `ai_model` | claude-opus-5-5 | Model used when the app sends no `model` (older builds). Set to claude-sonnet-5-5. |
-| `model_prices` | {} | Models people may pick in the chat, with prices: `{"<id>": {"in": USD/MTok, "out": USD/MTok}}`. A picked model that isn't listed (and isn't `ai_model` with prices set) gets 400 `model_not_allowed`. Each call is charged at its model's price. |
+| `model_prices` | {} | Models people may pick in the chat, with prices: `{"<id>": {"in": USD/MTok, "out": USD/MTok}}`. A picked model that isn't listed (and isn't `ai_model` with prices set) gets 400 `model_not_allowed`. Each call is charged at its model's price. Optional per-model `cache_read` (default 0.1 x `in`) and `cache_write` (default 1.25 x `in`), see "Prompt caching". |
 | `device_month_cap_usd` | 0 | Spend per device per UTC calendar month; at or over it the device gets 429 `device_cap`. 0 = off. Chosen: 0.30. Cost is recorded after each call, so one build can run a little past it. |
 | `ai_max_tokens` | 16000 | Hard ceiling on output tokens per request. |
 | `monthly_cap_usd` | 0 | Month-to-date spend ceiling. **0 keeps free AI off.** |

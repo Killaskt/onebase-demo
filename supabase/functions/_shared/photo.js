@@ -10,6 +10,8 @@
 
 // L8 decides whether Haiku ('claude-haiku-5-5', already priced in ops_config.model_prices) replaces this after the
 // quality test (tests/eval/import-quality.mjs). To switch, change it here and PHOTO_MODEL in js/import-photo.js together.
+import { cachedSystem, appUsage } from './cost.js';
+
 export const PHOTO_MODEL = 'claude-sonnet-5-5';
 // The photo system prompt must start with this line (and its SHA-256 must be in allowed_prompt_hashes). The builder, chat
 // and map kinds refuse a prompt that starts with it, and the photo kind refuses every other prompt.
@@ -115,7 +117,7 @@ export function upstreamBody({ system, request }, maxTokens) {
     max_tokens: Math.min(PHOTO_MAX_TOKENS, Number(maxTokens) || PHOTO_MAX_TOKENS),
     stream: false,
     output_config: { effort: 'low' },
-    system,
+    system: cachedSystem(system),
     messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: request.image.media_type, data: request.image.data } },
       { type: 'text', text: userText(request) },
@@ -183,6 +185,5 @@ export function filterReply(data, request) {
   let table = null;
   try { table = checkTable(extractJson(text), request.target); } catch { table = null; }
   const u = (data && data.usage) || {};
-  const tokIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  return { table, usage: { input_tokens: tokIn, output_tokens: u.output_tokens || 0 } };
+  return { table, usage: appUsage(u) };
 }

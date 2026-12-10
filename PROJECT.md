@@ -73,9 +73,8 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
   - **0.4.x:** app-like screens and flows, model picker.
 - **Free AI server:** the Supabase edge function `ai` (v6) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
 - **In progress: story S2, App look** (next release, planned as 0.10.0). This is on branch `claude/eager-mendel-xc3ns6`, not merged.
-  - M1 (look in the spec and colour engine) and M2 (layout B) are built.
-  - M3 (Home as Modules tiles) and M4 (App look sheet) are being built.
-  - M5 (the agent picks the look) and M6 (screenshots and docs) are next.
+  - Built and tested: M1 (look in the spec and colour engine), M2 (layout B), M3 (Home as Modules tiles) and M4 (App look sheet).
+  - Next: M4b (role colours), M5 (the agent picks the look) and M6 (screenshots and docs).
   - See docs/app-look.md.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there.
@@ -87,10 +86,10 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Screens
 
-- **Home:** grid of installed interfaces, a "New interface" button, a database summary, and a persistent "Offline · on this device" indicator. The redesign as Modules tiles is S2 M3, in progress.
+- **Home:** installed interfaces as tiles on a slab (S2 M3; tinted by each app's look), a "New interface" slot, a database summary, and a persistent "On this device" indicator.
 - **Marketplace:** the seeded interfaces plus published test-run apps from the eval.
 - **My Data:** the raw tables and rows, which interfaces use each table, and "Export database" (downloads a SQLite file).
-- **Interface view:** the app's own screens and tabs in a floating glass nav, with the amber agent button. The edge tab opens a drawer with Edit with agent, Data & bindings, Version history, Import data, Import history and Send feedback.
+- **Interface view:** the app's own screens and tabs in a floating glass nav, with the amber agent button. The edge tab opens a drawer with Edit with agent, App look, Data & bindings, Version history, Import data, Import history and Send feedback.
 - **App look (S2, in progress):** an app can carry `spec.look`, five closed choices (colour, mood, surface, shape, density). It is then drawn in layout B: an app-colour header with the title and the screen's one main action, and the body on one sheet, on cards or flat. Apps without a look keep the plain look. See docs/app-look.md.
 
 ### Seeded interfaces

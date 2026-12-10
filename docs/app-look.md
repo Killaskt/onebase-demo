@@ -43,20 +43,41 @@ use the plain look.
 **Dark mode:** with the phone in dark mode, Calm and Bold apps use a dark variant of the same hue (Bold keeps a
 coloured header), and Dark apps are dark in both modes.
 
+## Home tiles and the App look sheet
+
+- **Home (M3):** installed apps are tiles in a two-column grid on a dark slab, with a dashed "New interface" slot and
+  a footer showing the interface count and "On this device". An app with a valid look gets a soft tint of its hue;
+  `tileColors(look, scheme)` in `js/look.js` returns `{ bg, ink, ink2 }`, each ink at AA on the tile. A Dark-mood app
+  has a dark tile in both schemes. Apps without a look use neutral tile tokens (`--tile-bg`, `--tile-ink`,
+  `--tile-ink2`, `--slab`). `.tile[data-id]` still opens the app.
+- **App look sheet (M4):** opened from Drawer → App look. It holds:
+  - Starter looks.
+  - 12 hue swatches (`HUE_STEPS`, `swatchColor`) plus a 0–359 slider.
+  - Mood, Surface, Shape and Density.
+  - "Plain OneBase look", which removes `spec.look`.
+
+  Changes preview live on the app behind the sheet: `effectiveLook()` returns the pending look while the sheet is open,
+  and the slider re-colours without a re-render. Save runs `validateSpec` and `saveSpec` with the note "Changed the
+  look", so it is a new version that history can undo. Cancel or Escape reverts. Tapping the scrim does nothing, so
+  changes are never lost by accident. Save stores all five keys.
+
 ## Status (2026-12-10)
 
-- **Built, not merged:** M1 (the look in the spec and the colour engine) and M2 (layout B), commit `e07a5b0` on
-  `claude/eager-mendel-xc3ns6`. Tests: `tests/unit/look.test.mjs` and `tests/e2e/look.spec.mjs`.
-- **Being built by a subagent:** M3 and M4 (below).
+- **Built and tested, not merged**, on branch `claude/eager-mendel-xc3ns6`:
+  - M1 and M2: `e07a5b0`.
+  - M3: `b6953dc`.
+  - M4: `73aca94`.
+
+  Tests: `tests/unit/look.test.mjs` and `tests/e2e/look.spec.mjs` (5 e2e tests).
 - The design mockups are in `docs/design/app-look/`.
 
 ## Still to come (story S2)
 
-- **M3 (in progress):** the Home screen as Modules tiles.
-- **M4 (in progress):** the App look sheet: the five choices as swatches, plus Advanced colours by role (background, surface,
-  accent, text) with contrast enforced.
-- **M5:** the agent picks a look at build time. The builder prompt changes, so new prompt hashes must be added to the
-  server allowlist before merge.
+- **M4b:** Advanced colours by role (background, surface, accent, text) with contrast enforced. The hook is marked
+  `// M4b: role overrides` in `lookSheet()`.
+- **M5:** the agent picks a look at build time and handles look edits. The builder prompt changes, so new prompt
+  hashes must be added to the server allowlist before merge.
 - **M6:** screenshot tests and docs.
+- **Release:** 0.10.0 (bump `js/version.js` and the `sw.js` CACHE together) on Shaz's merge.
 - **Ongoing watch item:** check that apps feel different enough without a colour setting per element. If people ask
   for more control, add a role or a choice, never per-element colour.

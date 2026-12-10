@@ -111,14 +111,16 @@ export function seriesSql(side, bucket) {
 }
 
 // ---------- the pure maths ----------
-// Rows [{k, v}] -> Map key -> number. sum and count with nothing in a bucket are 0 (from the first bucket with data
-// to `last`); avg, max and min stay missing there.
+// Rows [{k, v}] -> Map key -> number. sum and count with nothing in a bucket are 0, but only between the first and
+// the last bucket with data (and never past `last`): weeks after someone stopped logging are unknown, not zero, so
+// they can't invent a pattern. avg, max and min stay missing in empty buckets.
 export function fillSeries(rows, agg, bucket, last) {
   const m = new Map();
   for (const r of rows) if (r.v !== null && r.v !== undefined && Number.isFinite(Number(r.v))) m.set(r.k, Number(r.v));
   if ((agg === 'sum' || agg === 'count') && m.size) {
     const keys = [...m.keys()].sort();
-    for (let k = keys[0]; k <= last; k = nextKey(k, bucket)) if (!m.has(k)) m.set(k, 0);
+    const end = keys.at(-1) < last ? keys.at(-1) : last;
+    for (let k = keys[0]; k <= end; k = nextKey(k, bucket)) if (!m.has(k)) m.set(k, 0);
   }
   return m;
 }

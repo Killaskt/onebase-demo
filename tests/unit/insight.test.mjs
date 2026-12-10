@@ -236,10 +236,12 @@ describe('series, lag and the database', () => {
     const week = pairUp(new Map([['2026-11-02', 1], ['2026-11-09', 2]]), new Map([['2026-11-09', 10], ['2026-11-16', 20]]), 'week', 1);
     assert.deepEqual(week, [{ bucket: '2026-11-02', a: 1, b: 10 }, { bucket: '2026-11-09', a: 2, b: 20 }]);
   });
-  test('count and sum fill empty buckets with 0 from the first bucket with data; avg, max and min do not', () => {
+  test('count and sum fill empty buckets with 0 between the first and last bucket with data; avg, max and min do not', () => {
     const rows = [{ k: '2026-11-02', v: 3 }, { k: '2026-11-16', v: 1 }];
     assert.deepEqual([...fillSeries(rows, 'count', 'week', '2026-11-16')], [['2026-11-02', 3], ['2026-11-16', 1], ['2026-11-09', 0]]);
-    assert.deepEqual([...fillSeries(rows, 'sum', 'week', '2026-11-23').keys()].sort(), ['2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23']);
+    // Stopped logging after 2026-11-16: later weeks stay unknown, never zero.
+    assert.deepEqual([...fillSeries(rows, 'sum', 'week', '2026-12-07').keys()].sort(), ['2026-11-02', '2026-11-09', '2026-11-16']);
+    assert.deepEqual([...fillSeries(rows, 'sum', 'week', '2026-11-09').keys()].sort(), ['2026-11-02', '2026-11-09', '2026-11-16']);
     assert.equal(fillSeries(rows, 'avg', 'week', '2026-11-30').size, 2);
     assert.equal(fillSeries([], 'count', 'day', '2026-11-30').size, 0); // never invents a series with no data
     assert.equal(fillSeries([{ k: '2026-11-02', v: null }], 'max', 'day', '2026-11-30').size, 0);

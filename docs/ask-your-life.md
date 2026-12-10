@@ -18,11 +18,11 @@ The chat model fills in a small JSON plan; it never writes SQL.
 2. **Build the SQL from those identifiers only.** One `GROUP BY` bucket query per side; the dates of the window are bound with `?`.
 3. **Align and compute.** Buckets of a are paired with the same bucket of b, or with the next one when `lag` is 1. Result: number of pairs, Pearson `r` (null under 4 pairs or with no variance), strength word (none under 0.1, weak, moderate from 0.3, strong from 0.5), the mean of b in the top half and the bottom half of buckets ranked by a, and caveats ("little data" under 8 pairs; correlation is not cause, always).
 
-Choices worth knowing: the bucket that contains today is left out because it is unfinished; `sum` and `count` series count a bucket with no rows as 0 (from the series' first bucket with data), while `avg`, `max` and `min` leave it missing.
+Choices worth knowing: the bucket that contains today is left out because it is unfinished; `sum` and `count` series count a bucket with no rows as 0, but only between the series' first and last bucket with data (after someone stops logging, later buckets are unknown, not 0, so they can't invent a pattern), while `avg`, `max` and `min` leave it missing.
 
 ## Privacy
 
-The model receives only the plan's echo, the statistics and at most 30 bucket pairs `{bucket, a, b}`. No rows, no ids, no text columns. The existing consent card (Allow or Deny, honouring Always allow like an aggregate tool) is built from the validated plan and says so. Every call is written to the local `_ob_agent_log`.
+The model receives only the plan's echo, the statistics and at most 30 bucket pairs `{bucket, a, b}`. No rows, no ids, no text columns. Note: with `bucket: "day"` and one entry per day, a daily total equals that entry's value, so day buckets are aggregates in form only; the consent card names the bucket so the person can see this. The existing consent card (Allow or Deny, honouring Always allow like an aggregate tool) is built from the validated plan and says so. Every call is written to the local `_ob_agent_log`.
 
 ## Limits
 

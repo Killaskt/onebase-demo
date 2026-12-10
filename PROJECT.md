@@ -64,7 +64,8 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-10)
 
-- **Live on main: 0.9.0.**
+- **Live on main: 0.10.0.**
+  - **0.10.0:** App look (S2 M1–M4): `spec.look`, layout B, Home as Modules tiles, and the App look sheet.
   - **0.9.0:** import phase 2: photo import, Android share target, a cost check for imports over 2¢, and an import quality harness.
   - **0.8.0:** CSV, TSV, JSON and paste import with AI-assisted mapping and undo.
   - **0.7.x:** agent chat with interface tools and per-action consent; free AI over our server with caps; free summary-only chat; a one-time AI notice.
@@ -72,8 +73,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
   - **0.5.x:** richer blocks (choice, rating, slider, duration, timers, progress, calc values, search, reorder, share, calculator).
   - **0.4.x:** app-like screens and flows, model picker.
 - **Free AI server:** the Supabase edge function `ai` (v6) serves build, edit, chat, import mapping and photo reading. Prompts must be on an allowlist of hashes, and spending is capped ($30 a month overall, $0.30 a month per device). See docs/ai-server.md.
-- **In progress: story S2, App look** (next release, planned as 0.10.0). This is on branch `claude/eager-mendel-xc3ns6`, not merged.
-  - Built and tested: M1 (look in the spec and colour engine), M2 (layout B), M3 (Home as Modules tiles) and M4 (App look sheet).
+- **Story S2, App look:** M1–M4 shipped in 0.10.0.
   - Next: M4b (role colours), M5 (the agent picks the look) and M6 (screenshots and docs).
   - See docs/app-look.md.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); L13 usage meter; .xlsx import; connectors.
@@ -90,7 +90,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 - **Marketplace:** the seeded interfaces plus published test-run apps from the eval.
 - **My Data:** the raw tables and rows, which interfaces use each table, and "Export database" (downloads a SQLite file).
 - **Interface view:** the app's own screens and tabs in a floating glass nav, with the amber agent button. The edge tab opens a drawer with Edit with agent, App look, Data & bindings, Version history, Import data, Import history and Send feedback.
-- **App look (S2, in progress):** an app can carry `spec.look`, five closed choices (colour, mood, surface, shape, density). It is then drawn in layout B: an app-colour header with the title and the screen's one main action, and the body on one sheet, on cards or flat. Apps without a look keep the plain look. See docs/app-look.md.
+- **App look (0.10.0):** an app can carry `spec.look`, five closed choices (colour, mood, surface, shape, density). It is then drawn in layout B: an app-colour header with the title and the screen's one main action, and the body on one sheet, on cards or flat. Apps without a look keep the plain look. See docs/app-look.md.
 
 ### Seeded interfaces
 

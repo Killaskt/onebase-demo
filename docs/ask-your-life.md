@@ -45,6 +45,10 @@ So allowing compare in free chat needs a **server deploy** (no prompt hash chang
 
 `CHAT_SYSTEM` and `FREE_CHAT_SYSTEM` are unchanged, so no hash changes. The tool is described in its own definition.
 
+## Does a real model plan it right? (opt-in eval)
+
+`EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/compare-quality.mjs` (add `--hints` to try the experimental description, `--only 4,5` for some questions, `--dry` to check the request and fixtures offline). It sends 12 questions through the free server as device `eval-compare-quality` and reads only the first reply (planning step, no tool_result is ever sent). Test-only workarounds: compare is declared with `op: 'aggregate'` so the server forwards it, and the definition is cut down to what `checkTools` accepts (description 240 characters, no schema descriptions, no type array, lag as min/max). Each plan is validated and run on synthetic data with planted relationships. About 4 cents a run; skipped in CI and without `EVAL_SERVER`.
+
 ## Tests
 
 `tests/unit/insight.test.mjs` (validation, bucketing, lag, maths, privacy) and `tests/e2e/insight.spec.mjs` (stubbed model, two apps, consent card, answer).

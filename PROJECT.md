@@ -64,7 +64,8 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-10)
 
-- **0.12.1 (this branch, `claude/agent-button`):** the agent button takes a context colour: amber on Home, and inside an app the opposite of the app's accent, kept vivid (the most saturated of 42 fixed candidates within 30 degrees of the complement, memoised), at 3:1 against the app's backgrounds with a white or dark icon at 3:1; grey looks fall back to amber (`js/fab-colors.js`, `fabColors(look, theme)`, set as CSS variables once per render). A turning energy-beam ring of light in the button's colours sits just outside it, paused with the other idle motion and still under reduced motion. The drawer's grip tab is now a light seam (a 14 x 52 halo plus a 3 x 28 glowing line) in the button's colour, with a 44 x 64 invisible hit area (docs/nav-polish.md, "0.12.1").
+- **0.13.0 (branch `claude/my-base`; in review):** My Base replaces My Data (docs/my-base.md). The tab is "Base"; Home loses its database card. My Base shows the database (size, per-table bar, a 4-week activity grid, Explore, Import history, Back up / Restore with a 30-day nudge), the AI card (free: % of this month's free AI used, counted on the phone; own key: an estimated $ and calls, masked key, Change / Remove), Reports and Settings (Appearance, Privacy, Send feedback, Agent details). Explore lists tables with the apps that use them and lookalike flags; a table view has search, filters, sort, summary tiles, Entries / Fields, Export CSV, Ask about this, and edit / delete with Undo. New files: `js/base.js` (pure rules), `js/base-data.js` (table queries), `js/my-base.js` (view), `js/ai-usage.js` (on-phone AI usage ledger).
+- **0.12.1 (merged 2026-12-10, PR #31):** the agent button takes a context colour: amber on Home, and inside an app a vivid opposite of the app's accent (a fixed, memoised candidate search in `js/fab-colors.js`; purple apps lean to green and teal; a lightness cap in dark mode), at 3:1 against the app's background, with a white icon wherever white reaches 3:1, else dark. A turning energy-beam ring sits just outside it, paused with the other idle motion and still under reduced motion. The drawer's grip tab is now a light seam in the button's colour with a 44 x 64 hit area (docs/nav-polish.md, "0.12.1").
 - **0.12.0 (merging; the `ai` server was redeployed (v8) and the new chat prompt hash added on 2026-12-10):** one agent, aware of where you are (docs/unified-agent.md). The agent button, the New interface tile and Edit with agent open the same chat sheet; builds show as a build card (plan, progress, full-screen preview, what changed with Undo, model note); an unsaved draft is pinned with Save and Discard and survives reload; free chat gains build/edit hand-off and `onebase__compare` (server deployed 2026-12-10). `js/unified.js` holds the pure routing and draft logic. The chat itself is now minimal (docs/unified-agent.md, "Chat look"): location pill, Chats list, inline permission cards with Ask first / Allow all, one summary line per turn, suggestion chips above the box, and the sheet grows out of the agent button. A fresh Home chat also shows the app idea cards (a tap starts a build).
 - **Live on main: 0.11.1.**
   - **0.11.1:** nav polish: a stronger edge and shadow on the floating nav; the agent button is a violet gradient with idle particles, a springy press with a burst, and best-effort haptics (docs/nav-polish.md, js/agent-fab.js).
@@ -91,9 +92,9 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Screens
 
-- **Home:** installed interfaces as tiles on a slab (S2 M3; tinted by each app's look), a "New interface" slot, a database summary, and a persistent "On this device" indicator.
+- **Home:** installed interfaces as tiles on a slab (S2 M3; tinted by each app's look), a "New interface" slot, and a persistent "On this device" indicator.
 - **Marketplace:** the seeded interfaces plus published test-run apps from the eval.
-- **My Data:** the raw tables and rows, which interfaces use each table, and "Export database" (downloads a SQLite file).
+- **My Base (0.13.0, the Base tab):** the database (Back up, Restore, Import history, Explore every table and edit its entries with Undo), the AI card (free % or own-key estimate), Reports and Settings. See docs/my-base.md.
 - **Interface view:** the app's own screens and tabs in a floating glass nav, with the amber agent button. The edge tab opens a drawer with Edit with agent, App look, Data & bindings, Version history, Import data, Import history and Send feedback.
 - **App look (0.10.0):** an app can carry `spec.look`, five closed choices (colour, mood, surface, shape, density). It is then drawn in layout B: an app-colour header with the title and the screen's one main action, and the body on one sheet, on cards or flat. Apps without a look keep the plain look. See docs/app-look.md.
 
@@ -152,6 +153,8 @@ Long-press an interface or use its menu. The confirmation names the tables and r
 | `js/tools.js`, `js/chat.js`, `js/free-chat.js` | Agent chat tools, consent, the free summary chat |
 | `js/unified.js` | The one chat's pure logic: routing, hand-offs, pinned draft, save-or-replace |
 | `js/import*.js` | File, paste and photo import, mapping, undo |
+| `js/base.js`, `js/base-data.js`, `js/my-base.js` | My Base: pure rules, table queries and edits, the view |
+| `js/ai-usage.js` | On-phone AI usage ledger (free % and own-key estimate) |
 | `supabase/functions/ai/` | The free AI server (Deno edge function) |
 | `sw.js`, `manifest.webmanifest` | Offline and home-screen install |
 

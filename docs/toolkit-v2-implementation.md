@@ -245,3 +245,6 @@ How:
   hero's rising spend showed black). It now applies only to a coloured look band (`.tk-hero-head.look-head`).
 - E2E: 190 passed, 8 skipped, 2 failed (the known local-only floating-nav ~344 and ~376). Screenshots re-taken; My day "Spent"
   (falling) is green, the Budget hero (rising) is red.
+
+### 2026-12-11: PR A reviewed by the lead and merged into the dev branch
+Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-only floating-nav failures, screenshots checked (spending −35% now shows the good tone via `better: "down"`). Merged `claude/toolkit-pr-a` into `claude/eager-mendel-xc3ns6`; PR to main next (standing approval: merge on green CI). Next: PR B.

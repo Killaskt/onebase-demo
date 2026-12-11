@@ -116,11 +116,48 @@ node --import ./tests/setup.mjs tests/eval/score.mjs --dir tests/eval/out --prom
 ```
 
 - `--prompts north|legacy|subset` picks the prompt list (`ideal` and `needs` come from it); `--label` names the outputs.
-- `--shots` starts `tests/serve.mjs` on a free port (8801 or `PORT` up), installs each valid spec into a fresh Pixel 7
-  page with a few sample rows per table, and screenshots the home screen. Where Playwright's own browser is missing,
-  set `CHROME_PATH` (as for e2e). The server is always stopped.
-- Writes `<dir>/score-<label>.json` and `<dir>/score-<label>.md`, plus `<dir>/shots/<slug>-light.png`, `-dark.png`
-  and `shots/sheet-<label>.png` (every app, light, one grid).
+- `--shots` starts `tests/serve.mjs` on a free port (8801 or `PORT` up) and, per valid app, in a fresh 390 px Pixel 7
+  page with the clock fixed at "today" (`--today`, default 2026-12-11, so a re-run gives the same shots): installs the
+  spec with **realistic rows** (`tests/eval/seeds.mjs`, one seed per north-star prompt mapped onto whatever column names
+  the build chose; `--seed sample` for the old generic rows), shoots home, every tab, every screen one tap from those
+  (pushed screens and the sheets the main action opens), the first row's detail, a matrix cell and a row's edit sheet,
+  then shoots home again with **no rows** (the first open). Where Playwright's own browser is missing, set `CHROME_PATH`
+  (as for e2e). The server is always stopped.
+- `--out <folder>` puts everything it writes in another folder (the run folder stays clean; a saved-spec folder under
+  `docs/` should never get shots). `--reqs-md <file>` also writes the requirements report (and its `.json`) there.
+  `--model haiku|sonnet|opus` is saved with the run so `compare.mjs --by-model` can group runs. `--dark` adds a dark
+  home shot.
+- Writes `<out>/score-<label>.json` and `.md`, `<out>/reqs-<label>.md` and `.json`, and `<out>/shots/`: every frame of
+  each app (`<slug>/NN-name.png`), one contact sheet per app (`sheet-<slug>.jpg`: first open, home with rows, then each
+  screen) and one overview of every app, first open next to with rows (`overview-<label>.jpg`). The sheets are composed
+  in a Playwright page, so the repo has no image library.
+- **Per-requirement scores** (`reqs-<label>.md`): every valid app gets pass, fail, judge, n/a or skip for each of the 12
+  "every app must" rules (`docs/build-instructions.md` section 1), and the run gets a pass rate per requirement and per
+  app (pass / (pass + fail); judge, n/a and skipped are left out). Without `--shots` only the spec checks run and the
+  screen checks show as skipped.
+
+  | # | Rule | How |
+  | --- | --- | --- |
+  | 1, 5, 10 | answer first, confirm and undo, honest about limits | judge: the report lists the shot (and the builder's gaps for 10) |
+  | 2 | main action, one tap from home | spec: a primary button into an entry screen, an inline form, a matrix add or a primary action; screen: it sits on the first 844 px |
+  | 3 | full loop | spec: each written table has an add path, an edit path (edit list, update action, board, toggle) and a delete path with `delete` access |
+  | 4 | never lost | spec: every screen reachable from home; 2+ destinations (not sheets, row details or entry-only pages) need 2+ tabs; screen: the tab bar is visible |
+  | 6 | useful first open | screen, no rows: an empty text that says what to do (a verb) and the main action still on screen |
+  | 7 | fast entry | spec: the row's own date column is in the entry form (the renderer starts it as today); a column an action stamps is left alone |
+  | 8 | readable on a phone | screen, every shot: no sideways scroll, no cut-off or squeezed text, every control 44 px |
+  | 9 | numbers you can trust | spec: each figure has a unit (unit, format, column format, a noun count, or a unit word in its label) and a period |
+  | 11 | no duplicates | spec: no label twice over the same data, no figure shown twice under two labels, one way to add per table on home |
+  | 12 | home length | screen, with rows: home content is 0.8 to 3 screens tall |
+
+  Weak or noisy: 6 (a verb list), 8 (strict 44 px fails every 7-column grid at 39 px wide, and the count is dominated by
+  them), 9 and 11 (read the spec, not the data), 2 (position only for the first control found).
+- Several runs: `node --import ./tests/setup.mjs tests/eval/compare.mjs baseline=<folder or reqs json> after=<...>`
+  prints the per-requirement pass rates and valid counts side by side (and the change for two groups). Give a group
+  several runs with commas (`haiku=out/h1,out/h2`) or by folder names ending in `run1`, `run2` (or `--by-model`), and it
+  shows the mean and (min-max) spread; a change inside the spread is marked `~`. `--out <file>` saves the table.
+- Saved results: `docs/toolkit-v2/baseline-reqs.md` and `after-reqs.md` (with `.json`) score the saved specs in
+  `baseline-specs/` and `after-specs/` this way, no model called:
+  `CHROME_PATH=/opt/pw-browsers/chromium PORT=8831 node --import ./tests/setup.mjs tests/eval/score.mjs --dir docs/toolkit-v2/after-specs --prompts north --shots --label after --out <scratch> --reqs-md docs/toolkit-v2/after-reqs.md`.
 - Per prompt: valid, errors, lint, screens, blocks, tabs, gaps. Across the run (distinctness): how many different home
   signatures (tab count, header, ordered home block types with nesting, names ignored; also a coarser count with
   repeated types merged), tab sets and tab labels shared by two or more apps, and every block type used.

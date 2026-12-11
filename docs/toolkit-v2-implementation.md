@@ -634,3 +634,66 @@ Branch `claude/v18-fixes`.
 - **Not done.** Real-model eval of the new prompts (needs Shaz's cost OK); allow-listing the three hashes; the Notion
   handoff (the lead). Haiku's prompt is 13% shorter than Opus's; it keeps the full card-piece reference because Haiku
   makes the free edits of apps that use them.
+
+### 0.18.0 stage 4 log (eval: realistic data, scored per requirement)
+
+Tooling only: no app code under `js/` changed, no version bump, no model called. Branch `claude/v18-eval`.
+
+- **Realistic seeds** (`tests/eval/seeds.mjs`). Ported from the review's `seeds.mjs`: rows for each of the ten north-star
+  prompts, with dates relative to a fixed "today" (default 2026-12-11; `--today` changes it) so a re-run gives the same
+  shots. Each seed is written against logical tables (a sleep log has a night, hours and a quality) and mapped onto the
+  columns the build actually has: first by name (`night`, `slept_on`, `day`), then by label, then by part of the name,
+  then, for dates, numbers and yes/no values, by kind. A column the seed does not know stays empty (unticked boxes 0); a
+  seed field with no column is dropped; a table the seed does not know gets the old generic sample rows (`source:
+  generic`). Refs resolve by label (a spend in "Groceries") or by row. Budget spends stay inside the month of "today".
+  The page clock is fixed with `page.clock.setFixedTime`, so "this week" and "days left" read the same on every run.
+- **Every screen** (`tests/eval/shots.mjs`). Per app, at 390 x 844: home, the screens one tap from home, every tab and
+  the screens one tap from each tab (pushed screens and the sheets the main action opens), the first row's detail, the
+  first empty matrix cell, the first row's edit sheet; then home again with no rows. Each frame is also measured in the
+  page (sideways scroll, cut-off, squeezed and spilling text, controls under 44 px, where the main action sits, how tall
+  home is, the empty texts, the tab bar). One contact sheet per app (JPG) and one overview (first open | with rows for
+  every app) are composed in a Playwright page, so no Python or image library is added. The server is checked before each
+  app and restarted once if it died (a run lost seven shots to a dead server before this).
+- **Per-requirement scoring** (`tests/eval/reqs-lib.mjs`, pure and unit-tested; `score.mjs` writes `reqs-<label>.md`
+  and `.json`). Each valid app gets pass, fail, judge, n/a or skip for requirements 1 to 12; the run gets a pass rate per
+  requirement and per app. Automatic: 2, 3, 4, 6, 7, 8, 9, 11, 12. Judge (the report lists the shot and, for 10, the
+  builder's gaps): 1, 5, 10. How each is checked, and which checks are weak, is in `docs/toolkit-v2.md` "Scoring a run".
+- **Compare** (`tests/eval/compare.mjs`). Two or more runs side by side: pass rate per requirement, valid counts and the
+  change for two groups. Runs can be named (`name=folder`), repeated (`a,b` or folders ending `run1`, `run2`) or grouped
+  by the model saved with `--model`; repeats show the mean and (min-max), and a change inside the spread is marked `~`.
+- **Saved specs scored** (`docs/toolkit-v2/baseline-reqs.md`, `after-reqs.md`, with `.json`). Sheets and frames are in the
+  session scratchpad `v18/stage4/{baseline,after}/shots/`, not the repo. Pass rates (pass / (pass + fail), 10 baseline
+  apps, 9 valid after apps, one run each, so no spread is known):
+
+  | # | Requirement | Baseline | After |
+  | --- | --- | --- | --- |
+  | 2 | Main action, one tap | 100% | 89% |
+  | 3 | Full loop | 70% | 13% |
+  | 4 | Never lost | 100% | 89% |
+  | 6 | Useful first open | 30% | 17% |
+  | 7 | Fast entry | 90% | 86% |
+  | 8 | Readable on a phone | 10% | 44% |
+  | 9 | Numbers you can trust | 90% | 100% |
+  | 11 | No duplicates | 100% | 78% |
+  | 12 | Home length | 100% | 100% |
+  | | All automatic checks | 77% | 71% |
+
+  What the numbers say: the new builds lost the full loop (7 of the 8 apps that write fail it: most ask for `write`
+  access, which cannot delete, and several have no edit list; the baseline's history lists gave edit and delete), the first open (empty texts do not
+  say what to do), and two of them the tab bar and the main action's place (weight-goal, budget-left). They gained on
+  phone legibility (fewer cut-off and tiny controls) and on figure units. The "same figure twice" and "two ways to add"
+  checks catch weight-goal (Now and Current weight) and timetable (matrix and an Add button).
+- **Weak or noisy checks.** 8: strict 44 px fails every 7-column grid (39 px wide cells) and one grid dominates the
+  count; filter chips (34 px high) fail in the baseline. 6: "says what to do" is a verb list, so "No plants yet" fails
+  and "Add your first one" passes; read-only apps cannot offer an action. 9 and 11 read the spec, not the data, and "a
+  noun label counts as a unit" is generous. 2: position uses the first control found, not necessarily the main one. 4:
+  "destination" is a heuristic (not a sheet, not a row detail, not an entry-only page). 7: only the row's own date.
+- **Not done / needs app support.** Requirement 5 (confirm and undo) is judged, not measured: the renderer toasts and
+  offers undo, but a script would have to perform a write and a delete on each app. Requirement 9's "matches the data"
+  and 1's "answers the question" stay with the judge. "Reachable from home in one tap" for the main action is checked
+  structurally (a primary control into an entry screen), not by tapping it. A stable `data-main-action` marker on the
+  main control would make 2 and 6 exact; that is app code, so it is left for the lead.
+- **Tests.** `tests/unit/eval-reqs.test.mjs` adds 38 (1946 unit tests in all, from 1908): each spec check on small
+  specs and on the saved ones, each screen check on synthetic measurements, seeds (reproducible, date-relative,
+  alias and kind mapping, graceful skips, refs, month bounds), the summary and report, the comparison and its spread, the
+  CLI options. None needs a browser or network.

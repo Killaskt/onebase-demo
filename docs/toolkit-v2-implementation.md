@@ -150,6 +150,41 @@ None yet.
   add `minVersion` itself before validating (from `FEATURES_0_14`), so no repair call is spent on it.
 - Stage 2 (renderer, tokens, CSS, nested addressing, tags in forms, My Base and import) started on a Sonnet subagent.
 
+### After run, 2026-12-11 (Sonnet, 0.17.0 builder; Shaz OK'd ~55¢)
+
+- **Same setup as the baseline:** the 10 north-star prompts, Sonnet through the free server, fresh eval device ids,
+  scored with `tests/eval/score.mjs`. Cost about 52¢ (device cap raised to 2 for the run, back to 0.30 after).
+- **Results:** 9/10 valid (baseline 10/10), 7 lint-clean (baseline 8). The scorer counts 9 distinct home layouts,
+  and it counts the same 9 with the order-free signature, which ignores block order. By eye it is 9 of 9; the baseline
+  was 1 shape (band, pill button, stat pairs, list, tabs). 25 block types used.
+- **Sheet:** `docs/toolkit-v2/after-sheet.png` (compare `baseline-sheet.png`); specs in `docs/toolkit-v2/after-specs/`;
+  report `docs/toolkit-v2/after-score.md`.
+- **Ideal match (lead, by eye; Fable to score blind):**
+
+  | App | Baseline | After | Notes |
+  |---|---|---|---|
+  | my-day | 1 | 2 | Sleep, spending, workouts tiles with trends, sparklines and heatmap; no habits |
+  | habit-squares | 0 | 3 | Week matrix plus a 12-week heatmap and streak per habit |
+  | meal-week | 0 | 2 | Week × meal matrix, shopping tab; no merged ingredients |
+  | job-hunt | 1 | 3 | Counts, "follow up" list (applied a week ago), board by stage |
+  | budget-left | 1 | 3 | Hero "left this month", rings per category |
+  | plants-photos | 1 | 2 | "N days overdue" cards, sorted; no photos (not built yet) |
+  | weight-goal | 1 | 3 | Hero number, goal line and projection ("heading for 83 by Jun 30") |
+  | coffee-sleep | 2 | 3 | Insight card ("not enough yet"), tiles, log forms |
+  | timetable | 1 | 3 | Time × weekday matrix plus homework due |
+  | routines | 1 | 0 | Failed validation |
+  | **Average** | **0.9** | **2.4** | |
+
+- **Problems found:**
+  1. *routines failed:* the model wrote `subtitle: "$row.reps reps"` (a token inside a sentence). The validator
+     takes only whole tokens there, and the one repair did not fix it. Fix: accept tokens inside text (as `text`
+     elements already do), or teach the exact form in the prompt. Small follow-up.
+  2. *budget-left:* three-across money values wrap ("$24.0 / 0") in a 3-column grid; the design pass's truncation
+     fix does not cover wrapping in toolkit grids.
+  3. Odd sample numbers (sleep 19 h, weight 4 kg) come from the scorer's random sample rows, not the build.
+- **Tooling fix:** `tests/eval/shots.mjs` waited for the old band title only; it now accepts the compact, hero and
+  header-less homes.
+
 ## Review 1 (Fable, 2026-12-11): plan and spec, before any build
 
 Checked: the spec, the plan, the baseline and two claims against the code (slots do bind to any existing table with a

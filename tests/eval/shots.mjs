@@ -88,7 +88,8 @@ async function shootOne(browser, devices, base, { slug, spec }, shotsDir) {
     await installInPage(page, id, spec, seedPlan(spec));
     await page.reload();
     await page.locator(`.tile[data-id="${id}"]`).click();
-    await page.locator('.iface-head .large-title').waitFor();
+    // Any home header (band, hero, compact) or the header-less gap (0.14.0 headers).
+    await page.locator('.iface-head .large-title, .iface-head .tk-head-title, .tk-head-gap').first().waitFor({ state: 'attached' });
     await page.waitForLoadState('networkidle').catch(() => {});
     await settle(page);
     const files = {};

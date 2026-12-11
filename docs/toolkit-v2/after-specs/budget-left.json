@@ -1,0 +1,261 @@
+{
+  "prompt": "monthly budget. I get paid 3200, rent is 1100, show me how much I have left in each category",
+  "reply": "Built Monthly Budget: the top number is what is left this month (pay minus spending), with a ring per category showing what is left against its limit. Tap a category to add a spend and see its history. I assumed you add your pay (3200) and each category with its monthly limit yourself, for example Rent at 1100, and that spends are added from inside a category. Tell me if you want something different.",
+  "brief": "Shape: dashboard of money against limits. From the user's words: monthly pay of 3200, rent 1100, and what is left per category. For one person budgeting a month. Records: income, categories (monthly limit), spends (ref to a category). Intents: see what is left overall, see what is left per category, add a spend, record pay. Home: hero of what is left, tiles for income, planned and spent, a ring per category, collapsible add forms. Other screen: category, opened from a ring, with a spend form and its spends. Defaults: this month's figures. Out of scope: recurring bills, splitting.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Income of 3200 cannot be a figure the app subtracts from automatically; limits are set per category instead",
+    "Rent added automatically every month (no recurring entries yet)"
+  ],
+  "uses": {
+    "tabs": false,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Monthly Budget",
+    "icon": "💶",
+    "description": "What is left this month, category by category.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 170,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "income",
+        "label": "Income",
+        "access": "write",
+        "columns": [
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      },
+      {
+        "slot": "categories",
+        "label": "Categories",
+        "access": "write",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "limit",
+            "kind": "number",
+            "label": "Monthly limit",
+            "format": "currency"
+          }
+        ]
+      },
+      {
+        "slot": "spends",
+        "label": "Spends",
+        "access": "write",
+        "columns": [
+          {
+            "key": "category",
+            "kind": "ref",
+            "label": "Category",
+            "to": "categories"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Budget",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Left this month",
+          "format": "currency",
+          "value": {
+            "calc": "left",
+            "limit": {
+              "agg": "sum",
+              "of": "income",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            },
+            "used": {
+              "agg": "sum",
+              "of": "spends",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            }
+          }
+        },
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Income",
+                "format": "currency",
+                "value": {
+                  "agg": "sum",
+                  "of": "income",
+                  "col": "amount",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              },
+              {
+                "label": "Planned",
+                "format": "currency",
+                "value": {
+                  "agg": "sum",
+                  "of": "categories",
+                  "col": "limit"
+                }
+              },
+              {
+                "label": "Spent",
+                "format": "currency",
+                "better": "down",
+                "value": {
+                  "agg": "sum",
+                  "of": "spends",
+                  "col": "amount",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "ring_set",
+            "slot": "categories",
+            "name": "name",
+            "limit": "limit",
+            "of": "spends",
+            "col": "amount",
+            "date": "day",
+            "period": "month",
+            "rowOpen": "category"
+          },
+          {
+            "type": "section",
+            "title": "Add pay",
+            "collapsible": true,
+            "children": [
+              {
+                "type": "quick_add",
+                "slot": "income",
+                "fields": [
+                  "amount",
+                  "day"
+                ],
+                "submit": "Add pay"
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "New category",
+            "collapsible": true,
+            "children": [
+              {
+                "type": "quick_add",
+                "slot": "categories",
+                "fields": [
+                  "name",
+                  "limit"
+                ],
+                "submit": "Add category"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "category",
+        "title": "Category",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "categories",
+            "title": "name",
+            "badges": [
+              "limit"
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "spends",
+            "scope": "row",
+            "fields": [
+              "amount",
+              "day",
+              {
+                "col": "note",
+                "optional": true
+              }
+            ],
+            "submit": "Add spend"
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "scope": "row",
+            "title": "Spent",
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

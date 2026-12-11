@@ -84,7 +84,7 @@ describe('R3: full loop for every table the app writes', () => {
     s.screens[1].blocks = [{ type: 'chart', slot: 'weighins', kind: 'line', x: 'day', y: 'kg' }];
     const f = lintRequirements(s);
     assert.equal(f.find((x) => x.id === 'req3_seen').severity, 'error');
-    assert.ok(f.some((x) => x.id === 'req3_edit'));
+    assert.equal(f.find((x) => x.id === 'req3_edit').severity, 'error'); // 0.18.0 stage 3: promoted from a warning
   });
   test('fail: nothing adds a row (error), unless the app only changes rows in place (warn)', () => {
     const s = good();
@@ -135,7 +135,12 @@ describe('R4: never lost', () => {
     assert.ok(!has(s, 'req4_nav'));
   });
   test('pass: row detail screens, sheets and add pages are not destinations', () => {
-    const j = EXAMPLES.find((e) => e.id === 'budget').spec; // envelope opens from a ring, no tabs
+    // 0.18.0 stage 3: the budget example has tabs now; without them and their screens it keeps a row detail (the envelope
+    // opens from a ring) and a sheet, neither of which needs tabs.
+    const j = clone(EXAMPLES.find((e) => e.id === 'budget').spec);
+    delete j.tabs;
+    j.screens = j.screens.filter((x) => !['spends', 'limits'].includes(x.id));
+    assert.deepEqual(j.screens.map((x) => x.id), ['home', 'envelope', 'new']);
     assert.ok(!has(j, 'req4_nav') && !has(j, 'req4_unreachable'));
   });
   test('n/a for one screen', () => assert.equal(requirementReport({ ...good(), screens: [good().screens[0]], tabs: undefined }).find((r) => r.req === 4).status, 'na'));
@@ -264,15 +269,23 @@ describe('requirementReport: the shape the eval reads', () => {
 // builds, so two errors there are expected (docs/toolkit-v2/after-review.md: budget income never listed, weight shown twice).
 describe('no requirement errors on saved good apps', () => {
   const dir = (d) => readdirSync(path.join(ROOT, 'docs/toolkit-v2', d)).map((f) => [`${d}/${f}`, JSON.parse(readFileSync(path.join(ROOT, 'docs/toolkit-v2', d, f), 'utf8')).spec]).filter(([, s]) => s);
-  test('baseline-specs', () => { for (const [n, s] of dir('baseline-specs')) assert.deepEqual(requirementErrors(s), [], n); });
+  // 0.18.0 stage 3: req3_edit is an error. One baseline app misses it for real: habit-squares keeps its habits in a table
+  // that no screen lets you fix (a habit's name or colour can only change by a chat edit).
+  test('baseline-specs: none, except habit-squares\' habits that can\'t be fixed (req3_edit)', () => {
+    for (const [n, s] of dir('baseline-specs')) {
+      const want = n.endsWith('habit-squares.json') ? ['req3_edit'] : [];
+      assert.deepEqual(lintRequirements(s).filter((f) => f.severity === 'error').map((f) => f.id), want, n);
+    }
+  });
   test('js/examples.js', () => { for (const e of EXAMPLES) assert.deepEqual(requirementErrors(e.spec), [], e.id); });
   test('the gallery and the Training Log', () => {
     for (const g of GALLERY) if (g && g.spec) assert.deepEqual(requirementErrors(g.spec), [], g.id || g.spec.name);
     assert.deepEqual(requirementErrors(trainingLog), []);
   });
-  test('after-specs: exactly the two errors the review found', () => {
+  test('after-specs: the two errors the review found, and since stage 3 the tables that can\'t be fixed (req3_edit)', () => {
     const errs = dir('after-specs').flatMap(([n, s]) => lintRequirements(s).filter((f) => f.severity === 'error').map((f) => `${n}:${f.id}`));
-    assert.deepEqual(errs.sort(), ['after-specs/budget-left.json:req3_seen', 'after-specs/weight-goal.json:req11_same_figure']);
+    assert.deepEqual(errs.sort(), ['after-specs/budget-left.json:req3_edit', 'after-specs/budget-left.json:req3_edit', 'after-specs/budget-left.json:req3_seen',
+      'after-specs/meal-week.json:req3_edit', 'after-specs/timetable.json:req3_edit', 'after-specs/weight-goal.json:req11_same_figure']);
   });
 });
 

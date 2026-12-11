@@ -54,7 +54,7 @@ const looksBack = (spec) => allNodes(spec).some((x) => LOOK_BACK.includes(x.node
 // Progress over time without a chart block: a sparkline, a heatmap or a heat-marked calendar.
 const showsTrend = (spec) => allNodes(spec).some((x) => ['chart', 'sparkline', 'heatmap'].includes(x.node.type) || (x.node.type === 'calendar' && x.node.mark === 'heat'));
 
-export function lintSpec(spec, { shapes = null, build = false } = {}) {
+export function lintSpec(spec, { shapes = null, build = false, tier = null } = {}) {
   const logShape = !shapes || shapes.includes('log') || shapes.includes('session');
   const out = [];
   if (!spec || !Array.isArray(spec.needs)) return out;
@@ -99,7 +99,7 @@ export function lintSpec(spec, { shapes = null, build = false } = {}) {
   lintToolkit(spec, screens, out);
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
-  lintStructure(spec, screens, out, build);
+  lintStructure(spec, screens, out, build, tier);
   return out;
 }
 
@@ -116,7 +116,7 @@ export function screenShape(s) {
 }
 // The baseline look every app had (docs/toolkit-v2/baseline-score.md): figures, one button and a list, nothing else.
 const STOCK = ['stats', 'list', 'collection', 'button', 'filter', 'search', 'note'];
-function lintStructure(spec, screens, out, build) {
+function lintStructure(spec, screens, out, build, tier = null) {
   if (!Array.isArray(spec.screens)) return;
   for (const s of screens) {
     const first = (s.blocks || [])[0];
@@ -137,7 +137,11 @@ function lintStructure(spec, screens, out, build) {
     const top = (home.blocks || []).filter(Boolean);
     const stockCollection = (b) => b.type !== 'collection' || ((b.layout == null || b.layout === 'stack') && b.template && ['card', 'line'].includes(b.template.type));
     if (top.length && !home.hero && top.every((b) => STOCK.includes(b.type) && stockCollection(b)) && top.some((b) => b.type === 'stats') && top.some((b) => b.type === 'list' || b.type === 'collection')) {
-      out.push(`Home "${home.id}" is the stock layout (stats, a button and a list), the same as most apps. Give it the structure this app's data has: a hero number or stat_tiles for the one figure that matters, a matrix, board or calendar when rows sit on days, stages or time slots, rings against limits, a heatmap or sparkline for history at a glance.`);
+      // 0.18.0 stage 3: the hint names only pieces the building model's tier may use (js/spec.js tiers).
+      const how = tier === 'haiku' || tier === 'sonnet'
+        ? 'a hero_number or stat_tiles for the one figure that matters, week_planner, kanban or month_calendar when rows sit on days, stages or dates, ring_set against limits, habit_grid for daily ticks, goal_chart for a goal by a date'
+        : 'a hero number or stat_tiles for the one figure that matters, a matrix, board or calendar when rows sit on days, stages or time slots, rings against limits, a heatmap or sparkline for history at a glance';
+      out.push(`Home "${home.id}" is the stock layout (stats, a button and a list), the same as most apps. Give it the structure this app's data has: ${how}.`);
     }
   }
 }
@@ -421,11 +425,14 @@ export const REQUIREMENTS = {
   11: 'Say each thing once, do each thing one way',
   12: 'What matters fits on the first screen',
 };
-// Severity per finding id. Warn where the check is a heuristic or where a good saved app (baseline-specs, js/examples.js)
-// still fails it today; stage 3 rewrites the examples, after which req3_delete can become an error.
+// Severity per finding id. Warn where the check is a heuristic or where good saved apps still fail it. 0.18.0 stage 3:
+// req3_edit is an error (the examples now meet it; of the saved apps only baseline-specs/habit-squares misses it, a real
+// gap: its habits can't be fixed). req3_delete stays a warning: 10 of 16 gallery apps and 3 of 10 baseline specs are
+// "access": "write" (they add and edit but can't delete), so as an error it would flag most good saved apps; the builder
+// prompt and every example now ask for "delete", so new builds meet it without a repair.
 export const REQUIREMENT_SEVERITY = {
   req2_main_action: 'error',
-  req3_add: 'error', req3_add_soft: 'warn', req3_seen: 'error', req3_edit: 'warn', req3_delete: 'warn',
+  req3_add: 'error', req3_add_soft: 'warn', req3_seen: 'error', req3_edit: 'error', req3_delete: 'warn',
   req4_unreachable: 'error', req4_nav: 'error',
   req6_empty: 'warn',
   req7_date_default: 'error', req7_no_date: 'warn',

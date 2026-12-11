@@ -12,7 +12,7 @@ UX practice (Apple Human Interface Guidelines, Material Design, Nielsen's usabil
 |---|---|---|---|
 | 1 | **Answer first.** The home screen answers the person's main question at a glance, from their own data. | Glanceability | Eval (judge) |
 | 2 | **One main action, one tap from home.** It is obvious and within thumb reach. | Primary action | Lint (`req2_main_action`, error) |
-| 3 | **Full loop for everything it stores.** Every kind of entry can be added, seen, fixed and deleted in the app. | User control | Lint (`req3_*`: add and seen are errors; edit and delete warnings for now) |
+| 3 | **Full loop for everything it stores.** Every kind of entry can be added, seen, fixed and deleted in the app. | User control | Lint (`req3_*`: add, seen and edit are errors; delete a warning, see below) |
 | 4 | **Never lost.** Every screen is reachable and has a way back. With two or more destinations, navigation is always visible. | Clear navigation | Lint (`req4_*`, errors); back is built into the renderer |
 | 5 | **Every action confirms, and mistakes can be undone.** | Feedback, error recovery | Renderer (built in) |
 | 6 | **A useful first open.** With no data, each part says what to do and offers the main action. | Empty states | Lint (`req6_empty`, warning) + eval |
@@ -41,7 +41,7 @@ No saved good app (baseline-specs, js/examples.js, the gallery, the Training Log
 | `req2_main_action` | error | The app writes a table and home has no form, quick_add, primary button, button or tab to an add screen/sheet, add-matrix/calendar, or one-tap control on a row | Whether the action is the *right* one, or in thumb reach |
 | `req3_add` | error | Nothing adds a row of a table the app writes (`req3_add_soft`, warning, when it only changes rows in place) | Rows another app adds |
 | `req3_seen` | error | A written table is never shown row by row (list, collection, board, calendar, matrix, backlinks) | Whether a row can be found among many |
-| `req3_edit` | warn | No list with `edit: true`, update/stamp action, toggle, stepper, board move or toggle grid on the table | Which fields can be fixed |
+| `req3_edit` | error | No list with `edit: true`, update/stamp action, toggle, stepper, board move or toggle grid on the table | Which fields can be fixed |
 | `req3_delete` | warn | No edit list with `"access": "delete"`, delete action on its rows, or toggle grid. With `"write"` the hint names the fix: `"access": "delete"` | Cascades from a parent's delete |
 | `req4_unreachable` | error | A screen no button, tab, row, `open`, form `then` or flow start leads to | Dead ends inside a sheet |
 | `req4_nav` | error | Two or more destinations besides home (screens reached by button or tab, not sheets, row details, flow screens or add pages) and no tabs | Back: the renderer always draws it |
@@ -55,6 +55,12 @@ No saved good app (baseline-specs, js/examples.js, the gallery, the Training Log
 | `req11_add_paths_grid` | warn | A grid that adds on tap plus another add path for the same table on home | |
 | `req12_short` | error | Home (no hero) holds at most one tiny thing: a button, note, text, number, filter or search | |
 | `req12_long` | warn | Home estimated over 3 phone screens (600 px of content each, at 390 px wide, with 6 rows where rows show; `homeHeight` in js/lint.js) | Real row counts and text length |
+
+Why `req3_delete` stays a warning (0.18.0 stage 3): promoting it would flag 10 of 16 gallery apps and 3 of 10 baseline
+specs, almost all for `"access": "write"` (they add and edit but can't delete). The builder prompt and every example now
+use `"delete"` for tables the person manages, so new builds meet it without a repair. `req3_edit` became an error: of the
+saved apps only `baseline-specs/habit-squares` misses it (its habits table has no screen to fix a habit), and 4 tables in
+the after-specs (budget income and categories, meal-week meals, timetable classes), which the review counted as faults.
 
 Access levels (what a slot's `access` allows): `read` shows rows only; `write` adds and edits them (forms, edit lists,
 update/stamp actions, toggles); `delete` also deletes them (the edit sheet's Delete, delete actions).
@@ -99,6 +105,54 @@ the piece types the app already had, so an edit never has to remove them. The pi
 `calculator` and the older card pieces (collection, card, line, toggle, stepper, action, timer, progress). Without a tier
 (saved apps, the renderer, imports) everything is allowed. Each out-of-tier type is one error naming where it is and the
 pieces the tier may use.
+
+### Tier prompts (0.18.0 stage 3)
+
+The builder has one fixed system prompt per tier (`js/agent.js` `SYSTEMS`, built by `builderSystem(tier)`); `SYSTEM` is the
+Opus one and serves a model with no tier. The request path picks the tier from the model that runs (`post()` with
+`tierOfModel`): the own-key pick, the free new-build model (Sonnet), the free edit model (Haiku) and its Sonnet fallback.
+Each prompt is the same text every time, so it caches and has its own hash; today's date, the schema, the picked examples
+and the current app go in the request.
+
+Order (stable first): the role; **the 12 requirements** (what the person gets, not how it looks); the reply format; the spec
+shape (headers described as choices); the original blocks and card pieces; VALUE; the prebuilt components; the base pieces
+(Sonnet: simple; Opus: simple and advanced); design guidance; the reply example. One source: a piece's reference line
+(`PIECE_DOCS`) and each "structure the data has" hint (`STRUCTURES`) are left out of a tier's prompt exactly when
+`js/spec.js` `tierRefuses(tier)` refuses that piece, so the text can't drift from the validator. Haiku gets no header
+`none` (it needs a text) and a line to keep the pieces an edited app already has. The stock-home lint hint names only the
+tier's pieces too (`lintSpec(spec, { tier })`).
+
+| Tier | Characters | ~Tokens (chars/4) | Hash (`tests/eval/prompt-hash.mjs --tier <t>`) |
+|---|---|---|---|
+| Haiku | 19,968 | 4,992 | `ca2f40f47d7ac3f1750b67b7ae3b707c306a0bd532c1292e3d35138b196c90a2` |
+| Sonnet | 21,373 | 5,343 | `84e5eabf01f9f551abc90106bc5a06424b2154b89a80cd67e1e91feb1b5602e7` |
+| Opus | 22,888 | 5,722 | `6887ed3e6f21801baac26849ca33ebe41269099baa12c9c78335e2e2047c0839` |
+
+All three must be in `ops_config.allowed_prompt_hashes` before the app ships (keep the old ones). Budgets are unchanged:
+each prompt within `PROMPT_BUDGET.system` (26,865), each prompt plus its new-build context within `PROMPT_BUDGET.build`
+(31,525; the largest eval request is 30,969 / 31,413 / 31,193 for Haiku / Sonnet / Opus).
+
+**Examples policy** (`js/examples.js`): every example is labelled an illustration, passes `requirementReport` with no
+finding at all, uses `"delete"` (or `"read"`) on every table, and validates in every tier it is shown to. An example's tier
+is the lowest whose validator accepts it; a topic that needs Opus pieces has a lite version from components and blocks,
+and each tier sees the most capable version it may use. Looks vary on purpose: band and hero headers (one compact
+calculator, one dashboard with no header), tabs and single screens where they fit, and the main action in the header, an
+inline quick_add, a grid or ring tap, or Start. `buildContext(text, tier)` shows the 2 most relevant that fit the budget
+(if the best one only fits beside one domain note, the second note is dropped; if a picked one is too long, the next best
+takes its place). Domain notes (`js/recipes.js`) can word a line per tier (`forTier`), so they never point a model at
+pieces its tier can't use.
+
+| Example | Tier | Look |
+|---|---|---|
+| habits | haiku | band, tabs (Today, History); ticks on the habit grid, two figures above it |
+| board (Gigs) | haiku | band with New job in it, tabs; tiles, kanban, due soon with days left |
+| budget (Envelopes) | haiku | hero (left this month), tabs; rings open an envelope to add a spend |
+| weight | haiku | band, tabs; goal chart, inline one-field quick_add, tiles |
+| calculator (Split) | haiku | compact, one screen, no tables |
+| week / week-lite | opus / haiku | band, tabs; weekday-by-hour matrix (lite: week_planner by child) and this week's one-offs |
+| journal / journal-lite | opus / haiku | band with Write, tabs; people cards with backlinks (lite: a list) |
+| dashboard / dashboard-lite | opus / sonnet | no header with a pager (lite: band with a grid of tiles), one screen, read slots |
+| session / session-lite | opus / haiku | hero with Start, tabs; heatmap (lite: recent workouts), the Training Log's screens |
 
 ## 3. Abilities to add
 

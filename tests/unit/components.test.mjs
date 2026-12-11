@@ -122,7 +122,7 @@ describe('components: stored form and expansion', () => {
 
 describe('components: their own messages', () => {
   test('unknown keys and slots', () => {
-    has(errs([{ ...C.kanban, colour: 'red' }]), /block 1: kanban has no "colour" \(it takes slot, col, title, subtitle\)/);
+    has(errs([{ ...C.kanban, colour: 'red' }]), /block 1: kanban has no "colour" \(it takes slot, col, title, subtitle, empty\)/);
     has(errs([{ ...C.kanban, slot: 'nope' }]), /kanban "slot" must name a slot of this interface \(got "nope"\)/);
   });
   test('stat_tiles', () => {

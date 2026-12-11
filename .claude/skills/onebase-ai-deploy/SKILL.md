@@ -16,7 +16,7 @@ Server tests: `npm run test:unit` (server-*.test.mjs). The change must stay back
 
 ## 2. Allow-list hash (only if a system prompt changed)
 ```
-node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs          # builder (new/edit)
+node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs          # builder (new/edit): one line per tier, allow-list all three
 node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --chat   # free chat
 node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --map    # import mapping
 node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs --photo  # photo import

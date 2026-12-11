@@ -575,3 +575,62 @@ Stage 2 of PR 0.18.0: lint for the "every app must" requirements and the validat
   list with edit (Mileage) and a figure on home (the multi-screen Mileage), so they still meet every requirement; no
   assertion was loosened. Unit 1991 pass (was 1938).
 - **SYSTEM hash** unchanged: `5f5496924ae263b535790c0c58dc1052097b9bb1d806d42d6b6684260a1a0310`.
+
+### 0.18.0 stage 3 log
+
+Stage 3 of PR 0.18.0: the builder's instructions and examples rewritten so every model builds apps that meet the 12
+requirements, with a prompt per toolkit tier. The look stays the builder's choice (no fixed frame). No version bump.
+Branch `claude/v18-fixes`.
+
+- **Instructions** (`js/agent.js` `builderSystem(tier)`, `SYSTEMS`, `systemFor`; `SYSTEM` = the Opus one). The 12
+  requirements open every tier's prompt as plain rules ("what the person gets, not how it looks"). Removed: "Vary the rest:
+  header compact for tools, hero for one figure, none for a dashboard", "one screen is often right", "Home's one primary
+  button sits in the coloured header" (the contradiction), "with 3 or more destinations use tabs ... link buttons on home"
+  (now requirement 4: two or more places besides home get tabs), "one screen is fine", "nothing else needed", "no tabs",
+  and lines the validator or lint enforce and the model doesn't need first time (`minVersion`, which `addMinVersion` adds;
+  one primary per screen; every list sorted; 2 filters per screen; 2 big calculator outputs). Headers are described as
+  choices (band with the date, title and primary button; hero; compact; none for Sonnet and Opus). Added: grids only when
+  rows sit on days, times or options and never the whole home; `"delete"` access with an edit list for tables the person
+  manages (requirement 3); `days_since` for "N days ago" in the VALUE line; form `stamp`; kanban `empty`.
+- **Per tier, one source.** Base piece lines (`PIECE_DOCS`) and the "structure the data has" hints (`STRUCTURES`) are left
+  out of a tier's prompt exactly when `js/spec.js` `tierRefuses(tier)` refuses the piece. Haiku: original blocks, card
+  pieces, components; no header `none`; a line to keep an edited app's pieces. Sonnet: + simple pieces. Opus: everything.
+  `post()` picks the prompt from the model that runs (`tierOfModel`): own-key pick, free new build (Sonnet), free edit
+  (Haiku) and the Sonnet fallback. `buildContext(text, tier)` and `formatRecipes(recipes, tier)` follow the same tier; the
+  stock-home lint hint names only the tier's pieces (`lintSpec(spec, { tier })`).
+- **Sizes and hashes** (chars, ~tokens = chars/4; old single SYSTEM 22,641):
+
+  | Tier | Chars | ~Tokens | Hash |
+  |---|---|---|---|
+  | Haiku | 19,968 | 4,992 | `ca2f40f47d7ac3f1750b67b7ae3b707c306a0bd532c1292e3d35138b196c90a2` |
+  | Sonnet | 21,373 | 5,343 | `84e5eabf01f9f551abc90106bc5a06424b2154b89a80cd67e1e91feb1b5602e7` |
+  | Opus | 22,888 | 5,722 | `6887ed3e6f21801baac26849ca33ebe41269099baa12c9c78335e2e2047c0839` |
+
+  Builder kinds `new` and `edit` use the same prompt per tier. All three hashes must be added to
+  `ops_config.allowed_prompt_hashes` before the app ships (keep the old ones). Chat, map and photo prompts unchanged
+  (`3ee63000…`, `0c56ba3d…`, `c447da37…`). `tests/eval/prompt-hash.mjs` prints all three (`--tier <t>` for one).
+- **Examples** (`js/examples.js`): habits, board, budget, weight (new), calculator (new), week, journal, dashboard,
+  session; week, journal, dashboard and session have lite versions (week_planner instead of matrix, a people list instead
+  of backlinks, a grid of tiles instead of a pager, recent workouts instead of a heatmap). Each meets every requirement
+  (`requirementReport` has no finding), uses `"delete"` or `"read"`, validates in every tier it is shown to (`tier` = the
+  lowest that accepts it; `examplesFor(tier)` gives each tier the most capable version), and is labelled an illustration.
+  Looks: band x5 (one with New job in it, one with Write), hero x2, compact x1 (calculator), none x1 (Opus dashboard); tabs
+  on 7; single screens for the calculator and dashboard; main actions in the header, an inline quick_add, a grid tap, a ring
+  tap and Start. Two per request as before; if the best example only fits the budget beside one domain note, the second
+  note is dropped, and a picked example that doesn't fit is replaced by the next best (Opus workout requests now get the
+  session example; before, only one example fitted there too).
+- **Severity.** `req3_edit` is now an error. `req3_delete` stays a warning: as an error it would flag 10 of 16 gallery apps
+  and 3 of 10 baseline specs (`"access": "write"`). With `req3_edit` as an error the saved apps show one real miss
+  (baseline habit-squares: habits can't be fixed) and 4 more after-spec errors (budget income and categories, meal-week
+  meals, timetable classes). The scripted Mileage demo's All trips list got `edit: true`.
+- **Tests.** New `tests/unit/v18-stage3.test.mjs` (35: one prompt per tier, sizes, hashes, the 12 requirements in order
+  near the top, no forbidden phrases, no MUST/NEVER, each tier names only its pieces, no date in any prompt, examples meet
+  every requirement and pass their tiers' gates, varied looks, recipes per tier, stock-home hint per tier, severities,
+  kanban `empty`, the request path per model). Updated to the new intent: `prompt.test.mjs` (budgets and examples per tier,
+  the 13 example ids, labelled illustrations), `agent.test.mjs` (tabs per requirement 4; `minVersion` no longer taught),
+  `v18-stage2.test.mjs` (req3_edit errors on habit-squares and the after-specs; the budget example has tabs now),
+  `components.test.mjs` (kanban takes `empty`). Unit 2028 pass (was 1993 at the start of this stage); e2e 225 pass, only the
+  known local-only floating-nav 344 and 376 fail.
+- **Not done.** Real-model eval of the new prompts (needs Shaz's cost OK); allow-listing the three hashes; the Notion
+  handoff (the lead). Haiku's prompt is 13% shorter than Opus's; it keeps the full card-piece reference because Haiku
+  makes the free edits of apps that use them.

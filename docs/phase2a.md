@@ -265,3 +265,8 @@ worked examples from `js/examples.js`, picked for the request and added only wit
 +25%; SYSTEM alone is capped at `PROMPT_BUDGET.system`). Edits carry the current spec instead. Because the examples live in
 the request, picking different ones never changes the prompt hash. The builder adds `minVersion` itself (`addMinVersion`)
 before validating, and lint hints ("Hint: ...") never cause a repair. Tests: `tests/unit/prompt.test.mjs`.
+
+Since 0.18.0 stage 3 there is one fixed builder prompt per toolkit tier (Haiku, Sonnet, Opus; `js/agent.js` `SYSTEMS`), each
+opening with the 12 "every app must" requirements and naming only that tier's pieces; the request path picks it from the
+model that runs, and the examples and domain notes follow the same tier. Details, sizes and hashes:
+`docs/build-instructions.md` "Tier prompts".

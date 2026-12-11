@@ -120,8 +120,9 @@ describe('system prompt', () => {
     mockFetch(textReply('Sure.'));
     await ask();
     const sys = calls[0].body.system;
-    for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>', 'link buttons on home']) assert.ok(sys.includes(word), word);
-    assert.match(sys, /3 or more top-level destinations/);
+    for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>']) assert.ok(sys.includes(word), word);
+    // 0.18.0 stage 3: requirement 4 (never lost) says when tabs are needed: two or more places besides home.
+    assert.match(sys, /with two or more places besides home there are tabs/);
     // 0.17.0 (Toolkit v2 PR D): the old fixed 21,500 cap became the explicit budget, at most 25% over the 0.16 prompt.
     assert.ok(sys.length <= PROMPT_BUDGET.system, `system prompt is ${sys.length} chars`);
     assert.doesNotMatch(sys, /tab bars? (is|are) not|cannot (filter|edit)/i);
@@ -130,7 +131,9 @@ describe('system prompt', () => {
     mockFetch(textReply('Sure.'));
     await ask();
     const sys = calls[0].body.system;
-    for (const word of ['"collection"', '"card"', '"line"', '"toggle"', '"stepper"', '"action"', '"boolean"', '"delete"', '$row', '$parent', '$open', '$now', '$last', '$group', '"groupBy"', '"groupTemplate"', '"when"', '"minVersion"', 'child', 'two refs']) assert.ok(sys.includes(word), word);
+    for (const word of ['"collection"', '"card"', '"line"', '"toggle"', '"stepper"', '"action"', '"boolean"', '"delete"', '$row', '$parent', '$open', '$now', '$last', '$group', '"groupBy"', '"groupTemplate"', '"when"', 'child', 'two refs']) assert.ok(sys.includes(word), word);
+    // 0.18.0 stage 3: minVersion is no longer taught; the builder adds it before validating (addMinVersion), so it never costs a repair.
+    assert.doesNotMatch(sys, /"minVersion"/);
     assert.match(sys, /hidden by when once finished/);
     assert.match(sys, /No flat list plus form where cards fit/);
     assert.match(sys, /what is stopping it/);

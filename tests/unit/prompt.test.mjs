@@ -3,11 +3,11 @@
 // stock-home rule. No network: fetch is replaced in every test that calls askModel.
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { SYSTEM, PROMPT_BUDGET, buildContext, askModel, setKey } from '../../js/agent.js';
-import { EXAMPLES, pickExamples, formatExample } from '../../js/examples.js';
+import { SYSTEM, SYSTEMS, PROMPT_BUDGET, buildContext, askModel, setKey } from '../../js/agent.js';
+import { EXAMPLES, pickExamples, formatExample, examplesFor } from '../../js/examples.js';
 import { COMPONENT_TYPES } from '../../js/components.js';
 import { TOOLKIT_TYPES } from '../../js/toolkit.js';
-import { BLOCK_TYPES, validateSpec } from '../../js/spec.js';
+import { BLOCK_TYPES, validateSpec, TIERS } from '../../js/spec.js';
 import { lintSpec, isHint, HINT, shapesOf } from '../../js/lint.js';
 import { PROMPTS, LEGACY, SUBSET } from '../eval/prompts.mjs';
 import { typeSetSignature, homeSignature } from '../eval/score-lib.mjs';
@@ -18,58 +18,76 @@ describe('prompt size budget (today + 25%)', () => {
   test('the budget is the 0.16.0 sizes plus 25%', () => {
     assert.deepEqual(PROMPT_BUDGET, { system: Math.floor(21492 * 1.25), build: Math.floor(25220 * 1.25) });
   });
-  test('SYSTEM fits its budget', () => {
-    assert.ok(SYSTEM.length <= PROMPT_BUDGET.system, `${SYSTEM.length} > ${PROMPT_BUDGET.system}`);
+  test('every tier\'s system prompt fits its budget (SYSTEM is the Opus one)', () => {
+    assert.equal(SYSTEM, SYSTEMS.opus);
+    for (const t of TIERS) assert.ok(SYSTEMS[t].length <= PROMPT_BUDGET.system, `${t}: ${SYSTEMS[t].length} > ${PROMPT_BUDGET.system}`);
   });
-  test('SYSTEM plus the new-build context fits for every eval request and a few odd ones', () => {
-    for (const t of [...ALL_REQUESTS, '', 'x', 'habit workout budget money board kanban calendar journal week plan routine session dashboard']) {
-      const n = SYSTEM.length + buildContext(t).length;
-      assert.ok(n <= PROMPT_BUDGET.build, `${JSON.stringify(t.slice(0, 40))}: ${n} > ${PROMPT_BUDGET.build}`);
+  test('each tier\'s system prompt plus its new-build context fits for every eval request and a few odd ones', () => {
+    for (const tier of [...TIERS, null]) {
+      for (const t of [...ALL_REQUESTS, '', 'x', 'habit workout budget money board kanban calendar journal week plan routine session dashboard']) {
+        const n = (tier ? SYSTEMS[tier] : SYSTEM).length + buildContext(t, tier).length;
+        assert.ok(n <= PROMPT_BUDGET.build, `${tier} ${JSON.stringify(t.slice(0, 40))}: ${n} > ${PROMPT_BUDGET.build}`);
+      }
     }
   });
-  test('every request still gets at least one worked example', () => {
-    for (const t of ALL_REQUESTS) assert.match(buildContext(t), /Worked examples[\s\S]*```json/, t.slice(0, 40));
+  test('every request still gets at least one worked example, in every tier', () => {
+    for (const tier of TIERS) for (const t of ALL_REQUESTS) assert.match(buildContext(t, tier), /Worked examples[\s\S]*```json/, `${tier} ${t.slice(0, 40)}`);
+  });
+  test('a workout request gets the session example in every tier', () => {
+    for (const tier of TIERS) assert.match(buildContext('Build me a workout tracker', tier), /Example, an illustration[^\n]*"workout tracker"/, tier);
   });
 });
 
 describe('worked examples', () => {
-  test('six varied ones plus the session one (the Training Log, for workout requests), with distinct ids', () => {
-    assert.deepEqual(EXAMPLES.map((e) => e.id), ['habits', 'board', 'budget', 'week', 'journal', 'dashboard', 'session']);
+  test('nine topics; the ones that need Opus pieces have a lite version from components and blocks', () => {
+    assert.deepEqual(EXAMPLES.map((e) => e.id), ['habits', 'board', 'budget', 'weight', 'calculator', 'week', 'week-lite', 'journal', 'journal-lite', 'dashboard', 'dashboard-lite', 'session', 'session-lite']);
+    assert.equal(new Set(EXAMPLES.map((e) => e.id)).size, EXAMPLES.length);
+    assert.deepEqual(examplesFor('opus').map((e) => e.id), ['habits', 'board', 'budget', 'weight', 'calculator', 'week', 'journal', 'dashboard', 'session']);
+    assert.deepEqual(examplesFor('sonnet').map((e) => e.id), ['habits', 'board', 'budget', 'weight', 'calculator', 'week-lite', 'journal-lite', 'dashboard-lite', 'session-lite']);
+    assert.deepEqual(examplesFor('haiku').map((e) => e.id), ['habits', 'board', 'budget', 'weight', 'calculator', 'week-lite', 'journal-lite', 'session-lite']);
   });
   test('each validates and lints clean, hints included, as a fresh build of the shape its brief names', () => {
     for (const e of EXAMPLES) {
       assert.deepEqual(validateSpec(e.spec), [], e.id);
       assert.ok(shapesOf(e.brief).length, `${e.id}: the brief names a shape`);
-      assert.deepEqual(lintSpec(e.spec, { shapes: shapesOf(e.brief), build: true }), [], e.id);
+      assert.deepEqual(lintSpec(e.spec, { shapes: shapesOf(e.brief), build: true, tier: e.tier }), [], e.id);
       assert.ok(e.brief && e.request, e.id);
     }
   });
-  test('they are deliberately different: no two share a home layout, even ignoring order', () => {
-    assert.equal(new Set(EXAMPLES.map((e) => typeSetSignature(e.spec))).size, EXAMPLES.length);
-    assert.equal(new Set(EXAMPLES.map((e) => homeSignature(e.spec))).size, EXAMPLES.length);
-  });
-  test('together they use components, data containers and plain toolkit pieces', () => {
-    const json = EXAMPLES.map((e) => JSON.stringify(e.spec)).join('\n');
-    for (const t of ['habit_grid', 'kanban', 'stat_tiles', 'ring_set', 'quick_add', 'detail_header', 'timeline', 'month_calendar', 'hero_number', 'matrix', 'pager', 'heatmap', 'sparkline', 'backlinks']) {
-      assert.match(json, new RegExp(`"type":"${t}"`), t);
+  test('they are deliberately different: in what any one tier sees, no two share a home layout, even ignoring order', () => {
+    for (const t of TIERS) {
+      const seen = examplesFor(t);
+      assert.equal(new Set(seen.map((e) => typeSetSignature(e.spec))).size, seen.length, t);
+      assert.equal(new Set(seen.map((e) => homeSignature(e.spec))).size, seen.length, t);
     }
   });
-  test('what the model sees is the formatted example: request, brief and fenced JSON that parses back', () => {
+  test('the opus set uses components, data containers and plain toolkit pieces; the haiku set components and blocks', () => {
+    const json = (t) => examplesFor(t).map((e) => JSON.stringify(e.spec)).join('\n');
+    for (const t of ['habit_grid', 'kanban', 'stat_tiles', 'ring_set', 'quick_add', 'detail_header', 'month_calendar', 'hero_number', 'goal_chart', 'calculator', 'matrix', 'pager', 'heatmap', 'sparkline', 'backlinks']) {
+      assert.match(json('opus'), new RegExp(`"type":"${t}"`), t);
+    }
+    for (const t of ['habit_grid', 'kanban', 'stat_tiles', 'ring_set', 'quick_add', 'detail_header', 'month_calendar', 'hero_number', 'goal_chart', 'week_planner', 'calculator', 'collection', 'line', 'card']) {
+      assert.match(json('haiku'), new RegExp(`"type":"${t}"`), t);
+    }
+  });
+  test('what the model sees is the formatted example, labelled an illustration: request, brief and fenced JSON that parses back', () => {
     const e = EXAMPLES[0];
     const f = formatExample(e);
-    assert.match(f, /^Example: "/);
+    assert.match(f, /^Example, an illustration \(one way to meet the requirements, not a template\): "/);
     assert.match(f, /<brief>[\s\S]+<\/brief>/);
     assert.deepEqual(JSON.parse(/```json\n([\s\S]*?)\n```/.exec(f)[1]), e.spec);
   });
-  test('the examples shown in a new-build request validate (what the model copies from)', () => {
-    for (const t of ALL_REQUESTS) {
-      for (const m of buildContext(t).matchAll(/```json\n([\s\S]*?)\n```/g)) assert.deepEqual(validateSpec(JSON.parse(m[1])), [], t.slice(0, 40));
+  test('the examples shown in a new-build request validate in the requesting tier (what the model copies from)', () => {
+    for (const tier of [...TIERS, null]) {
+      for (const t of ALL_REQUESTS) {
+        for (const m of buildContext(t, tier).matchAll(/```json\n([\s\S]*?)\n```/g)) assert.deepEqual(validateSpec(JSON.parse(m[1]), { tier }), [], `${tier} ${t.slice(0, 40)}`);
+      }
     }
   });
 });
 
 describe('picking examples per request', () => {
-  const ids = (t) => pickExamples(t).map((e) => e.id);
+  const ids = (t, tier = null) => pickExamples(t, 2, tier).map((e) => e.id);
   test('the closest one comes first', () => {
     assert.equal(ids(PROMPTS.find((p) => p.slug === 'my-day').prompt)[0], 'dashboard');
     assert.equal(ids('habit tracker')[0], 'habits');
@@ -78,14 +96,25 @@ describe('picking examples per request', () => {
     assert.equal(ids('weekly plan for the kids activities')[0], 'week');
     assert.equal(ids('a journal about the people I meet')[0], 'journal');
     assert.equal(ids('my gym routines and sessions')[0], 'session');
+    assert.equal(ids('log my weight, I want to get to 80 kg')[0], 'weight');
+    assert.equal(ids('split the bill with a tip')[0], 'calculator');
+  });
+  test('per tier: the version of a topic that tier may use', () => {
+    assert.equal(ids('weekly plan for the kids activities', 'sonnet')[0], 'week-lite');
+    assert.equal(ids('a journal about the people I meet', 'haiku')[0], 'journal-lite');
+    assert.equal(ids('my gym routines and sessions', 'haiku')[0], 'session-lite');
+    assert.equal(ids(PROMPTS.find((p) => p.slug === 'my-day').prompt, 'sonnet')[0], 'dashboard-lite');
+    assert.ok(!ids(PROMPTS.find((p) => p.slug === 'my-day').prompt, 'haiku').some((id) => id.startsWith('dashboard')), 'no dashboard Haiku may build');
   });
   test('always two, never the same one twice, defaults when nothing matches', () => {
-    for (const t of [...ALL_REQUESTS, 'qwerty']) {
-      const got = ids(t);
-      assert.equal(got.length, 2, t);
-      assert.equal(new Set(got).size, 2, t);
+    for (const tier of [...TIERS, null]) {
+      for (const t of [...ALL_REQUESTS, 'qwerty']) {
+        const got = ids(t, tier);
+        assert.equal(got.length, 2, t);
+        assert.equal(new Set(got).size, 2, t);
+      }
     }
-    assert.deepEqual(ids('qwerty'), ['dashboard', 'board']);
+    assert.deepEqual(ids('qwerty'), ['board', 'budget']);
   });
   test('an edit request carries no examples (only the current spec)', async () => {
     const realFetch = globalThis.fetch;
@@ -100,16 +129,18 @@ describe('picking examples per request', () => {
 });
 
 describe('SYSTEM: a reference, principles and no example specs', () => {
-  test('it names every component, toolkit piece and old block', () => {
+  test('the Opus prompt names every component, toolkit piece and old block', () => {
     for (const t of [...COMPONENT_TYPES, ...TOOLKIT_TYPES, ...BLOCK_TYPES, 'collection']) assert.ok(SYSTEM.includes(t), t);
   });
-  test('it carries design principles and the dashboard shape', () => {
-    assert.match(SYSTEM, /\nDesign \(answer the request, not a template/);
-    assert.match(SYSTEM, /dashboard/);
-    assert.match(SYSTEM, /answer/i);
+  test('every tier carries the design principles and the dashboard shape', () => {
+    for (const t of TIERS) {
+      assert.match(SYSTEMS[t], /\nDesign \(the look is yours; answer the request, not a template/, t);
+      assert.match(SYSTEMS[t], /dashboard/, t);
+      assert.match(SYSTEMS[t], /answer/i, t);
+    }
   });
-  test('worked examples live in the per-request context, so SYSTEM (and its hash) stays the same for every request', () => {
-    assert.doesNotMatch(SYSTEM, /```json\n\{/);
+  test('worked examples live in the per-request context, so each tier\'s prompt (and its hash) stays the same for every request', () => {
+    for (const t of TIERS) assert.doesNotMatch(SYSTEMS[t], /```json\n\{/, t);
   });
 });
 
@@ -152,7 +183,7 @@ describe('builder: minVersion, hints and the stock-home rule', () => {
     const spec = board();
     // Two non-sheet screens drawn alike (a second tab copying home): only the duplicate-structure hint fires.
     spec.screens.push({ ...clone(spec.screens[0]), id: 'copy', title: 'Copy' });
-    spec.tabs = [{ label: 'Gigs', screen: 'home' }, { label: 'Copy', screen: 'copy' }];
+    spec.tabs = [...spec.tabs, { label: 'Copy', screen: 'copy', icon: '📄' }];
     const soft = lintSpec(spec, { shapes: ['dashboard'], build: true }); // what the builder runs for the brief below
     assert.ok(soft.length && soft.every(isHint), soft.join('\n'));
     mockFetch(fenced(spec));

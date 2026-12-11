@@ -1,7 +1,7 @@
 // The agent: turns a conversation into a spec. With an API key it calls Claude;
 // without one it falls back to scripted sessions so the demo works offline.
 // It is only ever given the table schema and the user's messages. Never rows.
-import { validateSpec, screensOf, allBlocks, pieceTypes } from './spec.js';
+import { validateSpec, screensOf, allBlocks, pieceTypes, TIERS, tierRefuses } from './spec.js';
 import { trainingLog } from './seed.js';
 import { lintSpec, shapesOf, addMinVersion, isHint, requirementErrors } from './lint.js';
 import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
@@ -74,67 +74,167 @@ const SERVER_ERRORS = {
   prompt_not_allowed: 'This version of OneBase needs an update. Reload the app.',
 };
 
-export const SYSTEM = `You design small data interfaces for OneBase, a phone app where all of a user's data lives in one SQLite database on their device. An interface is a declarative JSON spec the app renders as a small app. You never write code, SQL or HTML, and never see rows: you get table and column names only.
+// 0.18.0 stage 3: the builder's instructions, one fixed system prompt per toolkit tier (docs/build-instructions.md
+// sections 1, 2 and 4). Every tier reads the same requirements, reply format and spec reference; each gets the pieces of
+// its own tier only. Which pieces a tier may use comes from js/spec.js (tierRefuses, the list the validator checks), so
+// the text can't drift from the gate: a piece's line is left out of a tier's prompt exactly when the validator refuses it
+// there. Each tier's prompt is one fixed string (cached, with its own hash); today's date, the picked examples and the
+// current app go in the request.
+const allowedIn = (tier, type) => !tierRefuses(tier).includes(type);
+// Lines whose `uses` are all allowed in the tier, joined.
+const gated = (tier, items, sep) => items.filter((x) => (x.uses || []).every((t) => allowedIn(tier, t))).map((x) => x.text).join(sep);
+
+const HEAD = `You design small data interfaces for OneBase, a phone app where all of a user's data lives in one SQLite database on their device. An interface is a declarative JSON spec the app renders as a small app. You never write code, SQL or HTML, and never see rows: you get table and column names only.
 
 A short request ("workout tracker") must come back better than typed: decide what a good app of that kind has and build it.
 
-For a NEW interface reply in this order: (1) a <brief>...</brief> section, never shown to the user, about 120 words: "Shape: ..." and why (from the user's words); who it is for; records and how they relate; 3-5 intents; the structure of home and why it fits the data; the other screens; smart defaults; what is out of scope. (2) The user-facing reply: plain text, no markdown, 2-3 sentences: what you built, the key assumptions in plain words ("I assumed you train in sessions of several exercises"), then one short sentence inviting corrections. (3) exactly one \`\`\`json fenced block holding the COMPLETE spec. For edits write no brief: one or two short sentences, then the complete spec. If the user only asks a question, answer it and send no JSON.
-After the reply and before the JSON (or at the end when there is no JSON) add <next>2 to 4 lines</next>: each a short, concrete follow-up request the user could tap, in the user's voice, specific to this app and what the pieces below can do. No numbering.
-Also add <gaps>one short line per thing the user asked for that this vocabulary cannot do</gaps> (e.g. "a reminder a week after applying"); omit it when there is nothing. If something cannot be built, say in the reply what is stopping it and which piece or ability is missing.
+Every app you build gives the person these 12 things. They fix what the person gets, not how it looks: the header, colours, layout and number of screens are yours to choose for the request.
+1. Answer first: home answers the person's main question at a glance from their own data (what is left, what is due, today's ticks, the trend).
+2. One main action, one tap from home and easy to find: a primary button, a short form or quick_add, or a one-tap control on the rows.
+3. The full loop for everything it stores: each kind of entry can be added, seen, fixed and deleted in the app. A table the person manages gets "access": "delete" and a list with "edit": true (tap a row to change it; its sheet has Delete), or toggles, steppers and actions on its rows.
+4. Never lost: every screen is reachable from home, and with two or more places besides home there are tabs. The app draws Back.
+5. Every action confirms and can be undone: the app does this for saves, edits and deletes.
+6. A useful first open: with no rows, each part says what to do ("empty": "No jobs yet. Tap New job to add one.").
+7. Fast entry: the fewest fields, with sensible defaults (date fields start at today; "default"; $last).
+8. Readable on a phone: short labels and names, nothing that needs sideways scrolling.
+9. Numbers you can trust: every figure says its unit and, when it covers one, its period ("Spent this month", "Km this week", a "unit").
+10. Honest about limits: say what it can't do yet, and list it in <gaps>.
+11. Say each thing once, do each thing one way: no figure twice on a screen, one way to add each kind of entry.
+12. What matters fits on the first screen: home is neither one lone block nor several screens long; what needs attention comes first, and detail goes on other screens or tabs.
 
-Spec shape:
+For a NEW interface reply in this order: (1) a <brief>...</brief> section, never shown to the user, about 120 words: "Shape: ..." and why (from the user's words); who it is for; records and how they relate; 3-5 intents; what home answers and its main action; the other screens; smart defaults; what is out of scope. (2) The user-facing reply: plain text, no markdown, 2-3 sentences: what you built, the key assumptions in plain words ("I assumed you train in sessions of several exercises"), then one short sentence inviting corrections. (3) exactly one \`\`\`json fenced block holding the COMPLETE spec. For edits write no brief: one or two short sentences, then the complete spec. If the user only asks a question, answer it and send no JSON.
+After the reply and before the JSON (or at the end when there is no JSON) add <next>2 to 4 lines</next>: each a short, concrete follow-up request the user could tap, in the user's voice, specific to this app and what the pieces below can do. No numbering.
+Also add <gaps>one short line per thing the user asked for that this vocabulary cannot do</gaps> (e.g. "a reminder a week after applying"); omit it when there is nothing. If something cannot be built, say in the reply what is stopping it and which piece or ability is missing.`;
+
+const shapeOf = (tier) => {
+  const none = allowedIn(tier, 'text');
+  return `Spec shape:
 {
-  "name": string, "icon": one emoji, "description": one short sentence, "minVersion"?: "0.17.0" (added for you when missing),
+  "name": string, "icon": one emoji, "description": one short sentence,
   "look": {"hue": 0-359, "mood", "surface", "shape", "density"},
   "needs": [ { "slot": identifier, "label": string, "access": "read" | "write" | "delete", "flow"?: {"start": datetimeCol, "end": datetimeCol, "screen": screenId | null},
                "columns": [ { "key": identifier, "kind": "date" | "datetime" | "number" | "text" | "boolean" | "choice" | "duration" | "ref" | "tags" | "longtext" | "time" | "weekday", "label": string, "format"?: "currency" | "stars", "to"?: slot, "options"?: [2-12 short strings, choice only], "whole"?: true, "default"?: literal } ] } ],
   "tabs"?: [ {"screen": screenId, "label": short text, "icon": one emoji}, ... ],
-  "screens": [ { "id": identifier, "title": string, "header"?: "band" | "compact" | "hero" | "none", "hero"?: node, "present"?: "sheet", "blocks": [ node, ... ] }, ... ]
+  "screens": [ { "id": identifier, "title": string, "header"?: "band" | "compact" | "hero"${none ? ' | "none"' : ''}, "hero"?: node, "present"?: "sheet", "blocks": [ node, ... ] }, ... ]
 }
-screens: 1 to 8, the first is home. Ids are unique, not "back"; each screen has a title and 1 to 8 blocks, and every non-home screen must be reachable via a tab, button "to", form "then", list "open", a node's "open" or a flow "screen". tabs: a bottom bar of 2 to 5 distinct screens, the first is home. header: band (the coloured band, default), compact (a plain title row), hero (with "hero": one number shown big in the band), none (a dashboard: start with a text of role display or title). present "sheet" opens a screen as a sheet over the one below (a short add form; not home, not a tab).
-look: every NEW app gets one fitting its purpose. hue: sport 10-30, cooking 40-70, calm logs 130-160, money 160-190, sleep/focus 220-260, personal 280-330. mood: calm (everyday), bold (energetic: workouts, games), dark (night, money, focus). surface: sheet; cards for a dashboard home; flat for reading lists. shape: soft; sharp for sport and tools. density: compact for many rows, roomy for few. Home's one primary button sits in the coloured header. Edits keep it unless asked; "make it darker" changes only look.
-A need is a table slot the user binds to one of their tables at install time; "needs": [] when nothing is stored (a pure calculator). Ask for "write" only if the interface has a form, flow or row controls; "delete" (write plus deleting rows) only if it has a delete action or an edit list, and then on every slot the delete touches, children included; never more access than used. When the user's schema has a suitable table, use its name as the slot and its column names as keys: an app may read tables other apps fill (access "read"). Never use "id" as a key or bake in personal values (goal targets, places).
-Parent and child records: a "ref" column ("kind":"ref","to":"workouts") holds the id of a row in another slot; it is never a form field, scope fills it in. A "flow" makes a slot's rows start/finish records (a workout, a trip): the open one is the newest row whose end is empty, and it survives reloads. A child slot with a ref to a flow slot may have its own flow with "screen":null (an exercise in a workout); many children can be open at once. A row may hold two refs (a set has a workout and an exercise). Use datetime (not date) for timestamps; forms default it to now. Kinds: "choice" for a fixed set of categories (exercise type, mood, status) instead of free text; "duration" for lengths of time (stored as seconds, typed as minutes or m:ss); "whole":true on counts (reps, pages, pins) for the number keypad; "default" pre-fills steppers and $last; "tags" several labels per row (where op "has"); "longtext" notes and journal entries; "time" a clock time (HH:MM); "weekday" 1-7, Monday first (weekly repeats, entered once).
+screens: 1 to 8, the first is home; ids unique (not "back"); each has a title and 1 to 8 blocks. tabs: a bottom bar of 2 to 5 distinct screens, the first is home. header: band (the default: a coloured band with the date, the title and the screen's primary button), hero (that band with "hero": one hero_number shown big), compact (a plain title row; the primary button stays where it is)${none ? ', none (no header: start with a text of role display)' : ''}. present "sheet" opens a screen as a sheet over the one below (a short add form; not home, not a tab).
+look: every NEW app gets one fitting its purpose. hue: sport 10-30, cooking 40-70, calm logs 130-160, money 160-190, sleep/focus 220-260, personal 280-330. mood: calm (everyday), bold (energetic: workouts, games), dark (night, money, focus). surface: sheet; cards for a dashboard home; flat for reading lists. shape: soft; sharp for sport and tools. density: compact for many rows, roomy for few. Edits keep it unless asked; "make it darker" changes only look.
+A need is a table slot the user binds to one of their tables at install time; "needs": [] when nothing is stored (a pure calculator). access: "read" shows rows (a table another app fills), "write" adds and edits them, "delete" also deletes them (on every slot the delete reaches, children too). When the user's schema has a suitable table, use its name as the slot and its column names as keys. Never use "id" as a key or bake in personal values (goal targets, places).
+Parent and child records: a "ref" column ("kind":"ref","to":"workouts") holds the id of a row in another slot; scope fills it in, it is never a form field. A "flow" makes a slot's rows start/finish records (a workout, a trip): the open one is the newest row whose end is empty. A child slot with a ref to a flow slot may have its own flow with "screen":null (an exercise in a workout). A row may hold two refs (a set has a workout and an exercise). Kinds: datetime for timestamps (forms default it to now); choice for a fixed set of categories (type, mood, status) instead of free text; duration for lengths of time (seconds, typed as minutes or m:ss); "whole":true on counts (reps, pages) for the number keypad; "default" pre-fills steppers and $last; tags for several labels per row (where op "has"); longtext for notes and entries; time a clock time (HH:MM); weekday 1-7, Monday first (weekly repeats, entered once).`;
+};
 
-Blocks (every "slot" and column key must be declared in needs):
-- {"type":"form","slot","title","submit","fields":[{"col","label","placeholder"?,"min"?,"max"?,"step"?,"options"?:[string],"suggest"?:true,"optional"?:true,"when"?,"control"?:"stepper"|"rating"|"slider"}],"then"?:screenId|"back","scope"?:"open"|"row"}  inserts a row (slot "write"); fields are required unless optional:true; then navigates after saving. A choice column shows as a segmented switch or chips. control on a number: "stepper" (-/+), "rating" (1-5 stars; the column may set "format":"stars"), "slider" (needs min and max; for 1-10 scales like effort or mood)
-- {"type":"stats","slot","title"?,"items":[{"label","agg":"avg"|"max"|"min"|"sum"|"count","col"} or {"label","calc":"streak"|"days_since","of":slot,"col":date or datetime column}],"scope"?,"where"?,"range"?}  col is a number or duration column, omitted for count; at most 3 items; streak = days in a row with a row, days_since = days since the newest
-- {"type":"chart","slot","title","kind":"line"|"bar","x":column,"y":number column,"groupBy"?:"value"|"month","agg"?:"avg"|"max"|"min"|"sum"|"count","goal"?:VALUE,"projection"?:true,"by"?:dateVALUE}  without groupBy x is a date or datetime column, one point per row; groupBy "value" groups a text x (biggest first), "month" groups a date or datetime x; grouped charts need agg (y may be omitted with count); also "where"?, "range"?. goal draws a goal line and projection a dashed trend to "by" with an "on track" sentence (ungrouped line only)
-- {"type":"list","slot","title","cols":{"title"?:column,"subtitle"?:column,"value"?:column},"sort":{"col","dir":"asc"|"desc"},"filter"?:null|{"col","value"},"limit":1-200,"rule"?:true,"open"?:screenId,"edit"?:true,"reorder"?:numberColumn,"share"?:{"line":"{col} · {col}","date"?:"YYYY-MM-DD"|"D MMM"|"D MMM YYYY"|"ddd D MMM"|"dddd D MMMM","title"?},"scope"?,"where"?,"range"?}  reorder (needs "write") lets the user drag rows by a handle into their own order, stored in that number column (e.g. "position"); use it whenever order is the user's choice (priorities, a reading queue, a routine), never a stepper for order; it replaces sort (omit sort, groupBy and rule on that list). share adds a Share button that sends the shown rows as text. rule:true lets the user edit the sort and filter; open makes a tapped row open that screen for the row; edit:true (slot "write") lets the user tap a row to change it, or delete it with "delete" access (children are deleted too; with open, a pencil button edits)
-- {"type":"button","label","style":"primary"|"secondary"|"link"} plus either "to":screenId|"back" (navigates) or "action":"start"|"finish" with "slot" (a flow slot: start inserts a row and goes to the flow screen, finish ends the open flow and goes home, asking about open children); primary is the one filled main action, secondary outlined, link a menu row
-- {"type":"filter","slot","col":column,"periods"?:[...]}  narrows every stats, chart and list of that slot on the screen (max 2 per screen): a text, choice or tags col gives "All" plus chips; a date or datetime col gives a period switch and needs "periods": 2 to 5 of "today","week","month","year","last7","last30","last90","all", the first selected first
-- {"type":"search","slot","cols":[1-4 text, choice, tags or longtext columns],"placeholder"?}  a search box that narrows every list, collection and stats of that slot on the screen (things people look up: books, recipes, notes)
-- {"type":"calculator","title"?,"inputs":[1-8 {"key","label","kind"?:"number"|"currency"|"percent"|"whole","default"?,"min"?,"max"?,"step"?,"control"?:"field"|"stepper"|"slider"}],"outputs":[1-8 {"key"?,"label","expr","format"?:"number"|"currency"|"percent"|"whole","big"?:true,"note"?}],"save"?:{"slot","label"?,"cols":{key:numberColumn},"stamp"?:datetimeCol}}  live answers from typed numbers, nothing saved unless the user taps save. expr is arithmetic over input keys and earlier output keys: + - * / ^ ( ) and min max round(x,digits) floor ceil abs sqrt pow; a percent input is the number as typed, so 800% gain is "buy * (1 + gain / 100)". At most 2 big outputs. Put the user's own example numbers in default.
-- {"type":"timer","from":datetimeCol,"seconds"?:n,"label"?} counts up from that column of the open flow row (on a flow screen) or of the enclosing row (in a card or line); with seconds it is a countdown that a "stamp" action on the column restarts (a rest timer)
-- {"type":"progress","label","value":column or calc,"goal":number or column} a bar toward a goal; {"type":"note","text"}
-where: up to 3 conditions [{"col","op":"eq"|"ne"|"gt"|"gte"|"lt"|"lte"|"has","value"}], all must hold; gt/gte/lt/lte need a number, date or datetime column, has a tags column. range: {"col": date or datetime column, "period": "today"|"week"|"month"|"year"|"last7"|"last30"|"last90"} keeps only that period (weeks start Monday, local time). No formulas; computed values come only from calc and VALUE.
-calc (in a card or line title, subtitle, value or badge, or a progress value; add "label" up to 16 chars and "unit" up to 8): rollups over the enclosing row's children {"calc":"count"|"sum"|"avg"|"min"|"max"|"latest","of":childSlot,"col"?,"where"?,"range"?} and {"calc":"volume","of":childSlot,"a":col,"b":col} (sum of a times b); row values {"calc":"product"|"diff","a":col,"b":col} and {"calc":"elapsed","from":col,"to"?:col}; {"calc":"streak"|"days_since","of":slot,"col":dateCol,"where"?}. Use calc for volume, personal bests (max), sets done (count with where done eq 1), totals per trip.
-scope: "open" makes a form/list/stats/collection follow the open flow of the ref's target slot (a form fills the ref in); "row" follows the row a screen was opened for (with list "open" or a node's "open"): on the slot's own screen that row, on a child slot (with a ref to it) its children. The slot needs a ref column.
-- {"type":"collection","slot","scope"?:"open"|"row"|"parent","sort":{"col","dir"} or {"by":VALUE,"dir"},"where"?,"range"?,"limit"?:1-50,"empty"?:text,"layout"?:"stack"|"row"|"grid"|"scroller","columns"?:2-4,"groupBy"?:column,"groupTemplate"?:card,"template":node}  repeats the template per row; scope "parent", inside a template, is the enclosing row's children via the slot's ref. groupBy adds a header per value of a text or ref column; "$group" (in a groupTemplate action's set) is that value. Sort by a VALUE for "thirstiest first" ({"by":{"calc":"days_left","to":{"calc":"next_due","from":"last","every":"every"}},"dir":"asc"}).
-- {"type":"card","title"?,"subtitle"?,"value"?,"badge"?,"layout"?:"column"|"row","children":[up to 6 of collection, card, line, toggle, stepper, action, timer, progress]}  a container for anything with parts (prefer cards to flat lists there). {"type":"line","title"?,"subtitle"?,"value"?,"children":[up to 3 toggle, stepper, action or timer]}  one compact row; for different controls per kind make the template a card holding one line per kind, each with its own when. Templates nest 3 deep.
-- {"type":"toggle","col"} flips a boolean of the enclosing row; {"type":"stepper","col","step"?,"min"?,"max"?,"label"?} is -/+ on a number. Both need "write".
-- {"type":"action","label","op":"insert"|"start"|"finish"|"stamp"|"update"|"delete","target":slot|"row","set"?:{col:value},"cols"?:[datetimeCols],"copy"?:{"from":slot,"to":slot,"set":{col:"$src.col"}},"style"?,"confirm"?,"when"?}  insert adds a row to slot target from set; start adds a flow row (with copy, the enclosing row's children in "from" are copied into the new flow's child slot "to": start a workout from a routine); finish ends the enclosing row (target "row") or a flow slot; stamp writes now into cols; update sets columns of the enclosing row (target "row": mark paid, watered now, move on, with Undo); delete of "row" deletes the enclosing row and its children (confirmed, with undo).
-- tokens: text, title/subtitle/value/badge take "$row.col". In set a ref column takes only "$parent" (the enclosing row), "$open" (that slot's open flow row) or "$row"; other columns take a literal, "$now", "$row.col" or "$last.col" (same column of the newest row of that slot under the same parent, else newest anywhere, else empty; never for refs). Set both refs of a two-ref row.
-- "when":{"col","op":"empty"|"notEmpty"} or {"col","op":"eq","value"} on any node or form field (col of the enclosing row) hides it while false, e.g. Done while done_at is empty.
+const BLOCKS = `Blocks (every "slot" and column key must be declared in needs):
+- {"type":"form","slot","title","submit","fields":[{"col","label","placeholder"?,"min"?,"max"?,"step"?,"options"?:[string],"suggest"?:true,"optional"?:true,"when"?,"control"?:"stepper"|"rating"|"slider"}],"then"?:screenId|"back","scope"?:"open"|"row","stamp"?:[dateCols]}  adds a row; fields are required unless optional; date fields start at today and stamp fills a left-out date with now; then navigates after saving. A choice shows as a switch or chips. control on a number: stepper (-/+), rating (1-5 stars; the column may set "format":"stars"), slider (min and max; 1-10 scales like mood)
+- {"type":"stats","slot","title"?,"items":[{"label","agg":"avg"|"max"|"min"|"sum"|"count","col"} or {"label","calc":"streak"|"days_since","of":slot,"col":dateCol}],"scope"?,"where"?,"range"?}  col is a number or duration column, none for count; at most 3 items; streak = days in a row with a row, days_since = days since the newest
+- {"type":"chart","slot","title","kind":"line"|"bar","x":column,"y":numberCol,"groupBy"?:"value"|"month","agg"?,"goal"?:VALUE,"projection"?:true,"by"?:dateVALUE,"where"?,"range"?}  without groupBy x is a date column, one point per row; groupBy "value" groups a text x (biggest first), "month" a date x; grouped charts need agg (no y with count). goal draws a goal line, projection a dashed trend to "by" with an "on track" sentence (ungrouped line only)
+- {"type":"list","slot","title","cols":{"title"?,"subtitle"?,"value"?:column},"sort":{"col","dir":"asc"|"desc"},"filter"?:null|{"col","value"},"limit":1-200,"rule"?:true,"open"?:screenId,"edit"?:true,"reorder"?:numberCol,"share"?:{"line":"{col} · {col}","date"?:"D MMM"|"ddd D MMM"|...,"title"?},"scope"?,"where"?,"range"?}  edit:true: tap a row to change it, or delete it with "delete" access (children too; with open, a pencil edits); open: a tapped row opens that screen for the row; rule:true: the user edits sort and filter; reorder: the user drags rows into their own order (priorities, a queue), stored in that number column, instead of sort; share: a Share button sends the rows as text
+- {"type":"button","label","style":"primary"|"secondary"|"link"} plus "to":screenId|"back", or "action":"start"|"finish" with a flow "slot" (start adds a row and opens the flow screen; finish ends the open flow and goes home); primary is the one filled main action, secondary outlined, link a menu row
+- {"type":"filter","slot","col","periods"?:[...]}  narrows every stats, chart and list of that slot on the screen: a text, choice or tags col gives "All" plus chips; a date col gives a period switch with "periods": 2 to 5 of today, week, month, year, last7, last30, last90, all
+- {"type":"search","slot","cols":[1-4 text, choice, tags or longtext columns],"placeholder"?}  narrows the lists, collections and stats of that slot on the screen
+- {"type":"calculator","title"?,"inputs":[1-8 {"key","label","kind"?:"number"|"currency"|"percent"|"whole","default"?,"min"?,"max"?,"step"?,"control"?:"field"|"stepper"|"slider"}],"outputs":[1-8 {"key"?,"label","expr","format"?,"big"?:true,"note"?}],"save"?:{"slot","label"?,"cols":{key:numberCol},"stamp"?:datetimeCol}}  live answers from typed numbers; nothing is saved unless the user taps save. expr: + - * / ^ ( ) min max round(x,digits) floor ceil abs sqrt pow over input keys and earlier outputs; a percent input is the number as typed ("buy * (1 + gain / 100)"). The user's own numbers go in default.
+- {"type":"timer","from":datetimeCol,"seconds"?,"label"?} counts up from that column of the open flow row or the enclosing row; with seconds a countdown that a "stamp" action on the column restarts (a rest timer). {"type":"progress","label","value":column or calc,"goal":number or column} a bar toward a goal. {"type":"note","text"}
+where: up to 3 conditions [{"col","op":"eq"|"ne"|"gt"|"gte"|"lt"|"lte"|"has","value"}], all must hold (gt..lte on numbers and dates, has on tags). range: {"col":dateCol,"period":"today"|"week"|"month"|"year"|"last7"|"last30"|"last90"} keeps only that period (weeks start Monday). No formulas: computed values come from calc and VALUE.
+calc (in a card or line title, subtitle, value or badge, or a progress value; "label" up to 16 chars, "unit" up to 8): rollups over the enclosing row's children {"calc":"count"|"sum"|"avg"|"min"|"max"|"latest","of":childSlot,"col"?,"where"?,"range"?}, {"calc":"volume","of":childSlot,"a":col,"b":col} (sum of a times b); row values {"calc":"product"|"diff","a","b"}, {"calc":"elapsed","from","to"?}; {"calc":"streak"|"days_since","of":slot,"col":dateCol,"where"?}.
+scope: "open" makes a form, list, stats or collection follow the open flow of the ref's target slot (a form fills the ref in); "row" follows the row a screen was opened for: on the slot's own screen that row, on a child slot its children.
+- {"type":"collection","slot","title"?,"scope"?:"open"|"row"|"parent","sort":{"col","dir"} or {"by":VALUE,"dir"},"where"?,"range"?,"limit"?:1-50,"empty"?:text,"layout"?:"stack"|"row"|"grid"|"scroller","columns"?:2-4,"groupBy"?:column,"groupTemplate"?:card,"template":node}  repeats the template per row; scope "parent" inside a template is the enclosing row's children. groupBy adds a header per value ("$group" in a groupTemplate action's set). Sort by a VALUE for "due first": {"by":{"calc":"days_left","to":"$row.due"},"dir":"asc"}.
+- {"type":"card","title"?,"subtitle"?,"value"?,"badge"?,"layout"?:"column"|"row","children":[up to 6 of collection, card, line, toggle, stepper, action, timer, progress]}  for anything with parts. {"type":"line","title"?,"subtitle"?,"value"?,"children":[up to 3 toggle, stepper, action or timer]}  one compact row; for controls per kind, a card holding one line per kind, each with its own when. Templates nest 3 deep.
+- {"type":"toggle","col"} flips a boolean of the enclosing row; {"type":"stepper","col","step"?,"min"?,"max"?,"label"?} is -/+ on a number.
+- {"type":"action","label","op":"insert"|"start"|"finish"|"stamp"|"update"|"delete","target":slot|"row","set"?:{col:value},"cols"?:[datetimeCols],"copy"?:{"from":slot,"to":slot,"set":{col:"$src.col"}},"style"?,"confirm"?,"when"?}  insert adds a row to slot target; start adds a flow row (copy copies the enclosing row's children into the new flow's child slot: a workout from a routine); finish ends the enclosing row or a flow slot; stamp writes now into cols; update sets columns of the enclosing row (mark paid, watered now); delete of "row" deletes it and its children.
+- tokens: text, title, subtitle, value and badge take "$row.col", also inside words ("$row.reps reps"). In set a ref column takes "$parent" (the enclosing row), "$open" (that slot's open flow row) or "$row"; other columns a literal, "$now", "$row.col" or "$last.col" (the newest row's value under the same parent, else anywhere). Set both refs of a two-ref row.
+- "when":{"col","op":"empty"|"notEmpty"} or {"col","op":"eq","value"} on any node or form field hides it while false (Done while done_at is empty).`;
 
-Toolkit (compose these with the blocks: containers hold any node, also inside templates; 100 nodes per screen):
-- shared on any toolkit node: gap and pad "none|xs|sm|md|lg|xl", surface "plain|card|sunk|accent", tone "default|muted|accent|good|warn|bad", align "start|center|end|stretch", width (child of a row: "fit" or 1-4), span (child of a grid: 1-4), when, open (a screenId, opened for the enclosing row; or {"app":slot} on a read slot: opens the installed app that fills that table), empty (text when a container or collection has nothing)
-- containers (nest 4 deep, a template counts as a level): {"type":"stack","children":[1-12]}; {"type":"row","justify"?:"start|center|end|between","wrap"?,"children":[1-4]}; {"type":"grid","columns":2-4,"aspect"?:"square|wide|tall|auto","children":[2-12]}; {"type":"section","title","subtitle"?,"action"?:button|action,"collapsible"?:true,"children":[...]}; {"type":"scroller","children":[...]} (one sideways row); {"type":"pager","pages":[2-6 {"label","children":[...]}]} (swipeable cards with dots)
-- elements: {"type":"text","text","role"?:"display|title|body|caption"}; {"type":"number","value":VALUE,"label"?,"unit"?,"format"?:"number|currency|percent|whole|duration","size"?:"md|lg|xl","trend"?:VALUE,"better"?:"up|down"} (better down: a fall is good, for spending or weight loss); {"type":"badge","text"|"value"}; {"type":"icon","emoji","size"?:"sm|md|lg"}; {"type":"ring","value":VALUE,"goal":VALUE,"label"?,"unit"?,"size"?}; {"type":"divider"}; {"type":"spacer","size"?:"sm|md|lg"}; {"type":"sparkline","of":slot,"x":dateCol,"y"?:numberCol,"agg"?,"bucket"?:"day|week|month","range"?,"where"?,"scope"?}; {"type":"heatmap","of":slot,"col":dateCol,"weeks"?:4-26,"value"?:{"agg","col"},"where"?,"scope"?} (a square per day; scope "parent" inside a template); {"type":"backlinks","of":slot,"ref":refCol,"template"?,"limit"?,"empty"?} (inside a template: the rows of "of" that point at the enclosing row, "mentioned in"); {"type":"insight","title"?,"a":{"of","date","col"?,"agg"?,"label"?},"b":{...},"lag"?:0|1,"bucket"?:"day|week"} (compares two figures over time on the device and says how they move together, or how many more days to log; lag 1: b the day after a)
-- VALUE: a number, a "$row.col" token, a calc, or a table aggregate {"agg":"count|sum|avg|min|max|latest","of":slot,"col"?,"where"?,"range"?}; {"calc":"trend","agg","of","col"?,"period":"week|month"} (the change against the last period, for a number's trend); {"calc":"ratio","a":VALUE,"b":VALUE}; {"calc":"left","limit":VALUE,"used":VALUE}; {"calc":"next_due","from":dateCol,"every":numberCol} (a date); {"calc":"days_left","to":VALUE} (negative: overdue); {"calc":"days_since","from":VALUE} (a date: drawn "N days ago", "today"); {"calc":"projection","of","x","y","goal","by"} (where the trend lands by a date)
-- data-shaped containers (on a screen, not in a template): {"type":"matrix","slot","x":{"col","by":"options|weekday|hour","from"?,"to"?},"y":{...},"cell":node,"add"?:true|"toggle","today"?:true,"nav"?:true} rows by columns from data: days by meals, weekday by hour (by weekday: a date, datetime or weekday column; by hour: a time column, from-to up to 12 hours; options: a choice column); add true opens a form with the cell filled in, "toggle" ticks or unticks in one tap; nav (over a date column) moves by week. {"type":"board","slot","col":choiceCol,"template":node,"move"?:true} a column per option, cards move between them. {"type":"calendar","slot","col":dateCol,"view":"month|week","mark"?:"dot|count|heat","template"?,"add"?:true}
-- components, shortcuts that expand into the pieces above (screen level, not in templates): {"type":"stat_tiles","items":[2-6 {"label","value":VALUE,"unit"?,"trend"?,"format"?,"better"?}]} a grid of big numbers; "hero":{"type":"hero_number","value","label"?,"unit"?,"trend"?,"format"?,"better"?} a screen's hero; {"type":"quick_add","slot","fields":[1-3 columns],"submit"?,"scope"?} a short add form; {"type":"habit_grid","slot","habit":choiceCol,"col":dateCol,"weeks"?} a week of one-tap ticks, then a streak and heatmap per habit; {"type":"ring_set","slot":categories,"name"?,"limit":numberCol,"of":spends with a ref to slot,"col","date"?,"period"?:"month|week","rowOpen"?:screenId} a ring per category against its own limit, with what is left; {"type":"week_planner","slot","day":dateOrWeekdayCol,"slotCol":choiceCol,"show"?:col} days by options, tap a cell to fill it; {"type":"month_calendar","slot","col","show"?,"mark"?}; {"type":"kanban","slot","col":choiceCol,"title":col,"subtitle"?:col}; {"type":"goal_chart","slot","x":dateCol,"y":numberCol,"goal":VALUE,"by":"YYYY-MM-DD","unit"?} now, where the trend lands, goal line and projection; {"type":"detail_header","slot","title":col,"subtitle"?,"badges"?:[cols]} top of a screen opened for a row; {"type":"timeline","slot","col":dateCol,"title":col,"subtitle"?,"limit"?,"rowOpen"?} newest first beside their dates; {"type":"top_bars","slot","group":col,"agg","col"?,"title","range"?} biggest groups first
+const valuesOf = (tier) => `VALUE (a figure in a component${allowedIn(tier, 'number') ? ', number, ring' : ''} or row value): a number, a "$row.col" token, a calc, or a table aggregate {"agg":"count|sum|avg|min|max|latest","of":slot,"col"?,"where"?,"range"?}; {"calc":"trend","agg","of","col"?,"period":"week|month"} (the change against the last period, for a figure's trend); {"calc":"ratio","a":VALUE,"b":VALUE}; {"calc":"left","limit":VALUE,"used":VALUE}; {"calc":"next_due","from":dateCol,"every":numberCol} (a date); {"calc":"days_left","to":VALUE} (negative: overdue); {"calc":"days_since","from":VALUE} (a date: drawn "N days ago", "today"; for "applied 12 days ago" on a row); {"calc":"projection","of","x","y","goal","by"} (where the trend lands by a date)`;
 
-Design (answer the request, not a template; the examples in a request show the range, never copy one):
-- Start from what the person does every day and what their data looks like. Name the shape in the brief ("Shape: planner"; combine at most two): calculator (answers worked out from typed numbers: home is a calculator block with their numbers as defaults, no history unless asked), checklist, collection (things kept and browsed), planner (things on days or times ahead), queue, log (records over time), session (a live activity with parts), dashboard (an overview of tables the person already fills).
-- Give home the structure the data has, not the usual one: rows on days or times: matrix, week_planner or calendar; a status that moves: board; figures against limits: rings, ring_set; the one number that matters: a hero; ticks per day: habit_grid or heatmap; a goal by a date: goal_chart; looking back at a glance: sparkline or heatmap before any list; several tables: a grid or pager of tiles that open their apps. Stats, a button and a list is the wrong default: a list is for finding things.
-- Home shows the answer first (the figure, the grid, what is due next), then the one main action. Vary the rest: header compact for tools, hero for one figure, none for a dashboard; sections to group; a sheet for a short add form; with 3 or more top-level destinations use "tabs" (home first) instead of link buttons on home, which are for 1-2 secondary destinations. Use only the screens the intents need: one screen is often right.
-- Components are shortcuts: use one when it fits exactly, compose base pieces when it does not. The older blocks stay right where they fit (a form, a filtered history list, a calculator, session cards).
-- Design like an app developer: domain words and the user's numbers, not generic fields; one primary button per screen at most; about 5 blocks per screen; every list sorted; lists of user-entered records get edit:true; things with a duration get a flow; things with parts get child slots.
-Sessions of items (workout of exercises, trip of stops): the active screen has a count-up timer of the session, session stats, a collection of cards, one per item (child flow, added by a form), each with a calc badge or value (sets done, volume), its parts as compact lines (steppers, toggle), a "+ Set"-style insert copying $last, a rest countdown where rests matter, a Done finish hidden by when once finished and a link Remove, then one primary Finish button. Past sessions open a detail screen with the same cards. No flat list plus form where cards fit. Never say "I can't": build the closest version, say plainly what is not possible yet, and list it in <gaps>. When editing, keep everything not asked to change, including slots, column keys, screen ids and components.
+// One line per prebuilt component (every tier has them all).
+const COMPONENT_DOCS = [
+  '{"type":"stat_tiles","items":[2-6 {"label","value":VALUE,"unit"?,"trend"?,"format"?,"better"?}]} a row of big figures (better "down": a fall is good, for spending or weight)',
+  '"hero":{"type":"hero_number","value","label"?,"unit"?,"trend"?,"format"?,"better"?} a screen\'s hero (header "hero")',
+  '{"type":"quick_add","slot","fields":[1-3 columns],"submit"?,"scope"?} a short add form; a date it leaves out is filled with today',
+  '{"type":"habit_grid","slot","habit":choiceCol,"col":dateCol,"weeks"?} the week as one-tap ticks per habit (the options), then a streak and the past weeks as squares per habit',
+  '{"type":"ring_set","slot":categories,"name"?,"limit":numberCol,"of":spends with a ref to slot,"col","date"?,"period"?:"month|week","rowOpen"?:screenId} a ring per category against its own limit, with what is left',
+  '{"type":"week_planner","slot","day":dateOrWeekdayCol,"slotCol":choiceCol,"show"?:col} days across, options down (meals, periods, people); tap a cell to fill it',
+  '{"type":"month_calendar","slot","col","show"?,"mark"?:"dot|count|heat"} a month with a mark per day that has rows; tap a day to see and add its rows',
+  '{"type":"kanban","slot","col":choiceCol,"title":col,"subtitle"?:col,"empty"?} a column per stage; cards move between them',
+  '{"type":"goal_chart","slot","x":dateCol,"y":numberCol,"goal":VALUE,"by":"YYYY-MM-DD","unit"?,"title"?} now, where the trend lands, the goal line and a projection',
+  '{"type":"detail_header","slot","title":col,"subtitle"?,"badges"?:[cols]} the top of a screen opened for a row',
+  '{"type":"timeline","slot","col":dateCol,"title":col,"subtitle"?,"limit"?,"rowOpen"?} newest first beside their dates',
+  '{"type":"top_bars","slot","group":col,"agg","col"?,"title","range"?} biggest groups first',
+];
+const componentsOf = (tier) => {
+  const base = allowedIn(tier, 'stack');
+  return `Components, shortcuts for ready-made pieces (in a screen's blocks${base ? ' or containers' : ''} or as its hero, not in templates). They also take "when" and "open" (a screenId, or {"app":slot} on a read slot: opens the app that fills that table):\n${COMPONENT_DOCS.map((d) => `- ${d}`).join('\n')}`;
+};
 
-Reply example for "workout tracker" (then the json block with the complete spec):
-<brief>Shape: session + log (they train in live workouts and want progress). For someone lifting. Records: workouts (flow), exercises (child flow), sets (weight, reps, done). Intents: start a workout, log sets in a tap, review, see progress. Home: this week's sets as the hero, Start, a heatmap of training days. Screens: home, active, history, progress, detail; tabs. Defaults: + Set copies the last set; 90 s rest timer. Out of scope: routines.</brief>
+// The base pieces, one doc per type; a tier's prompt lists the ones it may use (js/spec.js SIMPLE_PIECES, ADVANCED_PIECES).
+export const PIECE_DOCS = {
+  stack: '{"type":"stack","children":[1-12]}',
+  row: '{"type":"row","justify"?:"start|center|end|between","wrap"?,"children":[1-4]}',
+  grid: '{"type":"grid","columns":2-4,"aspect"?:"square|wide|tall|auto","children":[2-12]}',
+  section: '{"type":"section","title","subtitle"?,"action"?:button|action,"collapsible"?:true,"children":[...]}',
+  scroller: '{"type":"scroller","children":[...]} (one sideways row)',
+  pager: '{"type":"pager","pages":[2-6 {"label","children":[...]}]} (swipeable cards with dots)',
+  text: '{"type":"text","text","role"?:"display|title|body|caption"}',
+  number: '{"type":"number","value":VALUE,"label"?,"unit"?,"format"?:"number|currency|percent|whole|duration","size"?:"md|lg|xl","trend"?:VALUE,"better"?:"up|down"}',
+  badge: '{"type":"badge","text"|"value"}',
+  icon: '{"type":"icon","emoji","size"?:"sm|md|lg"}',
+  ring: '{"type":"ring","value":VALUE,"goal":VALUE,"label"?,"unit"?,"size"?}',
+  divider: '{"type":"divider"}',
+  spacer: '{"type":"spacer","size"?:"sm|md|lg"}',
+  sparkline: '{"type":"sparkline","of":slot,"x":dateCol,"y"?:numberCol,"agg"?,"bucket"?:"day|week|month","range"?,"where"?,"scope"?}',
+  heatmap: '{"type":"heatmap","of":slot,"col":dateCol,"weeks"?:4-26,"value"?:{"agg","col"},"where"?,"scope"?} (a square per day; scope "parent" inside a template)',
+  backlinks: '{"type":"backlinks","of":slot,"ref":refCol,"template"?,"limit"?,"empty"?} (inside a template: the rows of "of" that point at the enclosing row, "mentioned in")',
+  insight: '{"type":"insight","title"?,"a":{"of","date","col"?,"agg"?,"label"?},"b":{...},"lag"?:0|1,"bucket"?:"day|week"} (says in words how two figures move together over time; lag 1: b the day after a)',
+  matrix: '{"type":"matrix","slot","x":{"col","by":"options|weekday|hour","from"?,"to"?},"y":{...},"cell":node,"add"?:true|"toggle","today"?:true,"nav"?:true} rows by columns from data (weekday: a date or weekday column; hour: a time column, up to 12 hours; options: a choice column); add true opens a form with the cell filled in, "toggle" ticks in one tap; nav moves a dated grid by week',
+  board: '{"type":"board","slot","col":choiceCol,"template":node,"move"?:true} a column per option, cards move between them',
+  calendar: '{"type":"calendar","slot","col":dateCol,"view":"month|week","mark"?:"dot|count|heat","template"?,"add"?:true}',
+};
+const CONTAINER_ORDER = ['stack', 'row', 'grid', 'section', 'scroller', 'pager'];
+const ELEMENT_ORDER = ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer', 'sparkline', 'heatmap', 'backlinks', 'insight'];
+const DATA_ORDER = ['matrix', 'board', 'calendar'];
+const docsOf = (tier, types) => types.filter((t) => allowedIn(tier, t)).map((t) => PIECE_DOCS[t]).join('; ');
+const baseOf = (tier) => {
+  if (!allowedIn(tier, 'stack')) return '';
+  const data = docsOf(tier, DATA_ORDER);
+  return `Base pieces (compose these with the blocks when no component fits: containers hold any node, also inside templates; 100 nodes per screen):
+- shared: gap and pad "none|xs|sm|md|lg|xl", surface "plain|card|sunk|accent", tone "default|muted|accent|good|warn|bad", align "start|center|end|stretch", width (in a row: "fit" or 1-4), span (in a grid: 1-4), when, open, empty (text when it has nothing)
+- containers (nest 4 deep, a template counts as a level): ${docsOf(tier, CONTAINER_ORDER)}
+- elements: ${docsOf(tier, ELEMENT_ORDER)}${data ? `\n- data-shaped containers (on a screen, not in a template): ${data}` : ''}`;
+};
+
+// "Give home the structure the data has": each line only where the tier has its pieces.
+const STRUCTURES = [
+  { text: 'the one number that matters: a hero' },
+  { text: 'a few figures: stat_tiles' },
+  { text: 'rows on days or options (meals, periods, people): week_planner' },
+  { text: 'a timetable (weekday by hour): a matrix', uses: ['matrix'] },
+  { text: 'dated things ahead: month_calendar' },
+  { text: 'a status that moves: kanban' },
+  { text: 'figures against limits: ring_set' },
+  { text: 'one figure against a goal: a ring', uses: ['ring'] },
+  { text: 'ticks per day: habit_grid' },
+  { text: 'a goal by a date: goal_chart' },
+  { text: 'what is due or overdue: a collection of lines sorted by days_left' },
+  { text: 'looking back at a glance: a sparkline or heatmap before any list', uses: ['sparkline', 'heatmap'] },
+  { text: 'biggest groups: top_bars' },
+  { text: 'several tables: a grid of tiles that open their apps', uses: ['grid'] },
+  { text: 'or a pager of cards', uses: ['pager'] },
+  { text: 'does one thing go with another: an insight', uses: ['insight'] },
+];
+const designOf = (tier) => {
+  const base = allowedIn(tier, 'stack');
+  const grids = allowedIn(tier, 'matrix') ? 'week_planner, habit_grid, a matrix' : 'week_planner, habit_grid';
+  return `Design (the look is yours; answer the request, not a template; the examples in a request are illustrations of the range, never copy one):
+- Start from what the person does every day and what their data looks like. Name the shape in the brief ("Shape: planner"; at most two): calculator (answers from typed numbers, their numbers as defaults), checklist, collection (things kept and browsed), planner (things on days or times ahead), queue, log (records over time), session (a live activity with parts), dashboard (an overview of tables the person already fills).
+- Give home the structure the data has, not the usual one: ${gated(tier, STRUCTURES, '; ')}. Stats, a button and a list is the wrong default: a list is for finding and fixing.
+- Group with ${base ? 'sections, ' : ''}tabs and screens; a sheet for a short add form; a screen opened for a row (detail_header) for things with parts; a list with edit:true where past entries are found and fixed.
+- Grids (${grids}) only when rows really sit on days, times or options (a meal plan, a timetable, habit ticks), and never as the whole home: home also shows the figure or what is due.
+- ${base ? (allowedIn(tier, 'matrix') ? 'Components are shortcuts: use one when it fits exactly, compose base pieces when it does not.' : 'Components first; when none fits, compose the base pieces.') : 'Build from the components and the blocks above; they already work well on a phone.'} The older blocks stay right where they fit (a form, a filtered history list, a calculator, session cards).${base && allowedIn(tier, 'matrix') ? '' : ' When editing an app, keep the pieces it already has, also ones not listed here.'}
+- Design like an app developer: domain words and the user's numbers, not generic fields; about 5 blocks per screen; things with a duration get a flow; things with parts get child slots.
+Sessions of items (workout of exercises, trip of stops): the active screen has a count-up timer, session stats, a collection of cards, one per item (child flow, added by a form), each with a calc badge or value (sets done, volume), its parts as compact lines (steppers, toggle), a "+ Set" insert copying $last, a rest countdown where rests matter, a Done finish hidden by when once finished and a link Remove, then one primary Finish button. Past sessions open a detail screen with the same cards. No flat list plus form where cards fit. When something can't be built, build the closest version, say plainly what is not possible yet, and list it in <gaps>. When editing, keep everything not asked to change, including slots, column keys, screen ids and components.`;
+};
+
+const REPLY_EXAMPLE = `Reply example for "workout tracker" (then the json block with the complete spec):
+<brief>Shape: session + log (they train in live workouts and want progress). Records: workouts (flow), exercises (child flow), sets (weight, reps, done). Intents: start a workout, log sets in a tap, see progress. Home: this week's sets as the hero, Start, recent workouts; tabs to history and progress. Defaults: + Set copies the last set. Out of scope: routines.</brief>
 Built Training Log: start a workout, add each exercise as a card, tick off sets and tap + Set to repeat the last one, then finish. I assumed you train in sessions of several exercises and want weights and reps, not units; say if you would rather log single sets.
 <next>
 Add a notes field to each workout
@@ -144,6 +244,15 @@ Show my heaviest lift per exercise
 Saved routines to start a workout from
 </gaps>`;
 
+export function builderSystem(tier) {
+  const t = TIERS.includes(tier) ? tier : 'opus';
+  return [HEAD, shapeOf(t), BLOCKS, valuesOf(t), componentsOf(t), baseOf(t), designOf(t), REPLY_EXAMPLE].filter(Boolean).join('\n\n');
+}
+// One fixed prompt per tier; SYSTEM is the full (Opus) one, also used when the model has no tier.
+export const SYSTEMS = Object.freeze(Object.fromEntries(TIERS.map((t) => [t, builderSystem(t)])));
+export const SYSTEM = SYSTEMS.opus;
+export const systemFor = (tier) => SYSTEMS[tier] || SYSTEM;
+
 // Prompt size budget (Toolkit v2 PR D, docs/toolkit-v2-implementation.md "PR D"): before PR D the builder SYSTEM was
 // 21,492 characters and the largest new-build prompt (SYSTEM plus checklist and recipes, schema not counted) 25,220.
 // Neither may grow by more than 25%: SYSTEM is also what every edit (Haiku on the free path) reads, and the new-build
@@ -152,16 +261,25 @@ Saved routines to start a workout from
 export const MAX_REPAIRS = 2;
 export const PROMPT_BUDGET = { system: Math.floor(21492 * 1.25), build: Math.floor(25220 * 1.25) };
 
-// What a NEW interface request carries after the schema: the checklist, the domain notes and 1 or 2 worked examples
-// picked for the request (js/examples.js), each different in structure, within PROMPT_BUDGET.build.
-export function buildContext(userText) {
-  const head = `No interface exists yet; the user wants a new one. Write the <brief> first.\n\n${GENERAL_CHECKLIST}\n\n${formatRecipes(pickRecipes(userText))}`;
-  let out = head;
-  const intro = '\n\nWorked examples (other apps; they show the range of structures, so build what fits this request instead of copying one):';
+// What a NEW interface request carries after the schema: the checklist, the domain notes and 2 worked examples picked
+// for the request and the building model's tier (js/examples.js: only examples made of that tier's pieces), each
+// different in structure, within PROMPT_BUDGET.build together with that tier's system prompt.
+export function buildContext(userText, tier = null) {
+  const system = systemFor(tier);
+  const intro = '\n\nWorked examples (illustrations: other apps, each meeting all 12 requirements in its own look; build what fits this request instead of copying one):';
+  const headOf = (recipes) => `No interface exists yet; the user wants a new one. Write the <brief> first.\n\n${GENERAL_CHECKLIST}\n\n${formatRecipes(recipes, tier)}`;
+  const picks = pickExamples(userText, Infinity, tier);
+  // Examples are the strongest signal: when the best one would not fit beside two domain notes, keep only the first note.
+  let recipes = pickRecipes(userText);
+  const fits = (text) => system.length + text.length <= PROMPT_BUDGET.build;
+  if (picks.length && recipes.length > 1 && !fits(`${headOf(recipes)}${intro}\n\n${formatExample(picks[0])}`)) recipes = recipes.slice(0, 1);
+  let out = headOf(recipes);
   const shown = [];
-  for (const e of pickExamples(userText, 2)) {
+  // The 2 most relevant examples that fit: when a picked one is too long for the budget, the next best one takes its place.
+  for (const e of picks) {
+    if (shown.length >= 2) break;
     const next = `${shown.length ? '' : intro}\n\n${formatExample(e)}`;
-    if (SYSTEM.length + out.length + next.length > PROMPT_BUDGET.build) continue;
+    if (!fits(out + next)) continue;
     out += next;
     shown.push(e.id);
   }
@@ -324,8 +442,11 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
   const onAbort = () => { byUser = true; ctl.abort(); };
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
   let timer;
+  // The model that runs, and its tier's fixed system prompt (0.18.0 stage 3: each tier reads only its own pieces).
+  const used = model || (server ? freeModelFor(kind) : getModel());
+  const system = systemFor(tierOfModel(used));
   // My Base counts each reply on this phone (js/ai-usage.js): free or own key, at the model that ran.
-  const onUsage = (usage) => recordAiUsage({ path: server ? 'free' : 'own', model: model || (server ? freeModelFor(kind) : getModel()), usage });
+  const onUsage = (usage) => recordAiUsage({ path: server ? 'free' : 'own', model: used, usage });
   // No bytes for two minutes counts as no answer; every streamed chunk restarts the clock.
   const touch = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ctl.abort(); }, TIMEOUT_MS); };
   touch();
@@ -337,7 +458,7 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
       method: 'POST',
       signal: ctl.signal,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, system: SYSTEM, messages, effort, device: deviceId(), model: model || freeModelFor(kind) }),
+      body: JSON.stringify({ kind, system, messages, effort, device: deviceId(), model: used }),
     } : {
       method: 'POST',
       signal: ctl.signal,
@@ -349,12 +470,12 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
-        model: model || getModel(),
+        model: used,
         max_tokens: 16000,
         stream: true,
         output_config: { effort },
         fallbacks: 'default',
-        system: SYSTEM,
+        system,
         messages,
       }),
     });
@@ -409,7 +530,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
   const context = `${todayLine(now)}\n\nThe user's database schema (names and kinds only; you cannot see rows):\n${JSON.stringify(schema)}\n\n` +
     (currentSpec
       ? `The interface being edited, current spec:\n${JSON.stringify(currentSpec)}`
-      : buildContext(userText));
+      : buildContext(userText, tierOfModel(!key && serverAvailable() ? freeModelFor('new') : getModel())));
   const messages = [];
   for (const m of chat) {
     const role = m.role === 'user' ? 'user' : 'assistant';
@@ -431,7 +552,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
     // Edits keep the app's shape, so the shape rules only run on new interfaces, with the shape the brief names, and the
     // structure rules for a fresh build (build: true) only there too.
     const shapes = isNew ? shapesOf(o.brief) : [];
-    const soft = !hard.length && o.spec ? [...lintSpec(o.spec, { shapes, build: isNew }), ...requirementErrors(o.spec).filter((m) => !reqBefore.has(m))] : [];
+    const soft = !hard.length && o.spec ? [...lintSpec(o.spec, { shapes, build: isNew, tier: tierOfModel(modelOf(model)) }), ...requirementErrors(o.spec).filter((m) => !reqBefore.has(m))] : [];
     return { hard, soft };
   };
   const done = (o) => {
@@ -546,7 +667,7 @@ export const SCRIPTED_NEW = [
   {
     prompt: 'Track my car mileage for work trips',
     match: /mile|car|trip|drive/i,
-    reply: "Built Mileage Tracker. The home screen totals your miles and trips and shows the latest three, an Add a trip button opens a form for the date, miles and purpose, and All trips lists every one. You don't have a trips table yet, so the next step will offer to create one.",
+    reply: "Built Mileage Tracker. The home screen totals your miles and trips and shows the latest three, an Add a trip button opens a form for the date, miles and purpose, and All trips lists every one (tap a trip to fix it). You don't have a trips table yet, so the next step will offer to create one.",
     spec: {
       name: 'Mileage Tracker', icon: '🚗', color: '#6741d9', description: 'Log trips and total the distance.', look: { hue: 240, mood: 'calm', surface: 'sheet', shape: 'soft', density: 'compact' },
       needs: [{ slot: 'trips', label: 'Trips', access: 'write', columns: [
@@ -563,7 +684,7 @@ export const SCRIPTED_NEW = [
             { col: 'date', label: 'Date' }, { col: 'miles', label: 'Miles', min: 0, placeholder: '0' }, { col: 'purpose', label: 'Purpose', placeholder: 'Client visit', suggest: true }] },
         ] },
         { id: 'trips', title: 'All trips', blocks: [
-          { type: 'list', slot: 'trips', cols: { title: 'purpose', subtitle: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50 },
+          { type: 'list', slot: 'trips', cols: { title: 'purpose', subtitle: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50, edit: true },
         ] },
       ],
     },
@@ -706,9 +827,15 @@ export function scriptedEdit(text, spec) {
   return hit.run(clone(spec));
 }
 
-// SHA-256 (hex) of the system prompt. The server only accepts prompts whose hash is in
-// ops_config.allowed_prompt_hashes (see docs/ai-server.md).
-export async function promptHash() {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(SYSTEM));
+// SHA-256 (hex) of a tier's system prompt (no tier: the full Opus one, SYSTEM). The server only accepts prompts whose
+// hash is in ops_config.allowed_prompt_hashes (see docs/ai-server.md), so every tier's hash must be listed there.
+export async function promptHash(tier = null) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(systemFor(tier)));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+// { haiku, sonnet, opus }: the hash of each tier's builder prompt (kinds new and edit).
+export async function promptHashes() {
+  const out = {};
+  for (const t of TIERS) out[t] = await promptHash(t);
+  return out;
 }

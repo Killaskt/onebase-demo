@@ -247,7 +247,7 @@ export const COMPONENTS = {
 
   // A board: a column per option of a choice column, cards that move between columns.
   kanban: {
-    keys: ['slot', 'col', 'title', 'subtitle'],
+    keys: ['slot', 'col', 'title', 'subtitle', 'empty'],
     check(n, ctx) {
       const s = needSlot(n, 'slot', ctx);
       if (!s) return;
@@ -255,10 +255,12 @@ export const COMPONENTS = {
       if (c && Array.isArray(c.options) && c.options.length > 8) ctx.errs.push(`${ctx.at}: kanban shows at most 8 columns, "${n.col}" has ${c.options.length} options.`);
       needCol(n, 'title', s, null, ctx, { what: 'the column shown as each card\'s title' });
       if (n.subtitle != null) needCol(n, 'subtitle', s, null, ctx);
+      // 0.18.0 stage 3: what a first open says when no card is on the board yet (requirement 6).
+      if (n.empty != null) optText(n, 'empty', ctx, 'kanban', 120);
     },
     expand(n, x) {
       const s = x.slots[n.slot];
-      return clean({ ...pass(n), type: 'board', slot: n.slot, col: n.col, move: writable(s) ? true : undefined, template: { type: 'stack', gap: 'xs', children: [
+      return clean({ ...pass(n), type: 'board', slot: n.slot, col: n.col, move: writable(s) ? true : undefined, empty: n.empty, template: { type: 'stack', gap: 'xs', children: [
         { type: 'text', text: row(n.title), role: 'title' },
         ...(n.subtitle ? [{ type: 'text', text: row(n.subtitle), role: 'caption', tone: 'muted' }] : []),
       ] } });

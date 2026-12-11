@@ -227,13 +227,15 @@ Setting `monthly_cap_usd = 0` has the same effect.
 
 ## Each release: update `allowed_prompt_hashes`
 
-The server only serves the exact system prompts it knows. Whenever `SYSTEM` in `js/agent.js` changes:
+The server only serves the exact system prompts it knows. Whenever the builder prompt in `js/agent.js` changes (since
+0.18.0 one per toolkit tier, `SYSTEMS.haiku`, `.sonnet`, `.opus`):
 
 ```
 node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs
 ```
 
-Then append the printed hash (keep the previous one while old app versions are still cached):
+It prints one `<tier> <hash>` line per tier (`--tier haiku` prints one). Append every printed hash (keep the previous ones
+while old app versions are still cached):
 
 ```sql
 update ops_config

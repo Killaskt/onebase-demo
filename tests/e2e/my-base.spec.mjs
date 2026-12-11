@@ -352,7 +352,7 @@ test('Explore → a table → search, sort, filter; Fields; Export CSV; Ask abou
   await expect(page.locator('.explore .large-title')).toHaveText('Explore');
   const used = page.locator('.explore .card').first();
   const exp = page.locator('.ex-row[data-table="expenses"]');
-  await expect(exp).toContainText('10 entries · Expense Log');
+  await expect(exp).toContainText('10 entries · Spend Log');
   await expect(exp).toContainText(/about \d+ (B|KB)/);
   await expect(exp).toContainText('added yesterday');
   await expect(exp.locator('.dup-flag')).toHaveText('Looks a lot like Expenses 2');
@@ -366,7 +366,7 @@ test('Explore → a table → search, sort, filter; Fields; Export CSV; Ask abou
 
   await exp.click();
   await expect(page.locator('.table-view .large-title')).toHaveText('Expenses');
-  await expect(page.locator('.table-view .lede')).toHaveText('10 entries · used by Expense Log');
+  await expect(page.locator('.table-view .lede')).toHaveText('10 entries · used by Spend Log');
   const rows = page.locator('.entry-row');
   await expect(rows).toHaveCount(10);
   await expect(page.locator('.tv-tile')).toHaveCount(3);
@@ -413,7 +413,7 @@ test('Explore → a table → search, sort, filter; Fields; Export CSV; Ask abou
   await page.getByRole('button', { name: 'Ask about this' }).click();
   const chat = page.locator('.sheet.agent-chat');
   await expect(chat).toBeVisible();
-  await expect(chat.locator('textarea[name="msg"]')).toHaveValue('In Expense Log, what stands out in my expenses entries?');
+  await expect(chat.locator('textarea[name="msg"]')).toHaveValue('In Spend Log, what stands out in my expenses entries?');
   await chat.locator('[data-act="close-sheet"]').first().click();
 
   // A stored value is shown as text, never run as markup.

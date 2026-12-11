@@ -5,7 +5,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import * as db from '../../js/db.js';
-import { validateSpec, TOOL_OPS, MAX_TOOLS } from '../../js/spec.js';
+import { validateSpec, compareVersions, TOOL_OPS, MAX_TOOLS } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
 import { CATALOG, META_SQL, ensureMeta } from '../../js/seed.js';
 import { setNow } from '../../js/render.js';
@@ -110,7 +110,8 @@ describe('tools vocabulary: validateSpec', () => {
       assert.deepEqual(validateSpec(c.spec), [], c.key);
       const s = clone(c.spec);
       s.tools = deriveTools(c.spec).map(({ derived, ...t }) => t);
-      s.minVersion = '0.7.0';
+      // Tools need 0.7.0; a spec that already needs a newer version keeps its own.
+      if (!s.minVersion || compareVersions(s.minVersion, '0.7.0') < 0) s.minVersion = '0.7.0';
       assert.deepEqual(validateSpec(s), [], `${c.key} with derived tools`);
       assert.ok(s.tools.length <= MAX_TOOLS);
     }

@@ -1,0 +1,237 @@
+{
+  "prompt": "I want to log my bowling games: date, score and where I played.",
+  "reply": "Built Bowling Log: home shows your average this month against last month, your best game, a score chart and a quick form to add a game in a few taps. History lets you search, fix or delete games, and Places shows where you score best. I assumed one score per game with no frame-by-frame detail; tell me if you want something different.",
+  "brief": "Shape: log (records over time; the user bowls games and wants to see how they are doing). Who: a casual or league bowler. Records: games (date, score, location), one table, no children. Intents: log a game fast, see whether scores are improving, find and fix past games, see where they bowl best. Home: average score this month as the hero with trend, tiles for best score and games this month, a line chart of scores, quick_add for date, score and location. Other screens: History tab with a search and an editable list, and a Places tab with average score by location. Defaults: date today, location suggested from past entries. Out of scope: frames, pins, strikes and spares, league handicaps.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Frame-by-frame scoring, strikes and spares (each game is one total score)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Bowling Log",
+    "icon": "🎳",
+    "description": "Log your games and watch your average climb.",
+    "look": {
+      "hue": 230,
+      "mood": "bold",
+      "surface": "cards",
+      "shape": "sharp",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "games",
+        "label": "Games",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "date",
+            "kind": "date",
+            "label": "Date"
+          },
+          {
+            "key": "score",
+            "kind": "number",
+            "label": "Score",
+            "whole": true
+          },
+          {
+            "key": "location",
+            "kind": "text",
+            "label": "Location"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Home",
+        "icon": "🎳"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "📋"
+      },
+      {
+        "screen": "places",
+        "label": "Places",
+        "icon": "📍"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Bowling Log",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Average score this month",
+          "unit": "pins",
+          "value": {
+            "agg": "avg",
+            "of": "games",
+            "col": "score",
+            "range": {
+              "col": "date",
+              "period": "month"
+            }
+          },
+          "trend": {
+            "calc": "trend",
+            "agg": "avg",
+            "of": "games",
+            "col": "score",
+            "period": "month"
+          },
+          "better": "up"
+        },
+        "blocks": [
+          {
+            "type": "quick_add",
+            "slot": "games",
+            "fields": [
+              "score",
+              "date",
+              {
+                "col": "location",
+                "suggest": true
+              }
+            ],
+            "submit": "Add game"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Best this month",
+                "unit": "pins",
+                "value": {
+                  "agg": "max",
+                  "of": "games",
+                  "col": "score",
+                  "range": {
+                    "col": "date",
+                    "period": "month"
+                  }
+                }
+              },
+              {
+                "label": "Games this month",
+                "unit": "games",
+                "value": {
+                  "agg": "count",
+                  "of": "games",
+                  "range": {
+                    "col": "date",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "games",
+            "title": "Score per game (last 90 days)",
+            "kind": "line",
+            "x": "date",
+            "y": "score",
+            "range": {
+              "col": "date",
+              "period": "last90"
+            }
+          },
+          {
+            "type": "list",
+            "slot": "games",
+            "title": "Latest games",
+            "cols": {
+              "title": "score",
+              "subtitle": "location",
+              "value": "date"
+            },
+            "sort": {
+              "col": "date",
+              "dir": "desc"
+            },
+            "limit": 3,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "games",
+            "cols": [
+              "location"
+            ],
+            "placeholder": "Search location"
+          },
+          {
+            "type": "filter",
+            "slot": "games",
+            "col": "date",
+            "periods": [
+              "month",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "games",
+            "title": "All games",
+            "cols": {
+              "title": "score",
+              "subtitle": "location",
+              "value": "date"
+            },
+            "sort": {
+              "col": "date",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true,
+            "rule": true
+          }
+        ]
+      },
+      {
+        "id": "places",
+        "title": "Places",
+        "blocks": [
+          {
+            "type": "top_bars",
+            "slot": "games",
+            "group": "location",
+            "agg": "avg",
+            "col": "score",
+            "title": "Average score by place (pins)"
+          },
+          {
+            "type": "chart",
+            "slot": "games",
+            "title": "Games per month",
+            "kind": "bar",
+            "x": "date",
+            "groupBy": "month",
+            "agg": "count"
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

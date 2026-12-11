@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { validateSpec, walkNodes, allNodes, countNodes, nodeAt, rowSlotsOf, fieldSettings, FEATURES_0_14, isToolkitSpec, MAX_NODES_PER_SCREEN } from '../../js/spec.js';
 import { checkToolkitNode, textTokens, TOOLKIT_TYPES, CONTAINER_TYPES, ELEMENT_TYPES, SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, HEADERS, MAX_NODES_PER_SCREEN_V2, MAX_CONTAINER_DEPTH, ROW_MAX_CHILDREN, GRID_MAX_CHILDREN, CONTAINER_MAX_CHILDREN, isAggValue, isTrendValue, trendDateCol } from '../../js/toolkit.js';
 import { CATALOG } from '../../js/seed.js';
-import { GALLERY } from '../../js/gallery.js';
+import { LEGACY } from '../fixtures/legacy-specs.mjs';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const NEEDS = [
@@ -463,7 +463,7 @@ describe('walkers see nested nodes', () => {
 
 describe('old specs are unchanged', () => {
   test('every gallery and seed spec still validates and uses no 0.14.0 feature', () => {
-    const all = [...CATALOG.filter((c) => c.spec).map((c) => [c.key, c.spec]), ...GALLERY.map((g) => [g.key, g.spec])];
+    const all = LEGACY.map((l) => [l.key, l.spec]);
     for (const [key, sp] of all) {
       assert.deepEqual(validateSpec(sp), [], key);
       assert.deepEqual(FEATURES_0_14.filter((f) => f.uses(sp)).map((f) => f.name), [], key);

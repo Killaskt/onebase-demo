@@ -3,11 +3,15 @@
 //   npm run eval && npm run eval:publish
 //   (per phase) EVAL_SERVER=1 node --import ./tests/setup.mjs tests/eval/run.mjs --subset, then
 //   node --import ./tests/setup.mjs tests/eval/publish.mjs --subset
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+// --from <dirA,dirB,...>: rebuild the whole gallery from saved runs (folders of <slug>.json, e.g. the 0.18 Sonnet runs in
+//   docs/toolkit-v2/v18-specs/). For each slug the run whose spec passes more requirement checks (fewest failing, then fewest
+//   lint notes) wins; ties go to the first folder listed. The version and model of the entry come from --version/--model
+//   (default: this version, claude-sonnet-5-5) and --date (default: today).
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateSpec } from '../../js/spec.js';
-import { lintSpec, shapesOf } from '../../js/lint.js';
+import { lintSpec, shapesOf, requirementReport } from '../../js/lint.js';
 import { PROMPTS, SUBSET } from './prompts.mjs';
 import { VERSION } from '../../js/version.js';
 
@@ -15,10 +19,30 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // Default: rebuild the gallery from the full prompt list. --subset: replace only the entries made by
 // the SUBSET prompts (the per-phase real-model check) and keep every other entry as it is.
 const subset = process.argv.includes('--subset');
-const run = { date: new Date().toISOString().slice(0, 10), version: VERSION, model: process.env.EVAL_MODEL || 'claude-sonnet-5-5' };
+const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
+const from = arg('--from') ? arg('--from').split(',') : null;
+const run = { date: arg('--date') || new Date().toISOString().slice(0, 10), version: arg('--version') || VERSION, model: arg('--model') || process.env.EVAL_MODEL || 'claude-sonnet-5-5' };
 const items = [];
-for (const { slug } of subset ? SUBSET : PROMPTS) {
-  const file = path.join(here, 'out', `${slug}.json`);
+// --from: the slugs are the file names in the first folder; each is read from every folder and the best one is kept.
+const fromScore = (o) => ({ fails: requirementReport(o.spec).filter((r) => r.status === 'fail').length, notes: lintSpec(o.spec, { shapes: shapesOf(o.brief) || [] }).length });
+const better = (a, b) => a.fails < b.fails || (a.fails === b.fails && a.notes < b.notes);
+const slugs = from ? readdirSync(path.resolve(from[0])).filter((f) => f.endsWith('.json')).map((f) => ({ slug: f.slice(0, -5) })) : subset ? SUBSET : PROMPTS;
+for (const { slug } of slugs) {
+  let file = path.join(here, 'out', `${slug}.json`);
+  if (from) {
+    let best = null;
+    for (const dir of from) {
+      const f = path.join(path.resolve(dir), `${slug}.json`);
+      if (!existsSync(f)) continue;
+      const o = JSON.parse(readFileSync(f, 'utf8'));
+      if (o.failed || !o.spec || validateSpec(o.spec).length) continue;
+      const sc = fromScore(o);
+      if (!best || better(sc, best.sc)) best = { f, sc, dir };
+    }
+    if (!best) { console.log(`skip ${slug}: no usable run`); continue; }
+    console.log(`pick ${slug}: ${best.dir} (${best.sc.fails} failing checks, ${best.sc.notes} lint notes)`);
+    file = best.f;
+  }
   if (!existsSync(file)) { console.log(`skip ${slug}: no output`); continue; }
   const o = JSON.parse(readFileSync(file, 'utf8'));
   if (o.failed || !o.spec) { console.log(`skip ${slug}: the run did not produce a spec`); continue; }

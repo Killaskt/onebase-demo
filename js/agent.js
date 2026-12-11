@@ -796,13 +796,14 @@ const EDITS = [
       const y = numCol(spec, n.slot);
       const agg = y.format === 'currency' ? 'sum' : 'avg';
       const title = `${agg === 'sum' ? 'Total' : 'Average'} ${(y.label || y.key).toLowerCase()} by ${(t.label || t.key).toLowerCase()}`;
-      screensOf(spec)[0].blocks.push({ type: 'chart', slot: n.slot, title, kind: 'bar', x: t.key, y: y.key, groupBy: 'value', agg });
+      // The saved blocks (screensOf draws a copy for apps built from components, and a push there would be lost).
+      (Array.isArray(spec.screens) ? spec.screens : screensOf(spec))[0].blocks.push({ type: 'chart', slot: n.slot, title, kind: 'bar', x: t.key, y: y.key, groupBy: 'value', agg });
       return { reply: `Added a bar chart: "${title}". It uses the same table, so no new access is needed.`, spec, note: `Added chart by ${t.key}` };
     },
   },
   {
     chip: () => 'Add a notes field',
-    applies: (spec) => { const f = firstOf(spec, 'form'); const n = f && spec.needs.find((x) => x.slot === f.slot); return !!n && !n.columns.some((c) => c.key === 'notes'); },
+    applies: (spec) => { const f = firstOf(spec, 'form'); const n = f && spec.needs.find((x) => x.slot === f.slot); return !!n && !n.columns.some((c) => c.key === 'notes') && JSON.stringify(spec).includes('"type":"form"'); }, // a form of its own, not one a component draws
     match: /\bnotes?\b|\bcomments?\b/i,
     run: (spec) => {
       const f = firstOf(spec, 'form');
@@ -813,13 +814,18 @@ const EDITS = [
   },
 ];
 
+// 0.18.1: an edit only counts when it really changes the spec. Apps built from components (quick_add, stat_tiles...) draw
+// their blocks from a short form, so these edits, which push into the drawn blocks, would change nothing; they are not offered.
+const changes = (e, spec) => { try { const r = e.run(clone(spec)); return !r.spec || JSON.stringify(r.spec) !== JSON.stringify(spec); } catch { return false; } };
+const usableEdits = (spec) => EDITS.filter((e) => { try { return e.applies(spec) && changes(e, spec); } catch { return false; } });
+
 export function scriptedSuggestions(spec) {
-  return EDITS.filter((e) => { try { return e.applies(spec); } catch { return false; } }).map((e) => e.chip(spec)).slice(0, 4);
+  return usableEdits(spec).map((e) => e.chip(spec)).slice(0, 4);
 }
 
 // Returns {reply, spec?, note?}. spec is a changed copy; the caller validates and versions it.
 export function scriptedEdit(text, spec) {
-  const usable = EDITS.filter((e) => { try { return e.applies(spec); } catch { return false; } });
+  const usable = usableEdits(spec);
   const hit = usable.find((e) => e.chip(spec) === text) || usable.slice(1).find((e) => e.match.test(text)) || (EDITS[0].match.test(text) ? EDITS[0] : null);
   if (!hit) {
     return { reply: 'No API key is set, so I can only handle the example requests below. Add a key (the key icon on Home) for free-form changes.' };

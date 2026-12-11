@@ -26,7 +26,7 @@ async function openHome(page) {
 
 async function installTraining(page) {
   await page.locator('[data-act="tab"][data-tab="market"]').click();
-  await page.locator('[data-act="get"][data-key="training"]').click();
+  await page.locator('[data-act="get"][data-key="gen-routines"]').click();
   const sheet = page.locator('.sheet');
   const selects = sheet.locator('select[data-change="bind-table"]');
   for (let i = 0; i < await selects.count(); i++) await selects.nth(i).selectOption('__new__');
@@ -105,7 +105,7 @@ test('Home: brand from CSS, interface cards with their tables, no database card 
   await expect.poll(() => after('.topbar .brand')).toBe('"OneBase"');
   await expect.poll(() => after('.app-version .app-url')).toBe('"killaskt.github.io/onebase-demo"');
   await expect(page.locator('.home .large-title')).toHaveText(/^Good (morning|afternoon|evening)$/);
-  const bowling = page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' });
+  const bowling = page.locator('.tile[data-id]', { hasText: 'Bowling Log' });
   await expect(bowling.locator('.tag')).toHaveText(['games']);
   await expect(page.locator('.tile.new[data-act="new"]')).toBeVisible();
   await expect(page.locator('button.btn.primary[data-act="new"]')).toHaveCount(0); // one New interface, not two

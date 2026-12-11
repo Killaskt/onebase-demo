@@ -164,16 +164,16 @@ describe('minVersion', () => {
     assert.equal(isVersion('0.4'), false);
     assert.equal(isVersion(4), false);
   });
-  test('VERSION is 0.18.0 and the service worker cache matches', async () => {
-    assert.equal(VERSION, '0.18.0');
+  test('VERSION is 0.18.1 and the service worker cache matches', async () => {
+    assert.equal(VERSION, '0.18.1');
     const { readFileSync } = await import('node:fs');
-    assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.18\.0'/);
+    assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.18\.1'/);
     assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /'js\/rows\.js'/);
-    for (const f of ['base', 'base-data', 'my-base', 'ai-usage', 'toolkit', 'values', 'tags', 'times', 'data-shapes', 'derived', 'render-data', 'render-insight', 'open-app', 'components', 'examples']) assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), new RegExp(`'js/${f}\\.js'`));
+    for (const f of ['base', 'base-data', 'my-base', 'ai-usage', 'toolkit', 'values', 'tags', 'times', 'data-shapes', 'derived', 'render-data', 'render-insight', 'open-app', 'components', 'examples', 'starters']) assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), new RegExp(`'js/${f}\\.js'`));
   });
   test('the validator accepts minVersion up to VERSION and rejects higher or malformed', () => {
     for (const v of [undefined, '0.1.0', '0.3.9', VERSION]) { const s = ok(); if (v) s.minVersion = v; assert.deepEqual(validateSpec(s), [], String(v)); assert.equal(versionOk(v), true); }
-    for (const v of ['0.18.1', '0.19.0', '1.0.0']) { const s = ok(); s.minVersion = v; assert.match(validateSpec(s).join('|'), /needs OneBase/); assert.equal(versionOk(v), false); }
+    for (const v of ['0.18.2', '0.19.0', '1.0.0']) { const s = ok(); s.minVersion = v; assert.match(validateSpec(s).join('|'), /needs OneBase/); assert.equal(versionOk(v), false); }
     for (const v of ['4', 'latest', 5, '0.4']) { const s = ok(); s.minVersion = v; assert.match(validateSpec(s).join('|'), /minVersion must look like/); }
   });
   test('openProblem: null when fine, newer for a higher minVersion, invalid for a spec this build rejects', () => {

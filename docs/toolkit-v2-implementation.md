@@ -723,3 +723,34 @@ automatic checks 80% to 90%; haiku-run1 requirement 8 20% to 100%, all checks 75
   (only the removed hints and the new ranking-bar words changed). Unit 2088.
 - **Not done.** Matrix cells narrower than 44 px stay (exempt in the eval only); "larger tap path" is not machine-checked.
 
+
+### 0.18.1 marketplace and starters
+
+Shaz's call: half the point of the Marketplace is to keep the apps we used to validate, so the Marketplace now shows the 0.18 Sonnet
+apps, and the three apps a fresh install starts with are rebuilt by the same builder.
+
+- **Marketplace = the ten 0.18 Sonnet apps.** `js/gallery.js` (still generated, not hand-edited) is rebuilt with
+  `node --import ./tests/setup.mjs tests/eval/publish.mjs --from docs/toolkit-v2/v18-specs/sonnet-run1,docs/toolkit-v2/v18-specs/sonnet-run2 --version 0.18.0 --date 2026-12-11`.
+  For each app the run with fewer failing requirement checks (then fewer lint notes) wins; a tie goes to run 1. Chosen: run 2 for
+  coffee-sleep (run 1 failed requirement 9) and routines (one lint note against two); run 1 for the other eight. Each entry carries the
+  prompt and reply that made it and `run: { date: '2026-12-11', version: '0.18.0', model: 'claude-sonnet-5-5' }`.
+- **Old versions gone from the list.** The 0.5.1-era gallery entries and the hand-written `training` and `workout-cards` are no longer in
+  `CATALOG`. The old specs are kept only as frozen test fixtures (`tests/fixtures/old-gallery.mjs`, `tests/fixtures/legacy-specs.mjs`, and the
+  `trainingLog`, `workoutCards`, `bowlingScorer`, `sportsStats`, `expenseLog` exports of `js/seed.js`) so the "old specs render and validate
+  exactly as before" tests keep their meaning; the render golden file only gained screens (the 72 old ones are byte-identical).
+- **Installed apps stay.** Nothing is migrated or removed on a device. An app installed from a key that is no longer listed is treated as the
+  person's own app (the origin lookup falls back to `built`); the Marketplace simply no longer shows that key.
+- **New starters.** `bowling` (Bowling Log), `stats` (Sports Stats) and `expenses` (Spend Log) were built with the real in-app agent on
+  Sonnet through the free server (3 builds plus 1 retry, about 14 cents), each given only its own existing table (`games` or
+  `expenses`) as schema, the way the app sends it. They are saved in `docs/toolkit-v2/v18-specs/starters/` and turned into `js/starters.js`
+  (generated) by `tests/eval/publish-starters.mjs`, which refuses a spec whose slot or columns do not match the table `seed()` creates.
+  No hand mapping was needed. The first Sports Stats build was a second Bowling Log that writes games, so it was rebuilt once with the
+  prompt "...My games are already logged in another app, so this one only shows them. Call it Sports Stats." (read-only, `access: "read"`).
+  Only fresh installs get them; `seed()` runs once and there is no migration.
+- **Two fixes in our code that the new starters showed.** The offline "example edit" chips pushed a chart into a drawn copy of an app built
+  from components, so the edit said it worked and changed nothing; the chart edit now writes into the saved blocks, an edit is only offered when
+  it really changes the spec, and "Add a notes field" is not offered for a form a component draws. The Marketplace line for an app with
+  several tables says how many tables instead of listing every column kind, and "Reads & writes" is shown for delete access too.
+- **Tests.** Unit 2128 (new `tests/unit/v18-gallery.test.mjs`); e2e updated for the new starter names (Bowling Log, Spend Log) and for
+  apps drawn from `screens`; the tests that installed the old Marketplace Training Log now install the Sonnet one (`gen-routines`).
+  `publish.mjs --from` and `publish-starters.mjs` are the two ways `js/gallery.js` and `js/starters.js` are made.

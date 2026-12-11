@@ -55,7 +55,7 @@ async function say_(page, text) {
 }
 const bowling = (page) => page.evaluate(async () => {
   const db = await import('/js/db.js');
-  const r = db.query('SELECT id, spec FROM _ob_interfaces').map((x) => ({ id: x.id, spec: JSON.parse(x.spec) })).find((x) => x.spec.name === 'Bowling Scorer');
+  const r = db.query('SELECT id, spec FROM _ob_interfaces').map((x) => ({ id: x.id, spec: JSON.parse(x.spec) })).find((x) => x.spec.name === 'Bowling Log');
   return r;
 });
 
@@ -136,10 +136,10 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
   let target = null;
   const seen = await stub(page, { chat: [], build: (body) => fenced(target, 'Added a mood note.') });
   await page.goto('/');
-  await expect(page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' })).toBeVisible();
+  await expect(page.locator('.tile[data-id]', { hasText: 'Bowling Log' })).toBeVisible();
   const base = await bowling(page);
   target = clone(base.spec);
-  target.blocks.push({ type: 'note', text: 'Mood: write how you felt after each game.' });
+  target.screens[0].blocks.push({ type: 'note', text: 'Mood: write how you felt after each game.' });
   // The chat model decides this is a change to the app on screen and hands it over.
   seen.chat.length = 0;
   const chatReplies = [use('onebase__edit_interface', { interface: base.id, request: 'add a mood field' }), say('Done.')];
@@ -157,12 +157,12 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: fenced(target, 'Added a mood note.') }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }) });
   });
 
-  await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
+  await page.locator('.tile[data-id]', { hasText: 'Bowling Log' }).click();
   await page.locator('.agent-fab').click();
-  await expect(sheet(page).locator('.loc-pill')).toHaveText('in Bowling Scorer');
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('in Bowling Log');
   await say_(page, 'add a mood field');
   const consent = sheet(page).locator('.consent-card');
-  await expect(consent.locator('.cc-title')).toHaveText('Change Bowling Scorer?');
+  await expect(consent.locator('.cc-title')).toHaveText('Change Bowling Log?');
   await expect(consent.locator('.cc-detail')).toHaveText('“add a mood field”');
   await expect(consent).toContainText('Haiku first');
   await consent.locator('[data-act="consent-allow"]').click();
@@ -174,7 +174,7 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
   await expect(card.getByRole('button', { name: 'Undo' })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/b-edit-card.png` });
   const now = await bowling(page);
-  expect(now.spec.blocks.some((b) => b.type === 'note' && /Mood/.test(b.text))).toBe(true);
+  expect(now.spec.screens[0].blocks.some((b) => b.type === 'note' && /Mood/.test(b.text))).toBe(true);
 
   // The chat knew where the person was; the builder got the request and nothing else of the chat.
   expect(seen.chat[0].valid).toBe(true);
@@ -190,14 +190,14 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
   // Undo brings the app back.
   await card.getByRole('button', { name: 'Undo' }).click();
   const undone = await bowling(page);
-  expect(undone.spec.blocks.some((b) => b.type === 'note' && /Mood/.test(b.text))).toBe(false);
+  expect(undone.spec.screens[0].blocks.some((b) => b.type === 'note' && /Mood/.test(b.text))).toBe(false);
 
   // Edit with agent: the same sheet, scoped to the app. Every message is a change request, with no chat model in between.
   await sheet(page).locator('[data-act="close-sheet"]').click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
   await expect(sheet(page)).toBeVisible();
-  await expect(sheet(page).locator('.loc-pill')).toHaveText('Editing Bowling Scorer');
+  await expect(sheet(page).locator('.loc-pill')).toHaveText('Editing Bowling Log');
   await expect(sheet(page).locator('.pin-draft')).toHaveCount(0);
   const chatRequests = seen.chat.length;
   await say_(page, 'add a mood field again');
@@ -209,7 +209,7 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
 });
 
 test('(c) the agent button on Home answers a question without building anything', async ({ page }) => {
-  const seen = await stub(page, { chat: [say('You have 3 interfaces, and Bowling Scorer has 12 rows.')] });
+  const seen = await stub(page, { chat: [say('You have 3 interfaces, and Bowling Log has 12 rows.')] });
   await page.goto('/');
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
   await page.locator('.agent-fab').click();

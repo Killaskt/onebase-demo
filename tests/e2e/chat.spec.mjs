@@ -96,7 +96,7 @@ test('stop: Stop aborts a running scripted reply and leaves the message', async 
 
 test('agent sheet in an installed interface: textarea, scripted edit applies, keyboard inset', async ({ page }) => {
   await page.goto('/');
-  await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
+  await page.locator('.tile[data-id]', { hasText: 'Bowling Log' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
   const sheet = page.locator('.sheet.agent-chat');
@@ -160,11 +160,11 @@ test('progress line shows while the agent works and is not a message bubble', as
 
 test('a scripted edit shows the what-changed card and its Undo restores the previous version', async ({ page }) => {
   await page.goto('/');
-  await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
+  await page.locator('.tile[data-id]', { hasText: 'Sports Stats' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
   const sheet = page.locator('.sheet.agent-chat');
-  const versionCount = () => page.evaluate(async () => { const db = await import('/js/db.js'); return db.query('SELECT COUNT(*) AS n FROM _ob_versions WHERE iface = (SELECT id FROM _ob_interfaces WHERE json_extract(spec, \'$.name\') = \'Bowling Scorer\')')[0].n; });
+  const versionCount = () => page.evaluate(async () => { const db = await import('/js/db.js'); return db.query('SELECT COUNT(*) AS n FROM _ob_versions WHERE iface = (SELECT id FROM _ob_interfaces WHERE json_extract(spec, \'$.name\') = \'Sports Stats\')')[0].n; });
   const before = await versionCount();
   await sheet.locator('.chip', { hasText: 'Add a chart by' }).click();
   const card = sheet.locator('.changes');

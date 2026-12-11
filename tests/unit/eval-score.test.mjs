@@ -11,8 +11,9 @@ import {
 import { galleryToRun } from '../eval/gallery-to-run.mjs';
 import { PROMPTS, LEGACY } from '../eval/prompts.mjs';
 import { validateSpec } from '../../js/spec.js';
-import { CATALOG, trainingLog, workoutCards } from '../../js/seed.js';
+import { CATALOG, trainingLog, workoutCards, bowlingScorer } from '../../js/seed.js';
 import { GALLERY } from '../../js/gallery.js';
+import { OLD_GALLERY } from '../fixtures/old-gallery.mjs';
 
 const need = (slot, columns, extra = {}) => ({ slot, access: 'write', columns, ...extra });
 // "header + stats + button + list + 3 tabs", with the given names.
@@ -34,7 +35,7 @@ function dashApp(names) {
     tabs: [{ screen: 'home', label: t1 }, { screen: 'hist', label: t2 }, { screen: 'prog', label: t3 }],
   };
 }
-const gallery = (key) => GALLERY.find((g) => g.key === key).spec;
+const gallery = (key) => OLD_GALLERY.find((g) => g.key === key).spec;
 
 describe('homeSignature', () => {
   test('two apps with the same layout and different names, slots and labels match', () => {
@@ -85,7 +86,7 @@ describe('homeSignature', () => {
   });
 
   test('a v1 spec (blocks, no screens) and junk input', () => {
-    const v1 = CATALOG.find((c) => c.key === 'bowling').spec;
+    const v1 = bowlingScorer;
     assert.match(homeSignature(v1), /^tabs:0\|header:plain\|/);
     assert.equal(homeSignature(null), 'none');
     assert.equal(homeSignature({ name: 'x', screens: [{ id: 'home', blocks: [] }] }), 'tabs:0|header:plain|empty');
@@ -169,8 +170,8 @@ describe('scoreRun', () => {
     assert.equal(r.distinctness.apps, 3); // failed and missing entries are left out
   });
 
-  test('the gallery scored against the legacy prompts: all valid, every slug found', () => {
-    const entries = GALLERY.map((g) => ({ slug: g.key.replace(/^gen-/, ''), data: { prompt: g.chat[0].text, spec: g.spec } }))
+  test('the legacy (0.5.1-era) gallery scored against the legacy prompts: all valid, every slug found', () => {
+    const entries = OLD_GALLERY.map((g) => ({ slug: g.key.replace(/^gen-/, ''), data: { prompt: g.chat[0].text, spec: g.spec } }))
       .filter((e) => LEGACY.some((p) => p.slug === e.slug));
     const r = scoreRun(entries, LEGACY);
     assert.equal(r.summary.missing, 0);
@@ -266,7 +267,7 @@ describe('CLI helpers', () => {
   test('galleryToRun writes run-format files for the legacy slugs', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'eval-score-'));
     try {
-      const written = galleryToRun(dir, LEGACY);
+      const written = galleryToRun(dir, LEGACY, OLD_GALLERY);
       assert.deepEqual([...written].sort(), LEGACY.map((p) => p.slug).sort());
       assert.equal(readdirSync(dir).length, LEGACY.length);
       const one = JSON.parse(readFileSync(path.join(dir, 'habits.json'), 'utf8'));

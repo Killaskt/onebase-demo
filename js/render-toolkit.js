@@ -11,6 +11,7 @@ import { esc, fmt, calcFormat } from './render.js';
 import { fmtDuration } from './spec.js';
 import { resolveValue, percentChangeText } from './values.js';
 import { parseTags } from './tags.js';
+import { matrixHtml, boardHtml, calendarHtml, heatmapHtml, sparklineHtml } from './render-data.js';
 import { SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, GRID_ASPECTS, NUMBER_SIZES, ICON_SIZES, RING_SIZES, SPACER_SIZES, isContainerType } from './toolkit.js';
 
 const pick = (v, list, dflt = null) => (list.includes(v) ? v : dflt);
@@ -199,6 +200,11 @@ export function toolkitHtml(n, addr, env) {
     case 'ring': html = ringHtml(n, env); break;
     case 'divider': html = dividerHtml(n); break;
     case 'spacer': html = spacerHtml(n); break;
+    case 'matrix': html = matrixHtml(n, addr, env); break;
+    case 'board': html = boardHtml(n, addr, env); break;
+    case 'calendar': html = calendarHtml(n, addr, env); break;
+    case 'heatmap': html = heatmapHtml(n, addr, env); break;
+    case 'sparkline': html = sparklineHtml(n, addr, env); break;
     default: return '';
   }
   return openWrap(n, html, env);

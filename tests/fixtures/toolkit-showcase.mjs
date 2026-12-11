@@ -147,4 +147,86 @@ function budget(today) {
   return { id: 'tk-budget', spec, tables: [{ name: 'tk_budget', columns: spec.needs[0].columns, rows: spend }], bindings: { spend: 'tk_budget' } };
 }
 
-export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today)];
+
+// ---- PR B (0.15.0): the data-shaped pieces ----
+const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+// (d) Habit squares: a matrix of habits by weekday, one tap ticks or unticks; a heatmap of the whole history.
+function habits(today) {
+  const spec = {
+    name: 'Habits', icon: '✅', minVersion: '0.15.0',
+    needs: [{ slot: 'ticks', access: 'write', columns: [col('habit', 'choice', { options: ['Read', 'Walk', 'Water', 'Stretch'] }), col('day', 'date')] }],
+    screens: [{ id: 'home', title: 'Habits', header: 'compact', blocks: [
+      { type: 'matrix', slot: 'ticks', x: { col: 'day', by: 'weekday' }, y: { col: 'habit', by: 'options' }, add: 'toggle', cell: { type: 'text', text: '✓', role: 'title' }, today: true, nav: true },
+      { type: 'section', title: 'Last 12 weeks', children: [{ type: 'heatmap', of: 'ticks', col: 'day', weeks: 12 }] },
+    ] }],
+  };
+  const rows = [];
+  for (let n = 0; n < 60; n++) for (const [i, h] of ['Read', 'Walk', 'Water', 'Stretch'].entries()) if ((n * 7 + i * 3) % (i + 2) === 0) rows.push([h, ago(today, n)]);
+  return { id: 'tk-habits', spec, tables: [{ name: 'tk_ticks', columns: spec.needs[0].columns, rows }], bindings: { ticks: 'tk_ticks' } };
+}
+
+// (e) Job hunt: a board by stage, move buttons on every card, a form to add.
+function jobs(today) {
+  const stages = ['Wishlist', 'Applied', 'Interview', 'Offer'];
+  const spec = {
+    name: 'Job hunt', icon: '💼', minVersion: '0.15.0',
+    needs: [{ slot: 'jobs', access: 'write', columns: [col('company', 'text'), col('role', 'text'), col('stage', 'choice', { options: stages }), col('applied', 'date')] }],
+    screens: [
+      { id: 'home', title: 'Job hunt', header: 'compact', blocks: [
+        { type: 'board', slot: 'jobs', col: 'stage', move: true, template: { type: 'stack', gap: 'xs', children: [
+          { type: 'text', text: '$row.company', role: 'title' },
+          { type: 'text', text: '$row.role', role: 'caption', tone: 'muted' },
+        ] } },
+        { type: 'button', label: 'Add a job', to: 'add', style: 'primary' },
+      ] },
+      { id: 'add', title: 'Add a job', blocks: [{ type: 'form', slot: 'jobs', submit: 'Save job', then: 'home', fields: [{ col: 'company' }, { col: 'role' }, { col: 'stage' }, { col: 'applied', optional: true }] }] },
+    ],
+  };
+  const rows = [['Acme', 'Designer', 'Wishlist', 1], ['Brightly', 'Product lead', 'Applied', 5], ['Cobalt', 'Engineer', 'Applied', 8], ['Delta', 'Researcher', 'Interview', 12], ['Ember', 'Writer', 'Offer', 20]].map(([c, r, st, n]) => [c, r, st, ago(today, n)]);
+  return { id: 'tk-jobs', spec, tables: [{ name: 'tk_jobs', columns: spec.needs[0].columns, rows }], bindings: { jobs: 'tk_jobs' } };
+}
+
+// (f) Timetable: weekday and time-of-day columns, a matrix by weekday and hour.
+function timetable() {
+  const spec = {
+    name: 'Timetable', icon: '🗓️', minVersion: '0.15.0',
+    needs: [{ slot: 'lessons', access: 'write', columns: [col('dow', 'weekday'), col('at', 'time'), col('what', 'text')] }],
+    screens: [{ id: 'home', title: 'Timetable', header: 'compact', blocks: [
+      { type: 'matrix', slot: 'lessons', x: { col: 'dow', by: 'weekday' }, y: { col: 'at', by: 'hour', from: 8, to: 14 }, cell: { type: 'text', text: '$row.what', role: 'caption' }, add: true },
+    ] }],
+  };
+  const rows = [[1, '09:00', 'Maths'], [1, '11:00', 'Art'], [2, '09:30', 'Science'], [3, '08:00', 'PE'], [3, '13:00', 'Music'], [4, '10:00', 'French'], [5, '12:00', 'Club']];
+  return { id: 'tk-timetable', spec, tables: [{ name: 'tk_lessons', columns: spec.needs[0].columns, rows }], bindings: { lessons: 'tk_lessons' } };
+}
+
+// (g) Plans: a month calendar with a day panel and an add button.
+function plans(today) {
+  const spec = {
+    name: 'Plans', icon: '📅', minVersion: '0.15.0',
+    needs: [{ slot: 'plans', access: 'write', columns: [col('day', 'date'), col('title', 'text'), col('at', 'time')] }],
+    screens: [{ id: 'home', title: 'Plans', header: 'compact', blocks: [{ type: 'calendar', slot: 'plans', col: 'day', add: true, mark: 'dot' }] }],
+  };
+  const rows = [[0, 'Dentist', '09:00'], [0, 'Call Sam', '15:30'], [2, 'Lunch out', '12:30'], [5, 'Pottery', '18:00'], [-3, 'Review', '10:00']].map(([n, t, a]) => [ago(today, -n), t, a]);
+  return { id: 'tk-plans', spec, tables: [{ name: 'tk_plans', columns: spec.needs[0].columns, rows }], bindings: { plans: 'tk_plans' } };
+}
+
+// (h) Trends: heatmap and sparkline tiles side by side.
+function trends(today) {
+  const spec = {
+    name: 'Trends', icon: '📈', minVersion: '0.15.0',
+    needs: [{ slot: 'runs', access: 'read', columns: [col('day', 'date'), col('km', 'number')] }],
+    screens: [{ id: 'home', title: 'Trends', header: 'compact', blocks: [
+      { type: 'grid', columns: 2, children: [
+        { type: 'number', surface: 'card', label: 'Km, this month', unit: 'km', value: { agg: 'sum', of: 'runs', col: 'km', range: { col: 'day', period: 'month' } } },
+        { type: 'stack', surface: 'card', gap: 'xs', children: [{ type: 'text', text: 'Last 30 days', role: 'caption' }, { type: 'sparkline', of: 'runs', x: 'day', y: 'km', agg: 'sum', bucket: 'day' }] },
+      ] },
+      { type: 'section', title: 'Every run', children: [{ type: 'heatmap', of: 'runs', col: 'day', weeks: 16, value: { agg: 'sum', col: 'km' } }] },
+    ] }],
+  };
+  const rows = [];
+  for (let n = 0; n < 100; n += 1) if (n % 3 !== 1) rows.push([ago(today, n), 3 + ((n * 7) % 9)]);
+  return { id: 'tk-trends', spec, tables: [{ name: 'tk_runs', columns: spec.needs[0].columns, rows }], bindings: { runs: 'tk_runs' } };
+}
+
+export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today), habits(today), jobs(today), timetable(), plans(today), trends(today)];

@@ -248,3 +248,25 @@ How:
 
 ### 2026-12-11: PR A reviewed by the lead and merged into the dev branch
 Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-only floating-nav failures, screenshots checked (spending −35% now shows the good tone via `better: "down"`). Merged `claude/toolkit-pr-a` into `claude/eager-mendel-xc3ns6`; PR to main next (standing approval: merge on green CI). Next: PR B.
+
+## PR B stage 1 log (0.15.0: data-shaped pieces)
+- Built: column kinds `time` (TEXT "HH:MM") and `weekday` (INTEGER 1-7, Monday first) in the validator, storage, forms
+  (`<input type="time">` / a weekday select), My Base display and edit, CSV export (weekday written by name) and import
+  (`convertCell`: `9am`, `9.30`, `Fri` read in; unreadable cells are bad cells). My Base and import find them through app
+  bindings like tags, not the SQL type. Containers `matrix`, `board`, `calendar`; elements `heatmap`, `sparkline`.
+  Matrix and calendar have `nav` (previous/next; view state `nav:<addr>`, selected day `sel:<addr>`).
+- New files: `js/times.js`, `js/data-shapes.js` (pure date/axis/grid/series maths), `js/render-data.js` (drawing). All in `sw.js` FILES.
+  Version 0.15.0; `FEATURES_0_15` makes `addMinVersion` and the validator require minVersion 0.15.0.
+- Lint: writable matrix without `add`, date-axis matrix without `nav`, writable board without `move`, board/calendar with no way
+  to add rows. Wrong column kinds (heatmap on a non-date, board on a non-choice, matrix axis kind) are validator errors.
+- Deviations: `matrix.add` also accepts `"toggle"` (one tap adds or removes a row, with Undo); calendar `nav` is on by default
+  and it has `add: true` (opens the add sheet for the picked day); board shows an "Other" column for unknown values and moves
+  with prev/next buttons through `moveBoardCard` (an internal UPDATE; the spec `update` action is stage 2); heatmap/sparkline
+  `scope` also takes `"parent"`; matrix limits 7 columns x 12 rows, scrolls sideways inside its own box (min cell 60px) with a
+  sticky row header, so a 7-day matrix scrolls a little at 390px; heatmap uses divs, ink-toned.
+- Tests: `times` (5), `data-shapes` (17), `toolkit-data` validator/lint (33), `render-data` against sql.js (9), plus the
+  showcase fixtures (habits, job hunt, timetable, plans, trends) validated and lint-clean in `lint-toolkit.test.mjs`.
+  e2e `tests/e2e/toolkit-b.spec.mjs` (10: five showcases, light and dark). Unit total 1722, all green; golden regression green.
+- Fix found in the screenshots: matrix row headers wrapped letter by letter and cells broke words ("Math/s"); row headers are now
+  nowrap and cells have a 3.75rem minimum.
+- Not in this stage (stage 2): `update` action, backlinks, sheets, chart goal/projection, derived values, sort-by-value.

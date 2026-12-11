@@ -1,7 +1,7 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14 } from './spec.js';
-import { isContainerType, MIN_VERSION_TOOLKIT } from './toolkit.js';
+import { screensOf, allBlocks, allNodes, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14, FEATURES_0_15 } from './spec.js';
+import { isContainerType, MIN_VERSION_TOOLKIT, MIN_VERSION_DATA } from './toolkit.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -89,15 +89,17 @@ function lintMinVersion(spec, out) {
   }
 }
 
-// The spec with "minVersion": "0.14.0" added when it uses a 0.14 piece and has no minVersion or a lower one. Pure: returns
-// the same object when nothing needs to change, else a copy. Lint offers this fix; the validator never applies it.
+// The spec with "minVersion" set to the newest version its pieces need ("0.15.0" for time, weekday, matrix, board, calendar,
+// heatmap or sparkline; "0.14.0" for the earlier Toolkit v2 pieces) when it has none or a lower one. Pure: returns the same
+// object when nothing needs to change, else a copy. Lint offers this fix; the validator never applies it.
 export function addMinVersion(spec) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return spec;
-  const used = FEATURES_0_14.some((f) => { try { return f.uses(spec); } catch { return false; } });
-  if (!used) return spec;
+  const uses = (list) => list.some((f) => { try { return f.uses(spec); } catch { return false; } });
+  const need = uses(FEATURES_0_15) ? MIN_VERSION_DATA : uses(FEATURES_0_14) ? MIN_VERSION_TOOLKIT : null;
+  if (!need) return spec;
   const v = spec.minVersion;
-  const ok = typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) && compareVersions(v, MIN_VERSION_TOOLKIT) >= 0;
-  return ok ? spec : { ...spec, minVersion: MIN_VERSION_TOOLKIT };
+  const ok = typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) && compareVersions(v, need) >= 0;
+  return ok ? spec : { ...spec, minVersion: need };
 }
 
 // Every toolkit node of a node tree (containers' children, a section's action, a collection's templates), with its parent.
@@ -110,11 +112,38 @@ function tkWalk(node, fn, parent = null) {
   } else if (node.type === 'collection') {
     tkWalk(node.groupTemplate, fn, node);
     tkWalk(node.template, fn, node);
+  } else if (node.type === 'matrix') {
+    tkWalk(node.cell, fn, node);
+  } else if (node.type === 'board' || node.type === 'calendar') {
+    tkWalk(node.template, fn, node);
   } else if (node.type === 'card' || node.type === 'line') {
     (Array.isArray(node.children) ? node.children : []).forEach((c) => tkWalk(c, fn, node));
   }
 }
 const SHOWS_TEXT = ['text', 'number', 'badge', 'ring'];
+
+// Toolkit v2 (0.15.0): the data-shaped pieces that validate but do not work as an app. (Wrong column kinds, such as a
+// heatmap over a non-date column, a matrix axis that is not a choice, weekday, date or time column, or a board over a
+// non-choice column, are validator errors with their own repair messages.)
+function lintDataNode(n, at, spec, out) {
+  if (!['matrix', 'board', 'calendar', 'heatmap', 'sparkline'].includes(n.type)) return;
+  const need = spec.needs.find((x) => x.slot === (n.slot || n.of));
+  const kind = (key) => { const c = need && need.columns.find((x) => x.key === key); return c ? c.kind : null; };
+  const writable = !!need && canWrite(need.access);
+  // Is there any way to make a row of this slot: a form, an insert or start action, or this piece's own add?
+  const adds = () => allNodes(spec).some((y) => (y.node.type === 'form' && y.node.slot === need.slot) || (y.node.type === 'action' && (y.node.op === 'insert' || y.node.op === 'start') && y.node.target === need.slot)
+    || ((y.node.type === 'matrix' || y.node.type === 'calendar') && y.node.slot === need.slot && y.node.add));
+  if (n.type === 'matrix') {
+    if (writable && n.add == null) out.push(`${at}: the matrix of "${n.slot}" can write to its table but has no "add", so tapping an empty cell does nothing. Add "add": true (a form opens with that cell filled in) or "add": "toggle" (one tap adds or removes a row).`);
+    const dated = [n.x, n.y].some((a) => a && a.by === 'weekday' && ['date', 'datetime'].includes(kind(a.col)));
+    if (dated && n.nav !== true) out.push(`${at}: the matrix shows only the current week, so other weeks can't be reached. Add "nav": true for previous and next week.`);
+  } else if (n.type === 'board') {
+    if (writable && n.move !== true) out.push(`${at}: the board of "${n.slot}" has no "move": true, so a card can't change column. Add it (it shows move buttons on each card).`);
+    if (writable && !adds()) out.push(`${at}: nothing lets the person add a card to "${n.slot}". Add a form for "${n.slot}" on a screen, or an insert action.`);
+  } else if (n.type === 'calendar') {
+    if (writable && n.add !== true && !adds()) out.push(`${at}: nothing lets the person add an entry to "${n.slot}". Add "add": true to the calendar, or a form.`);
+  }
+}
 
 // Toolkit v2 (0.14.0) shape problems that validate but look wrong.
 function lintToolkit(spec, screens, out) {
@@ -131,6 +160,7 @@ function lintToolkit(spec, screens, out) {
         if (n.type === 'grid' && Array.isArray(n.children) && n.children.length === 1) out.push(`${at}: a grid has one child. Use a stack, or add the other tiles to the grid.`);
         if (n.type === 'row' && Array.isArray(n.children) && n.children.filter((c) => c && SHOWS_TEXT.includes(c.type)).length > 3) out.push(`${at}: a row has more than 3 children that show text, which gets cramped on a phone. Use a grid (2 or 3 columns), or split the row into two rows.`);
         if (n.type === 'ring' && n.goal == null) out.push(`${at}: a ring has no goal, so it cannot show progress. Add "goal", or use a number instead.`);
+        lintDataNode(n, at, spec, out);
         if (n.type === 'section' && !(Array.isArray(n.children) && n.children.length)) out.push(`${at}: section "${n.title || ''}" has no children (only its action). Put the content inside the section, or remove it.`);
       });
     }

@@ -4,6 +4,7 @@
 // messages stay in one place. The contract is docs/toolkit-v2-spec.md.
 
 export const MIN_VERSION_TOOLKIT = '0.14.0';
+export const MIN_VERSION_DATA = '0.15.0'; // matrix, board, calendar, heatmap, sparkline, time and weekday columns
 
 // ---- vocabulary: names, never numbers (the renderer owns pixels, sizes and colours) ----
 export const SPACE_STEPS = ['none', 'xs', 'sm', 'md', 'lg', 'xl'];
@@ -24,7 +25,12 @@ export const SPACER_SIZES = ['sm', 'md', 'lg'];
 
 export const CONTAINER_TYPES = ['stack', 'row', 'grid', 'section', 'scroller'];
 export const ELEMENT_TYPES = ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer'];
-export const TOOLKIT_TYPES = [...CONTAINER_TYPES, ...ELEMENT_TYPES];
+// 0.15.0: data-shaped pieces. They read a whole slot (not the enclosing row), so a matrix, board or calendar never sits
+// inside a template; a heatmap or sparkline may (with scope "parent"). They are not in CONTAINER_TYPES: they hold no children.
+export const DATA_CONTAINER_TYPES = ['matrix', 'board', 'calendar'];
+export const DATA_ELEMENT_TYPES = ['heatmap', 'sparkline'];
+export const DATA_TYPES = [...DATA_CONTAINER_TYPES, ...DATA_ELEMENT_TYPES];
+export const TOOLKIT_TYPES = [...CONTAINER_TYPES, ...ELEMENT_TYPES, ...DATA_TYPES];
 export const isToolkitType = (t) => TOOLKIT_TYPES.includes(t);
 export const isContainerType = (t) => CONTAINER_TYPES.includes(t);
 
@@ -47,6 +53,18 @@ export const BADGE_TEXT_MAX = 40;
 export const EMOJI_MAX = 8; // code points
 export const EMPTY_MAX = 120;
 export const VALUE_TEXT_MAX = 80; // a literal string VALUE (like today's card text)
+export const MATRIX_AXES = ['options', 'weekday', 'hour'];
+export const MATRIX_MAX_COLS = 7; // x: seven weekdays, or up to 7 options or hours
+export const MATRIX_MAX_ROWS = 12; // y
+export const BOARD_MAX_OPTIONS = 8;
+export const BOARD_MAX_ROWS = 50;
+export const CALENDAR_VIEWS = ['month', 'week'];
+export const CALENDAR_MARKS = ['dot', 'count', 'heat'];
+export const HEATMAP_WEEKS = [4, 26];
+export const HEATMAP_AGGS = ['count', 'sum', 'avg', 'max'];
+export const SPARK_AGGS = ['count', 'sum', 'avg', 'min', 'max'];
+export const SPARK_BUCKETS_LIST = ['day', 'week', 'month'];
+export const DATA_SCOPES = ['open', 'row', 'parent'];
 
 // ---- value sources (VALUE): literal, "$row.col", today's calcs, table aggregates, trend ----
 export const AGG_FNS = ['count', 'sum', 'avg', 'min', 'max', 'latest'];
@@ -188,11 +206,16 @@ const TYPE_KEYS = {
   ring: ['value', 'goal', 'label', 'unit', 'size'],
   divider: [],
   spacer: ['size'],
+  matrix: ['slot', 'x', 'y', 'cell', 'add', 'today', 'nav', 'where', 'empty'],
+  board: ['slot', 'col', 'template', 'move', 'sort', 'where', 'limit', 'empty'],
+  calendar: ['slot', 'col', 'view', 'mark', 'template', 'nav', 'add', 'where', 'empty'],
+  heatmap: ['of', 'col', 'weeks', 'value', 'where', 'scope'],
+  sparkline: ['of', 'x', 'y', 'agg', 'bucket', 'range', 'where', 'scope'],
 };
 const MAX_CHILDREN = { stack: CONTAINER_MAX_CHILDREN, row: ROW_MAX_CHILDREN, grid: GRID_MAX_CHILDREN, section: CONTAINER_MAX_CHILDREN, scroller: CONTAINER_MAX_CHILDREN };
 // What a container may hold inside a template (card children, line, plus every toolkit node). At screen level it holds
 // any screen block too; spec.js checks those with its block rules.
-export const TEMPLATE_CHILD_TYPES = ['collection', 'card', 'line', 'toggle', 'stepper', 'action', 'timer', 'progress', ...TOOLKIT_TYPES];
+export const TEMPLATE_CHILD_TYPES = ['collection', 'card', 'line', 'toggle', 'stepper', 'action', 'timer', 'progress', ...CONTAINER_TYPES, ...ELEMENT_TYPES, ...DATA_ELEMENT_TYPES];
 
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const oneOf = (errs, at, name, v, list) => { if (v != null && !list.includes(v)) errs.push(`${at}: ${name} must be one of ${list.join(', ')}.`); };
@@ -230,6 +253,8 @@ export function checkToolkitNode(n, at, env, tk) {
   errs.push(...tk.checkWhen(n.when, at, env));
   if (n.open != null) errs.push(...tk.openTarget(n.open, at));
 
+  if (DATA_TYPES.includes(t)) { errs.push(...checkDataNode(n, at, env, tk)); return errs; }
+
   if (isContainerType(t)) {
     const cdepth = (env.cdepth || 0) + 1; // containers on the path, this one included
     const depth = cdepth + (env.tdepth || 0);
@@ -256,6 +281,7 @@ export function checkToolkitNode(n, at, env, tk) {
     const inTemplate = (env.rows && env.rows.length > 0) || (env.tdepth || 0) > 0;
     n.children.forEach((c, i) => {
       const cat = `${at} › child ${i + 1}`;
+      if (inTemplate && isObj(c) && DATA_CONTAINER_TYPES.includes(c.type)) { errs.push(`${cat}: a ${c.type} draws a whole table, so it can't sit inside a collection template or card. Put it on the screen, in a stack, section or grid.`); return; }
       if (inTemplate && isObj(c) && !TEMPLATE_CHILD_TYPES.includes(c.type)) { errs.push(`${cat}: inside a template a ${t} can hold ${listOf(TEMPLATE_CHILD_TYPES)}, not "${c.type}".`); return; }
       errs.push(...checkPlacement(c, cat, t, n.columns));
       errs.push(...tk.checkChild(c, cat, { ...env, cdepth, parent: t, level: env.level + 1 }));
@@ -311,4 +337,152 @@ export function checkToolkitNode(n, at, env, tk) {
 
 // The VALUE objects a node holds in its own keys (not its children): calcs, aggregates and trends.
 const VALUE_KEYS = ['title', 'subtitle', 'value', 'badge', 'goal', 'trend'];
-export const nodeValues = (n) => (isObj(n) ? VALUE_KEYS.map((k) => n[k]).filter(isObj) : []);
+export const nodeValues = (n) => (isObj(n) && n.type !== 'heatmap' ? VALUE_KEYS.map((k) => n[k]).filter(isObj) : []);
+
+
+// ---------- 0.15.0: matrix, board, calendar, heatmap, sparkline ----------
+const inTemplateEnv = (env) => (env.rows && env.rows.length > 0) || (env.tdepth || 0) > 0;
+const slotOf = (tk, name) => (typeof name === 'string' ? tk.slots[name] || null : null);
+const writable = (s) => s.need.access === 'write' || s.need.access === 'delete';
+const colKinds = (s, key) => (s.cols[key] ? s.cols[key].kind : null);
+
+// One matrix axis: {col, by: options|weekday|hour, from?, to?}. `max` is how many positions this axis may have.
+function checkAxis(a, which, n, s, at, max) {
+  const errs = [];
+  const w = `${at}: ${which}`;
+  if (!isObj(a)) return [`${w} must be {"col": ..., "by": "options" | "weekday" | "hour"}.`];
+  const extra = Object.keys(a).filter((k) => !['col', 'by', 'from', 'to'].includes(k));
+  if (extra.length) errs.push(`${w} has no ${extra.map((k) => `"${k}"`).join(', ')} (it takes col, by, from, to).`);
+  if (!MATRIX_AXES.includes(a.by)) { errs.push(`${w}.by must be one of ${MATRIX_AXES.join(', ')}.`); return errs; }
+  const c = typeof a.col === 'string' ? s.cols[a.col] : null;
+  if (!c) { errs.push(`${w}.col "${a.col}" is not a column of slot "${n.slot}".`); return errs; }
+  if ((a.from != null || a.to != null) && a.by !== 'hour') errs.push(`${w}: from and to only apply to "by": "hour".`);
+  if (a.by === 'options') {
+    if (c.kind !== 'choice') errs.push(`${w}.col "${a.col}" must be a choice column to go by its options, it is ${c.kind}.`);
+    else if (Array.isArray(c.options) && c.options.length > max) errs.push(`${w}: "${a.col}" has ${c.options.length} options, more than the ${max} ${which === 'x' ? 'columns' : 'rows'} a matrix holds here. ${which === 'x' ? 'Put it on y (up to 12 rows).' : 'Use fewer options.'}`);
+  } else if (a.by === 'weekday') {
+    if (!['date', 'datetime', 'weekday'].includes(c.kind)) errs.push(`${w}.col "${a.col}" must be a date, datetime or weekday column to go by weekday, it is ${c.kind}.`);
+  } else {
+    if (c.kind !== 'time') errs.push(`${w}.col "${a.col}" must be a time column to go by hour, it is ${c.kind}.`);
+    const from = a.from ?? 8; const to = a.to ?? from + 9;
+    if (!isInt(from, 0, 23) || !isInt(to, 0, 23)) errs.push(`${w}: from and to are whole hours from 0 to 23.`);
+    else if (to < from) errs.push(`${w}: to must not be before from.`);
+    else if (to - from + 1 > max) errs.push(`${w}: ${to - from + 1} hours is more than the ${max} ${which === 'x' ? 'columns' : 'rows'} a matrix holds here. Narrow from and to${which === 'x' ? ', or put the hours on y' : ''}.`);
+  }
+  return errs;
+}
+
+// The node drawn once per row of the slot (a matrix's cell, a board's or calendar's template), with that row enclosing it.
+function checkRowNode(t, what, n, at, env, tk) {
+  if (!isObj(t)) return [`${at}: needs "${what}": a node drawn once per row of slot "${n.slot}".`];
+  return tk.checkChild(t, `${at} › ${what}`, { ...env, rows: [...env.rows, n.slot], tdepth: (env.tdepth || 0) + 1, parent: null, level: env.level + 1 });
+}
+
+function checkDataContainer(n, at, env, tk) {
+  const errs = [];
+  const t = n.type;
+  if (inTemplateEnv(env)) return [`${at}: a ${t} draws a whole table, so it can't sit inside a collection template or card. Put it on the screen, in a stack, section or grid.`];
+  const s = slotOf(tk, n.slot);
+  if (!s) return [`${at}: ${t} has unknown slot "${n.slot}".`];
+  errs.push(...tk.checkWhereRange({ where: n.where }, at, n.slot));
+  optText(errs, at, 'empty', n.empty, EMPTY_MAX);
+  if (n.nav != null && typeof n.nav !== 'boolean') errs.push(`${at}: nav must be true or false.`);
+  if (t === 'matrix') {
+    errs.push(...checkAxis(n.x, 'x', n, s, at, MATRIX_MAX_COLS), ...checkAxis(n.y, 'y', n, s, at, MATRIX_MAX_ROWS));
+    if (isObj(n.x) && isObj(n.y)) {
+      if (n.x.col === n.y.col) errs.push(`${at}: x and y can't use the same column ("${n.x.col}").`);
+      if (n.x.by === n.y.by && n.x.by !== 'options') errs.push(`${at}: x and y can't both go by ${n.x.by}; one axis is the day or hour, the other the options.`);
+    }
+    if (n.add != null && n.add !== true && n.add !== 'toggle') errs.push(`${at}: add must be true (a tap opens a form with the cell filled in) or "toggle" (a tap adds or removes a row).`);
+    if (n.add && !writable(s)) errs.push(`${at}: add needs write access on slot "${n.slot}".`);
+    if (n.today != null && typeof n.today !== 'boolean') errs.push(`${at}: today must be true or false.`);
+    if (n.nav === true && !(isObj(n.x) && isObj(n.y) && [n.x, n.y].some((a) => a.by === 'weekday' && ['date', 'datetime'].includes(colKinds(s, a.col))))) errs.push(`${at}: nav (previous and next week) needs an axis that goes by weekday over a date or datetime column.`);
+    errs.push(...checkRowNode(n.cell, 'cell', n, at, env, tk));
+    return errs;
+  }
+  if (t === 'board') {
+    const c = typeof n.col === 'string' ? s.cols[n.col] : null;
+    if (!c) errs.push(`${at}: board col "${n.col}" is not a column of slot "${n.slot}".`);
+    else if (c.kind !== 'choice') errs.push(`${at}: a board needs a choice column (one board column per option), "${n.col}" is ${c.kind}.`);
+    else if (Array.isArray(c.options) && c.options.length > BOARD_MAX_OPTIONS) errs.push(`${at}: a board holds at most ${BOARD_MAX_OPTIONS} columns, "${n.col}" has ${c.options.length} options.`);
+    if (n.move != null && typeof n.move !== 'boolean') errs.push(`${at}: move must be true or false.`);
+    if (n.move === true && !writable(s)) errs.push(`${at}: move needs write access on slot "${n.slot}".`);
+    if (n.nav != null) errs.push(`${at}: a board has no nav.`);
+    if (n.sort != null) {
+      if (!isObj(n.sort) || !s.cols[n.sort.col]) errs.push(`${at}: sort needs col (a column of slot "${n.slot}") and dir.`);
+      else if (!['asc', 'desc'].includes(n.sort.dir)) errs.push(`${at}: sort.dir must be asc or desc.`);
+    }
+    if (n.limit != null && !isInt(n.limit, 1, BOARD_MAX_ROWS)) errs.push(`${at}: limit must be 1-${BOARD_MAX_ROWS}.`);
+    errs.push(...checkRowNode(n.template, 'template', n, at, env, tk));
+    return errs;
+  }
+  // calendar
+  const c = typeof n.col === 'string' ? s.cols[n.col] : null;
+  if (!c) errs.push(`${at}: calendar col "${n.col}" is not a column of slot "${n.slot}".`);
+  else if (!['date', 'datetime'].includes(c.kind)) errs.push(`${at}: a calendar needs a date or datetime column to place rows by, "${n.col}" is ${c.kind}.`);
+  oneOf(errs, at, 'view', n.view, CALENDAR_VIEWS);
+  oneOf(errs, at, 'mark', n.mark, CALENDAR_MARKS);
+  if (n.add != null && typeof n.add !== 'boolean') errs.push(`${at}: add must be true or false.`);
+  if (n.add === true && !writable(s)) errs.push(`${at}: add needs write access on slot "${n.slot}".`);
+  if (n.template != null) errs.push(...checkRowNode(n.template, 'template', n, at, env, tk));
+  return errs;
+}
+
+// heatmap and sparkline: read slot `of`, optionally for the enclosing row (scope "parent"), the open flow or the open row.
+function checkDataScope(n, at, env, tk, os) {
+  if (n.scope == null) return [];
+  if (!DATA_SCOPES.includes(n.scope)) return [`${at}: scope must be one of ${DATA_SCOPES.join(', ')}.`];
+  if (n.scope === 'parent') {
+    const rs = enclosingRow(env, tk);
+    if (!rs) return [`${at}: scope "parent" needs an enclosing row: put the ${n.type} inside a collection template.`];
+    if (!Object.values(os.cols).some((c) => c.kind === 'ref' && c.to === rs.need.slot)) return [`${at}: scope "parent" needs a ref column in slot "${n.of}" that points to slot "${rs.need.slot}".`];
+    return [];
+  }
+  const e = tk.scopeError(n.of, n.scope, env);
+  return e ? [`${at}: ${e}`] : [];
+}
+
+function checkDataElement(n, at, env, tk) {
+  const errs = [];
+  const t = n.type;
+  const os = slotOf(tk, n.of);
+  if (!os) return [`${at}: ${t} "of" must name a slot of this interface (got "${n.of}").`];
+  const dateCol = (key, what) => {
+    const c = typeof key === 'string' ? os.cols[key] : null;
+    if (!c) errs.push(`${at}: ${what} "${key}" is not a column of slot "${n.of}".`);
+    else if (!['date', 'datetime'].includes(c.kind)) errs.push(`${at}: a ${t} needs a date or datetime column for ${what} (one per day), "${key}" is ${c.kind}.`);
+  };
+  errs.push(...tk.checkWhereRange({ where: n.where, range: n.range }, at, n.of));
+  errs.push(...checkDataScope(n, at, env, tk, os));
+  if (t === 'heatmap') {
+    dateCol(n.col, 'col');
+    if (n.weeks != null && !isInt(n.weeks, HEATMAP_WEEKS[0], HEATMAP_WEEKS[1])) errs.push(`${at}: weeks must be a whole number from ${HEATMAP_WEEKS[0]} to ${HEATMAP_WEEKS[1]}.`);
+    if (n.value != null) {
+      const v = n.value;
+      if (!isObj(v) || !HEATMAP_AGGS.includes(v.agg)) errs.push(`${at}: value must be {"agg": ${HEATMAP_AGGS.map((a) => `"${a}"`).join(' | ')}, "col": ...} (count needs no col).`);
+      else {
+        const extra = Object.keys(v).filter((k) => !['agg', 'col'].includes(k));
+        if (extra.length) errs.push(`${at}: value has no ${extra.map((k) => `"${k}"`).join(', ')} (it takes agg and col).`);
+        const vc = typeof v.col === 'string' ? os.cols[v.col] : null;
+        if (v.agg !== 'count') {
+          if (!vc) errs.push(`${at}: value ${v.agg} needs "col", a number column of slot "${n.of}".`);
+          else if (!numericKind(vc.kind)) errs.push(`${at}: value ${v.agg} needs a number or duration column, "${v.col}" is ${vc.kind}.`);
+        } else if (v.col != null && !vc) errs.push(`${at}: value col "${v.col}" is not a column of slot "${n.of}".`);
+      }
+    }
+    if (n.range != null) errs.push(`${at}: a heatmap shows its own weeks; remove range (use "weeks", or "where").`);
+    return errs;
+  }
+  // sparkline
+  dateCol(n.x, 'x');
+  const yc = n.y == null ? null : os.cols[n.y];
+  if (n.y != null) { if (!yc) errs.push(`${at}: y "${n.y}" is not a column of slot "${n.of}".`); else if (!numericKind(yc.kind)) errs.push(`${at}: y must be a number or duration column, "${n.y}" is ${yc.kind}.`); }
+  if (n.agg != null && !SPARK_AGGS.includes(n.agg)) errs.push(`${at}: agg must be one of ${SPARK_AGGS.join(', ')}.`);
+  else if (n.agg != null && n.agg !== 'count' && n.y == null) errs.push(`${at}: agg "${n.agg}" needs "y", a number column of slot "${n.of}" (count needs none).`);
+  oneOf(errs, at, 'bucket', n.bucket, SPARK_BUCKETS_LIST);
+  return errs;
+}
+
+function checkDataNode(n, at, env, tk) {
+  return DATA_CONTAINER_TYPES.includes(n.type) ? checkDataContainer(n, at, env, tk) : checkDataElement(n, at, env, tk);
+}

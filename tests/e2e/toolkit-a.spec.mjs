@@ -36,7 +36,7 @@ async function checks(page, label, only = 'main button, main a[href], main input
 
 for (const scheme of ['light', 'dark']) {
   test(`My day and Budget draw cleanly (${scheme})`, async ({ browser }) => {
-    for (const sc of SHOW().filter((s) => s.id !== 'tk-journal')) {
+    for (const sc of SHOW().filter((s) => ['tk-myday', 'tk-budget'].includes(s.id))) {
       const { ctx, page, errors } = await open(browser, scheme, sc);
       await checks(page, `${sc.id} ${scheme}`);
       if (sc.id === 'tk-myday') {

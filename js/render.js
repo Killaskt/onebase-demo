@@ -5,9 +5,11 @@ import { timerView, elapsedSeconds } from './timers.js';
 import { parseExpr, evalExpr } from './expr.js';
 import { hasTagCond, parseTags, formatTags, tagsText, allTags } from './tags.js';
 import { tagsFieldHtml } from './tag-input.js';
+import { parseTime, fmtTime, parseWeekday, weekdayName, WEEKDAY_NAMES } from './times.js';
 import { resolveValue, trendValue } from './values.js';
 import { isAggValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
+import { matrixCell, axisCond } from './render-data.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -53,6 +55,8 @@ export function fmt(v, meta, opts = {}) {
   if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
   if (meta && meta.kind === 'tags') return tagsText(v) || '—'; // 0.14.0: the tags as plain "a, b" text
+  if (meta && meta.kind === 'time') return fmtTime(v) || '—'; // 0.15.0: HH:MM
+  if (meta && meta.kind === 'weekday') return weekdayName(v) || '—'; // 0.15.0: 1 to 7 as Mon to Sun
   if (meta && meta.kind === 'duration') { const d = fmtDuration(v); return d === '' ? String(v) : d; }
   if (meta && meta.kind === 'number' && meta.format === 'stars') return fmtStars(v, meta.max);
   if (meta && meta.kind === 'date') return fmtDate(v);
@@ -404,6 +408,17 @@ export function sliderRow(d, value, id) {
 function durationRow(d, value, req = '') {
   return `<label class="row field"><span class="field-label">${esc(d.label)}</span><input type="text" name="${esc(d.key)}" value="${esc(value)}" placeholder="${esc(d.placeholder || 'min or m:ss')}" autocomplete="off" autocapitalize="off" ${req}></label>`;
 }
+// A time of day (0.15.0): the phone's own time picker; the value is HH:MM.
+function timeRow(d, value, req = '') {
+  const v = value === '' || value == null ? '' : fmtTime(value);
+  return `<label class="row field"><span class="field-label">${esc(d.label)}</span><input type="time" name="${esc(d.key)}" value="${esc(v)}" ${req}></label>`;
+}
+// A weekday (0.15.0): one select, Monday first; the value is 1 to 7. `pre` (1 to 7) is selected when there is no value.
+function weekdayRow(d, value, req = '', pre = null) {
+  const cur = parseWeekday(value) ?? (value === '' || value == null ? pre : null);
+  const blank = d.optional || cur === null ? `<option value=""${cur === null ? ' selected' : ''}></option>` : '';
+  return `<label class="row field"><span class="field-label">${esc(d.label)}</span><select name="${esc(d.key)}" ${req}>${blank}${WEEKDAY_NAMES.map((n, i) => `<option value="${i + 1}"${cur === i + 1 ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
 // One field of the edit sheet, from editFields(). Uses the same controls as the forms.
 export function editFieldRow(f, value) {
   const id = `ef-${f.key}`;
@@ -413,6 +428,8 @@ export function editFieldRow(f, value) {
   if (f.kind === 'number' && f.control === 'rating') return ratingRow(d, value, id);
   if (f.kind === 'number' && f.control === 'slider') return sliderRow(d, value, id);
   if (f.kind === 'duration') return durationRow(d, value);
+  if (f.kind === 'time') return timeRow(d, value);
+  if (f.kind === 'weekday') return weekdayRow(d, value);
   if (f.kind === 'tags') return tagsFieldHtml({ key: f.key, label: f.label }, parseTags(value), f.used || [], id);
   if (f.kind === 'longtext') return longRow(d, value, id);
   let input;
@@ -502,6 +519,8 @@ function formBlock(b, ref, h, ctx) {
     }
     if (meta.kind === 'choice') return choiceRow(d, startVal(f), id);
     if (meta.kind === 'duration') return durationRow(d, startVal(f), req);
+    if (meta.kind === 'time') return timeRow(d, startVal(f), req);
+    if (meta.kind === 'weekday') return weekdayRow(d, startVal(f), req, ((new Date().getDay() + 6) % 7) + 1);
     if (meta.kind === 'tags') return tagsFieldHtml({ key: f.col, label: f.label || colLabel(meta), placeholder: f.placeholder }, [], usedTags(h, b.slot, f.col), id);
     if (meta.kind === 'longtext') return longRow(d, '', id, req);
     if (Array.isArray(f.options) && f.options.length) {
@@ -1212,6 +1231,15 @@ function tkEnv(h, ctx, rc, cache) {
     whenOk: (w) => whenOk(w, rc, h),
     child: (c, addr) => childHtml(c, addr, h, ctx, rc, cache),
     action: (n, addr) => sectionActionHtml(n, addr, rc, ctx),
+    ...rowHooks(h, ctx, rc, cache),
+  };
+}
+// 0.15.0: matrix cells, board cards and calendar entries are nodes drawn once per row of a slot. `row` draws one with that
+// row enclosing it; `prep` batches the calcs and nested collections its template holds, as a collection does.
+function rowHooks(h, ctx, rc, cache) {
+  return {
+    row: (c, addr, row) => childHtml(c, addr, h, ctx, [...rc, row], cache),
+    prep: (tpl, rows, slot) => { batchCalcs(tpl, rows, slot, h, ctx, cache); prefetch(tpl, rows, slot, h, ctx, cache); },
   };
 }
 const buttonAttrs = (b) => (b.action ? `data-act="flow-${esc(b.action)}" data-slot="${esc(b.slot)}"` : `data-act="go" data-to="${esc(b.to)}"`);
@@ -1634,6 +1662,7 @@ export function renderScreenParts(iface, screenId, opts = {}) {
     whenOk: () => true,
     child: (c, addr) => nested(c, addr, cache),
     action: (n, addr) => sectionActionHtml(n, addr, [], ctx),
+    ...rowHooks(h, ctx, [], cache),
   });
   function nested(c, addr, cache) {
     if (!c || typeof c !== 'object') return '';
@@ -1714,6 +1743,16 @@ export function typedValue(v, meta, f, label) {
   if (meta.kind === 'duration') {
     const n = parseDuration(v);
     if (n === null) throw new Error(`${label} must look like mm:ss, h:mm:ss or a number of minutes.`);
+    return n;
+  }
+  if (meta.kind === 'time') {
+    const t = parseTime(v);
+    if (t === null) throw new Error(`${label} must be a time like 09:30.`);
+    return t;
+  }
+  if (meta.kind === 'weekday') {
+    const n = parseWeekday(v);
+    if (n === null) throw new Error(`${label} must be a weekday (Monday to Sunday).`);
     return n;
   }
   if (meta.kind === 'choice') {
@@ -1819,6 +1858,8 @@ export function editFields(iface, slot, id) {
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
     else if (c.kind === 'duration') value = fmtDuration(raw);
     else if (c.kind === 'tags') value = tagsText(raw);
+    else if (c.kind === 'time') value = fmtTime(raw);
+    else if (c.kind === 'weekday') value = parseWeekday(raw) === null ? '' : String(parseWeekday(raw));
     // The first form field for this column on any screen decides how it is edited (options, control, min, max, step...).
     const ff = fieldSettings(iface.spec, slot, c.key);
     const d = fieldDesc(ff, c, true);
@@ -1849,6 +1890,68 @@ export function updateRow(iface, slot, id, formData) {
   }
   if (!sets.length) throw new Error('Nothing to change.');
   run(`UPDATE ${h.T(slot)} SET ${sets.join(', ')} WHERE rowid = ?`, [...vals, Number(id)]);
+  return { table: h.table(slot) };
+}
+
+// ---- 0.15.0: the data-shaped pieces write through these ----
+
+// A board with move: true: move one card to another option of its column (an UPDATE of that one column).
+export function moveBoardCard(iface, addr, rowId, option) {
+  const hit = nodeAt(iface.spec, addr);
+  const n = hit && hit.node;
+  if (!n || n.type !== 'board' || n.move !== true) throw new Error('That board can no longer move cards.');
+  const h = helpers(iface);
+  const b = writable(iface, n.slot);
+  const meta = h.meta(n.slot, n.col);
+  if (!meta || !Array.isArray(meta.options) || !meta.options.includes(option)) throw new Error('That column is no longer on the board.');
+  if (!validId(rowId)) throw new Error('That card no longer exists.');
+  const cur = query(`SELECT ${h.C(n.slot, n.col)} AS v FROM ${h.T(n.slot)} WHERE rowid = ?`, [Number(rowId)])[0];
+  if (!cur) throw new Error('That card no longer exists.');
+  if (cur.v === option) return { table: b.table, moved: false };
+  run(`UPDATE ${h.T(n.slot)} SET ${h.C(n.slot, n.col)} = ? WHERE rowid = ?`, [option, Number(rowId)]);
+  return { table: b.table, moved: true };
+}
+
+// A tap on a matrix cell with add: "toggle". An empty cell gets a row with just its x and y; a filled one returns the
+// ids of its rows for the app to delete (with the usual Undo). -> { op: 'added', table } | { op: 'remove', slot, ids, label }
+export function matrixTap(iface, addr, xi, yi, ctx = {}) {
+  const c = matrixCell(iface, addr, xi, yi, { iface, filters: ctx.filters || {}, now: ctx.now || null, screenId: ctx.screenId });
+  if (c.node.add !== 'toggle') throw new Error('That table does not toggle rows.');
+  const h = helpers(iface);
+  const b = writable(iface, c.slot);
+  const conds = [axisCond(h, c.slot, c.xa, c.xi), axisCond(h, c.slot, c.ya, c.yi)];
+  const ids = query(`SELECT rowid AS id FROM ${h.T(c.slot)} WHERE ${conds.map((x) => x.sql).join(' AND ')} ORDER BY rowid`, conds.flatMap((x) => x.params)).map((r) => Number(r.id));
+  if (ids.length) return { op: 'remove', slot: c.slot, ids, label: c.label };
+  const vals = new Map();
+  for (const [k, v] of Object.entries(c.fixed)) vals.set(k, typedValue(String(v), h.meta(c.slot, k), null, k));
+  insertRow(h, c.slot, vals, iface);
+  return { op: 'added', table: b.table, label: c.label };
+}
+
+// The fields of the "add" sheet a matrix cell or a calendar day opens: every column of the slot except the ones the tap fixed.
+export function addRowFields(iface, slot, fixed = {}) {
+  const h = helpers(iface);
+  const fields = h.need(slot).columns.filter((c) => c.kind !== 'ref' && !(c.key in fixed)).map((c) => {
+    const ff = fieldSettings(iface.spec, slot, c.key);
+    const d = fieldDesc(ff, c, true);
+    return { ...d, label: ff && ff.label ? ff.label : c.label || colLabel(c), value: c.kind === 'boolean' ? '0' : '', ...(c.kind === 'tags' ? { used: usedTags(h, slot, c.key) } : {}) };
+  });
+  return { slot, label: slotLabel(iface, slot), table: h.table(slot), fields };
+}
+// Save the add sheet: one INSERT. The fixed values and the typed ones go through the same checks as a form.
+export function addRowFromSheet(iface, slot, formData, fixed = {}) {
+  const h = helpers(iface);
+  writable(iface, slot);
+  const vals = new Map();
+  for (const c of h.need(slot).columns) {
+    if (c.kind === 'ref') continue;
+    const fixedHere = c.key in fixed;
+    const v = fixedHere ? String(fixed[c.key]) : String(formData.get(c.key) ?? '').trim();
+    if (c.kind === 'boolean') { vals.set(c.key, isTrue(v) ? 1 : 0); continue; }
+    if (v === '') continue;
+    vals.set(c.key, typedValue(v, c, fixedHere ? null : fieldSettings(iface.spec, slot, c.key), c.label || colLabel(c)));
+  }
+  insertRow(h, slot, vals, iface);
   return { table: h.table(slot) };
 }
 

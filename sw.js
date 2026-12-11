@@ -18,6 +18,8 @@ const FILES = [
   'js/toolkit.js',
   'js/values.js',
   'js/tags.js',
+  'js/tag-input.js',
+  'js/render-toolkit.js',
   'js/timers.js',
   'js/expr.js',
   'js/rows.js',

@@ -295,11 +295,32 @@ export const screenById = (spec, id) => screensOf(spec).find((s) => s.id === id)
 export function allBlocks(spec) {
   return screensOf(spec).flatMap((s) => (s.blocks || []).map((block, index) => ({ screen: s.id, index, ref: `${s.id}.${index}`, block })));
 }
+// A screen block by ref: "<screen>.<index>", or (0.14.0) "<screen>.<index>/<i>/<j>" for a node inside containers at screen
+// level (a form, filter, search or list in a stack, row, grid, section or scroller). Refs never enter a template.
 export function blockAt(spec, ref) {
-  const m = /^([A-Za-z_][A-Za-z0-9_]*)\.(\d+)$/.exec(String(ref));
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)\.(\d+)((?:\/\d+)*)$/.exec(String(ref));
   if (!m) return null;
   const s = screenById(spec, m[1]);
-  return (s && s.blocks && s.blocks[Number(m[2])]) || null;
+  let node = (s && s.blocks && s.blocks[Number(m[2])]) || null;
+  if (!m[3]) return node;
+  for (const seg of m[3].slice(1).split('/')) {
+    if (!node || typeof node !== 'object' || !isContainerType(node.type) || !Array.isArray(node.children)) return null;
+    node = node.children[Number(seg)] || null;
+  }
+  return node && typeof node === 'object' ? node : null;
+}
+// Every screen-level node of a screen with its ref, in drawing order: the top-level blocks and, through containers only,
+// everything inside them (never into a template). The ref is what blockAt reads and what data-* attributes carry.
+export function screenNodes(spec, screenId) {
+  const out = [];
+  const s = screenById(spec, screenId);
+  const go = (n, ref, depth) => {
+    if (!n || typeof n !== 'object' || Array.isArray(n) || depth > 16) return;
+    out.push({ ref, node: n });
+    if (isContainerType(n.type) && Array.isArray(n.children)) n.children.forEach((c, i) => go(c, `${ref}/${i}`, depth + 1));
+  };
+  ((s && s.blocks) || []).forEach((b, i) => go(b, `${s.id}.${i}`, 0));
+  return out;
 }
 
 // The bottom tab bar of a v2 spec: [{ screen, label, icon? }]. [] when there is none.

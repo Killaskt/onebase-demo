@@ -1,11 +1,13 @@
 // Turns a spec + bindings into HTML and parameterised SQL. Nothing in a spec is ever executed as code.
 import { query, run, qi, batch } from './db.js';
-import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS, ROW_CALCS, DAY_CALCS, refsTo, walkNodes, reorderTargets, moveIds, positionPairs, likePattern, formatShareDate, shareText as buildShareText } from './spec.js';
+import { screenById, homeScreenId, blockAt, screenNodes, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS, ROW_CALCS, DAY_CALCS, refsTo, walkNodes, reorderTargets, moveIds, positionPairs, likePattern, formatShareDate, shareText as buildShareText } from './spec.js';
 import { timerView, elapsedSeconds } from './timers.js';
 import { parseExpr, evalExpr } from './expr.js';
-import { hasTagCond, parseTags, formatTags, tagsText } from './tags.js';
+import { hasTagCond, parseTags, formatTags, tagsText, allTags } from './tags.js';
+import { tagsFieldHtml } from './tag-input.js';
 import { resolveValue, trendValue } from './values.js';
-import { isAggValue } from './toolkit.js';
+import { isAggValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
+import { toolkitHtml } from './render-toolkit.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -274,10 +276,10 @@ export function extraConds(b, h, ctx) {
   const now = ctx.now || currentNow();
   for (const w of b.where || []) out.push(whereCond(h, b.slot, w));
   if (b.range) { const c = rangeCond(h, b.slot, b.range.col, b.range.period, now); if (c) out.push(c); }
-  const screen = screenById(ctx.iface.spec, ctx.screenId);
-  ((screen && screen.blocks) || []).forEach((fb, i) => {
+  // Filters and searches of the screen, wherever they sit (top level or inside containers, 0.14.0), by ref.
+  screenNodes(ctx.iface.spec, ctx.screenId).forEach(({ ref: fref, node: fb }) => {
     if (fb && fb.type === 'search' && fb.slot === b.slot) {
-      const text = searchText(ctx, `${screen.id}.${i}`);
+      const text = searchText(ctx, fref);
       const cols = (fb.cols || []).filter((k) => h.meta(fb.slot, k));
       if (text && cols.length) {
         out.push({ sql: `(${cols.map((k) => `${h.C(fb.slot, k)} LIKE ? ESCAPE '\\'`).join(' OR ')})`, params: cols.map(() => likePattern(text)) });
@@ -288,7 +290,7 @@ export function extraConds(b, h, ctx) {
     if (!fb || fb.type !== 'filter' || fb.slot !== b.slot) return;
     const fm = h.meta(fb.slot, fb.col);
     if (!fm) return;
-    const ref = `${screen.id}.${i}`;
+    const ref = fref;
     if (DATE_KINDS.includes(fm.kind)) {
       const p = filterSel(fb, ref, ctx, true);
       if (p !== 'all') { const c = rangeCond(h, fb.slot, fb.col, p, now); if (c) out.push(c); }
@@ -411,6 +413,8 @@ export function editFieldRow(f, value) {
   if (f.kind === 'number' && f.control === 'rating') return ratingRow(d, value, id);
   if (f.kind === 'number' && f.control === 'slider') return sliderRow(d, value, id);
   if (f.kind === 'duration') return durationRow(d, value);
+  if (f.kind === 'tags') return tagsFieldHtml({ key: f.key, label: f.label }, parseTags(value), f.used || [], id);
+  if (f.kind === 'longtext') return longRow(d, value, id);
   let input;
   if (Array.isArray(f.options) && f.options.length) {
     const list = f.options.map(String);
@@ -425,8 +429,19 @@ export function editFieldRow(f, value) {
   return `<label class="row field"><span class="field-label">${esc(f.label)}</span>${input}</label>`;
 }
 
+// Tags already used in a column, most used first (the chip input's suggestions).
+function usedTags(h, slot, col) {
+  try {
+    return allTags(query(`SELECT ${h.C(slot, col)} AS v FROM ${h.T(slot)} WHERE ${h.C(slot, col)} IS NOT NULL AND ${h.C(slot, col)} <> ''`), 'v');
+  } catch { return []; }
+}
+// A long text field (0.14.0): the label above a multi-line box.
+export function longRow(d, value, id, req = '') {
+  return `<label class="row field long-field" for="${esc(id)}"><span class="field-label">${esc(d.label)}</span><textarea id="${esc(id)}" name="${esc(d.key)}" rows="4" ${d.placeholder ? `placeholder="${esc(d.placeholder)}" ` : ''}${req}>${esc(value)}</textarea></label>`;
+}
+
 function formBlock(b, ref, h, ctx) {
-  const dl = ref.replace(/\./g, '-');
+  const dl = ref.replace(/[./]/g, '-');
   if (b.scope) {
     const r = resolveScope(b, ctx);
     if (!r || !r.ok || r.id == null) {
@@ -487,6 +502,8 @@ function formBlock(b, ref, h, ctx) {
     }
     if (meta.kind === 'choice') return choiceRow(d, startVal(f), id);
     if (meta.kind === 'duration') return durationRow(d, startVal(f), req);
+    if (meta.kind === 'tags') return tagsFieldHtml({ key: f.col, label: f.label || colLabel(meta), placeholder: f.placeholder }, [], usedTags(h, b.slot, f.col), id);
+    if (meta.kind === 'longtext') return longRow(d, '', id, req);
     if (Array.isArray(f.options) && f.options.length) {
       input = `<select name="${name}">${f.options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
     } else if (meta.kind === 'date') {
@@ -701,6 +718,11 @@ export function shareListText(iface, ref, opts = {}) {
   return { text: buildShareText({ line, title: title || null }, rows, cell), title: title || (iface.spec.name || ''), count: rows.length };
 }
 
+// A list subtitle. Long text (0.14.0) is a one-line preview: line breaks become spaces and CSS clamps it to one line.
+const subtitleHtml = (text, meta) => (meta && meta.kind === 'longtext'
+  ? `<span class="item-sub clamp1">${esc(String(text).replace(/\s+/g, ' ').trim().slice(0, 200))}</span>`
+  : `<span class="item-sub">${esc(text)}</span>`);
+
 function listBlock(b, ref, h, iface, open, ctx) {
   const keys = [...new Set([b.cols.title, b.cols.subtitle, b.cols.value].filter(Boolean))];
   const { rows, extra } = listRows(b, h, ctx, keys);
@@ -709,7 +731,7 @@ function listBlock(b, ref, h, iface, open, ctx) {
   const chev = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="chev"><path d="M9 5l7 7-7 7"/></svg>';
   const inner = (r, n) => `${b.rule ? `<span class="rank">${n + 1}</span>` : ''}
       <span class="item-main"><span class="item-title">${esc(b.cols.title ? fmt(r[b.cols.title], m(b.cols.title)) : '')}</span>
-      ${b.cols.subtitle && r[b.cols.subtitle] != null && r[b.cols.subtitle] !== '' ? `<span class="item-sub">${esc(fmt(r[b.cols.subtitle], m(b.cols.subtitle)))}</span>` : ''}</span>
+      ${b.cols.subtitle && r[b.cols.subtitle] != null && r[b.cols.subtitle] !== '' ? subtitleHtml(fmt(r[b.cols.subtitle], m(b.cols.subtitle)), m(b.cols.subtitle)) : ''}</span>
       ${b.cols.value ? `<span class="item-value">${esc(fmt(r[b.cols.value], m(b.cols.value)))}</span>` : ''}`;
   const pencil = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/></svg>';
   const items = rows.map((r, n) => {
@@ -757,10 +779,13 @@ function filterBlock(b, ref, h, ctx) {
     return `<section class="block"><div class="seg" role="group" aria-label="${esc(`Time range: ${colLabel(meta)}`)}">${filterPeriods(b).map((p) => `<button class="seg-btn ${p === sel ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(p)}" aria-pressed="${p === sel}">${esc(periodLabel(p))}</button>`).join('')}</div></section>`;
   }
   const sel = filterSel(b, ref, ctx, false);
-  const vals = query(`SELECT DISTINCT ${h.C(b.slot, b.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, b.col)} IS NOT NULL AND ${h.C(b.slot, b.col)} <> '' ORDER BY 1 LIMIT 30`).map((r) => String(r.v));
+  // A tags column (0.14.0): one chip per tag used, most used first, not one per distinct cell.
+  const vals = meta.kind === 'tags'
+    ? allTags(query(`SELECT ${h.C(b.slot, b.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, b.col)} IS NOT NULL AND ${h.C(b.slot, b.col)} <> ''`), 'v').slice(0, 30)
+    : query(`SELECT DISTINCT ${h.C(b.slot, b.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, b.col)} IS NOT NULL AND ${h.C(b.slot, b.col)} <> '' ORDER BY 1 LIMIT 30`).map((r) => String(r.v));
   if (sel !== null && !vals.includes(sel)) vals.push(sel);
   const chip = (value, label, on) => `<button class="fchip ${on ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(value)}" aria-pressed="${on}">${esc(label)}</button>`;
-  return `<section class="block"><div class="fchips" data-chips="${esc(ref)}" role="group" aria-label="${esc(`Filter: ${colLabel(meta)}`)}">${chip('', 'All', sel === null)}${vals.map((v) => chip(v, v, v === sel)).join('')}</div></section>`;
+  return `<section class="block"><div class="fchips${meta.kind === 'tags' ? ' tk-tall' : ''}" data-chips="${esc(ref)}" role="group" aria-label="${esc(`Filter: ${colLabel(meta)}`)}">${chip('', 'All', sel === null)}${vals.map((v) => chip(v, v, v === sel)).join('')}</div></section>`;
 }
 
 // A search block: one text box. What is typed filters the lists, collections, stats and charts of the same slot on this
@@ -1117,9 +1142,10 @@ function stepperHtml(n, addr, h, rc) {
   const btn = (dir, off, svg) => `<button type="button" class="step" data-act="row-step" data-dir="${dir}" ${addrAttrs(addr, rc).replace('data-ctl="', `data-ctl="${dir > 0 ? '+' : '-'}`)} aria-label="${esc(label)} ${dir > 0 ? 'up' : 'down'} by ${esc(fmtVal(step))}" ${off ? 'disabled' : ''}>${svg}</button>`;
   return `<div class="stepper compact" role="group" aria-label="${esc(label)}">${btn(-1, lo, SVG_MINUS)}<span class="step-val mono">${cur === null ? '—' : esc(fmtVal(cur))}${n.label ? `<small class="step-unit">${esc(n.label)}</small>` : ''}</span>${btn(1, hi, SVG_PLUS)}</div>`;
 }
-function actionHtml(n, addr, rc, screenLevel = false, group = null) {
+// tight (0.14.0): a section's header action, drawn as a compact button instead of a full-width one.
+function actionHtml(n, addr, rc, screenLevel = false, group = null, tight = false) {
   const style = n.style || 'secondary';
-  const cls = screenLevel ? `btn ${style === 'primary' ? 'primary ' : ''}${style === 'link' ? 'link-btn ' : ''}wide` : `tact ${style}`;
+  const cls = screenLevel ? `btn ${style === 'primary' ? 'primary ' : ''}${style === 'link' ? 'link-btn ' : ''}${tight ? 'tk-act' : 'wide'}` : `tact ${style}`;
   const g = group ? ` data-group="${esc(group.value ?? '')}" data-group-null="${group.value === null || group.value === undefined ? 1 : 0}"` : '';
   return `<button type="button" class="${cls}" data-op="${esc(n.op)}" data-act="row-action" ${addrAttrs(addr, rc)}${g}>${esc(n.label)}</button>`;
 }
@@ -1139,7 +1165,8 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
   const kind = n.template.type;
   const title = n.title ? `<h3 class="block-title">${esc(n.title)}</h3>` : '';
   if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(extraConds(n, h, ctx).searching ? 'No matches.' : n.empty || 'Nothing here yet.')}</p></div>`;
-  const reo = canReorder(ctx.iface, n);
+  const layout = COLLECTION_LAYOUTS.includes(n.layout) ? n.layout : 'stack';
+  const reo = layout === 'stack' && canReorder(ctx.iface, n);
   const rowHtml = (r, i) => {
     const rcs = [...rc, { slot: n.slot, id: r.id, values: r.values }];
     const html = templateHtml(n.template, `${addr}/t`, h, ctx, rcs, cache);
@@ -1160,17 +1187,44 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
       groups[at.get(key)].rows.push(r);
     }
     const body = groups.map((g) => {
-      const inner = `<div class="tgroup-rows rows-${kind}">${g.rows.map(rowHtml).join('')}</div>`;
+      const inner = `<div class="tgroup-rows rows-${kind}">${layoutRows(g.rows.map(rowHtml).join(''), n, layout)}</div>`;
       if (n.groupTemplate) return templateHtml(n.groupTemplate, `${addr}/g`, h, { ...ctx, group: g }, rc, cache, inner);
       return `<section class="tgroup"><h4 class="tgroup-h cap">${esc(groupLabel(g))}</h4>${inner}</section>`;
     }).join('');
     return `<div class="coll coll-grouped ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}${body}</div>`;
   }
-  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}${reo ? ' reorder' : ''}" data-coll="${esc(addr)}"${reo ? ` data-reorder="${esc(addr)}"` : ''}>${title}${rows.map(rowHtml).join('')}</div>`;
+  return `<div class="coll ${nested ? 'nested' : ''} coll-${kind}${reo ? ' reorder' : ''}" data-coll="${esc(addr)}"${reo ? ` data-reorder="${esc(addr)}"` : ''}>${title}${layoutRows(rows.map(rowHtml).join(''), n, layout)}</div>`;
+}
+
+// collection.layout (0.14.0): rows side by side (row), in columns (grid, 2 to 4) or in one line that scrolls (scroller).
+// The default, stack, adds nothing, so today's markup is unchanged.
+function layoutRows(html, n, layout) {
+  if (layout === 'stack') return html;
+  const cols = Math.min(4, Math.max(2, Number(n.columns) || 2));
+  const inner = `<div class="tk-lay tk-lay-${layout}${layout === 'grid' ? ` tk-cols-${cols}` : ''}"${layout === 'scroller' ? ' tabindex="0" role="group" aria-label="Scrolls sideways"' : ''}>${html}</div>`;
+  return layout === 'grid' ? `<div class="tk-gridbox">${inner}</div>` : inner;
+}
+
+// Toolkit nodes (0.14.0) inside a template row or a standalone card: container children come back through childHtml.
+function tkEnv(h, ctx, rc, cache) {
+  return {
+    h, ctx, rc, cache,
+    whenOk: (w) => whenOk(w, rc, h),
+    child: (c, addr) => childHtml(c, addr, h, ctx, rc, cache),
+    action: (n, addr) => sectionActionHtml(n, addr, rc, ctx),
+  };
+}
+const buttonAttrs = (b) => (b.action ? `data-act="flow-${esc(b.action)}" data-slot="${esc(b.slot)}"` : `data-act="go" data-to="${esc(b.to)}"`);
+// A section's action: a button node (navigate, start or finish a flow) or an action node, drawn compact.
+function sectionActionHtml(n, addr, rc, ctx) {
+  if (n.type === 'button') return `<button type="button" class="btn ${(n.style || 'primary') === 'primary' ? 'primary ' : ''}tk-act" ${buttonAttrs(n)}>${esc(n.label)}</button>`;
+  if (n.type === 'action') return actionHtml(n, addr, rc, rc.length === 0, ctx.group || null, true);
+  return '';
 }
 
 function childHtml(c, addr, h, ctx, rc, cache) {
   if (!whenOk(c.when, rc, h)) return '';
+  if (isToolkitType(c.type)) return toolkitHtml(c, addr, tkEnv(h, ctx, rc, cache));
   if (c.type === 'toggle') return toggleHtml(c, addr, h, rc);
   if (c.type === 'stepper') return stepperHtml(c, addr, h, rc);
   if (c.type === 'action') return actionHtml(c, addr, rc, false, ctx.group || null);
@@ -1184,6 +1238,7 @@ function childHtml(c, addr, h, ctx, rc, cache) {
 // (only a groupTemplate has it); it sits between the head and the children.
 function templateHtml(t, addr, h, ctx, rc, cache, inner = '') {
   if (!whenOk(t.when, rc, h)) return '';
+  if (isToolkitType(t.type)) return toolkitHtml(t, addr, tkEnv(h, ctx, rc, cache)); // a collection's template may be any node (0.14.0)
   const txt = (v) => nodeText(v, h, rc, ctx, cache);
   const title = txt(t.title), sub = txt(t.subtitle), value = txt(t.value), badge = t.type === 'card' ? nodeText(t.badge, h, rc, ctx, cache, true) : '';
   const calcBadge = isCalcObj(t.badge); // a counted badge is a number, not the "settled" check mark
@@ -1536,50 +1591,103 @@ export function saveCalculator(iface, ref, raw) {
   return { table: h.table(b.save.slot) };
 }
 
+// One screen block (a leaf: not a toolkit container or element) as HTML. `ref` is its address on the screen:
+// "<screen>.<i>", or "<screen>.<i>/<j>" for a node inside containers (0.14.0).
+function leafBlockHtml(b, ref, h, ctx, iface, opts) {
+  if (b.type === 'form') return formBlock(b, ref, h, ctx);
+  if (b.type === 'stats') return statsBlock(b, h, ctx);
+  if (b.type === 'filter') return filterBlock(b, ref, h, ctx);
+  if (b.type === 'search') return searchBlock(b, ref, h, ctx);
+  if (b.type === 'calculator') return calculatorBlock(b, ref, ctx);
+  if (b.type === 'chart') return chartBlock(b, h, ctx);
+  if (b.type === 'list') return listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx);
+  if (b.type === 'button') return buttonBlock(b);
+  if (b.type === 'collection') return collectionBlock(b, ref, h, ctx);
+  if (b.type === 'card') return cardBlock(b, ref, h, ctx);
+  if (b.type === 'action') return actionBlock(b, ref);
+  if (b.type === 'timer') return timerBlock(b, ref, h, ctx);
+  if (b.type === 'progress') return progressBlock(b, h, ctx);
+  if (b.type === 'note') return `<section class="block"><p class="note-block">${esc(b.text)}</p></section>`;
+  return '';
+}
+const BLOCK_ERROR = `<section class="block"><div class="card pad"><p class="empty">This block can't reach its table. Check the bindings in the menu.</p></div></section>`;
+
 // The screen split in two: `main` scrolls; `dock` is the logging form of an open flow, which the
 // shell pins to the bottom of the screen (thumb reach). Empty when the screen has none.
+// 0.14.0: `hero` is the one node of a "hero" header (the shell draws it in the band); blocks inside containers are
+// addressed "<screen>.<i>/<j>" and come back in `blocks` under that ref like top-level ones.
 export function renderScreenParts(iface, screenId, opts = {}) {
   const h = helpers(iface);
   const screen = screenById(iface.spec, screenId) || screenById(iface.spec, homeScreenId(iface.spec));
-  const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null, calc: opts.calc || null };
+  const ctx = { iface, screenId: screen.id, row: opts.row ?? null, filters: opts.filters || {}, now: opts.now || null, calc: opts.calc || null, closed: opts.closed || null };
   const out = [];
   const blocks = {};
   let dock = '';
   let links = null;
   const flush = () => { if (links) { out.push(`<section class="block"><div class="card">${links.join('')}</div></section>`); links = null; } };
+  // opts.tag: each block comes back tagged with its ref, so a search can redraw just the blocks it filters.
+  const tag = (html, ref) => (opts.tag ? html.replace('<section class="block"', `<section class="block" data-bref="${esc(ref)}"`) : html);
+  const tkTop = (b, ref) => `<section class="block"${opts.tag ? ` data-bref="${esc(ref)}"` : ''}>${b}</section>`;
+  // The env for a toolkit node at screen level: no enclosing row; its children are screen nodes again.
+  const screenEnv = (cache) => ({
+    h, ctx, rc: [], cache,
+    whenOk: () => true,
+    child: (c, addr) => nested(c, addr, cache),
+    action: (n, addr) => sectionActionHtml(n, addr, [], ctx),
+  });
+  function nested(c, addr, cache) {
+    if (!c || typeof c !== 'object') return '';
+    try {
+      if (isToolkitType(c.type)) return toolkitHtml(c, addr, screenEnv(cache));
+      if (c.type === 'button' && c.style === 'link') return `<section class="block"><div class="card">${tag(buttonBlock(c), addr)}</div></section>`;
+      const html = tag(leafBlockHtml(c, addr, h, ctx, iface, opts), addr);
+      blocks[addr] = html;
+      return html;
+    } catch (e) {
+      console.error(e);
+      return BLOCK_ERROR;
+    }
+  }
+  if (opts.only) {
+    // Just these blocks (a search updates the blocks it filters in place), wherever they sit on the screen.
+    for (const { ref, node } of screenNodes(iface.spec, screen.id)) {
+      if (!opts.only.has(ref) || isToolkitType(node.type)) continue;
+      try {
+        const html = tag(leafBlockHtml(node, ref, h, ctx, iface, opts), ref);
+        blocks[ref] = html;
+        out.push(html);
+      } catch (e) { console.error(e); out.push(BLOCK_ERROR); }
+    }
+    return { main: out.join(''), dock, blocks, hero: '' };
+  }
   (screen.blocks || []).forEach((b, i) => {
     const ref = `${screen.id}.${i}`;
-    // opts.only: just these blocks (a search updates the blocks it filters in place); each comes back tagged with its ref.
-    if (opts.only && !opts.only.has(ref)) return;
     // opts.skip: blocks drawn elsewhere (an app with a look lifts its first primary button into the header).
     if (opts.skip && opts.skip.has(ref)) return;
-    const push = (html) => { const t = opts.tag ? html.replace('<section class="block"', `<section class="block" data-bref="${esc(ref)}"`) : html; blocks[ref] = t; out.push(t); };
+    const push = (html) => { const t = tag(html, ref); blocks[ref] = t; out.push(t); };
     try {
       if (b.type === 'button' && b.style === 'link') { (links ||= []).push(buttonBlock(b)); return; }
       flush();
-      if (b.type === 'form') {
+      if (isToolkitType(b.type)) {
+        const html = toolkitHtml(b, ref, screenEnv(new Map()));
+        if (html) { const t = tkTop(html, ref); blocks[ref] = t; out.push(t); }
+      } else if (b.type === 'form') {
         const html = formBlock(b, ref, h, ctx);
         if (!dock && b.scope === 'open' && html.includes('log-sheet')) dock = html; else push(html);
-      } else if (b.type === 'stats') push(statsBlock(b, h, ctx));
-      else if (b.type === 'filter') push(filterBlock(b, ref, h, ctx));
-      else if (b.type === 'search') push(searchBlock(b, ref, h, ctx));
-      else if (b.type === 'calculator') push(calculatorBlock(b, ref, ctx));
-      else if (b.type === 'chart') push(chartBlock(b, h, ctx));
-      else if (b.type === 'list') push(listBlock(b, ref, h, iface, opts.ruleOpen === ref, ctx));
-      else if (b.type === 'button') push(buttonBlock(b));
-      else if (b.type === 'collection') push(collectionBlock(b, ref, h, ctx));
-      else if (b.type === 'card') push(cardBlock(b, ref, h, ctx));
-      else if (b.type === 'action') push(actionBlock(b, ref));
-      else if (b.type === 'timer') push(timerBlock(b, ref, h, ctx));
-      else if (b.type === 'progress') push(progressBlock(b, h, ctx));
-      else if (b.type === 'note') push(`<section class="block"><p class="note-block">${esc(b.text)}</p></section>`);
+      } else {
+        const html = leafBlockHtml(b, ref, h, ctx, iface, opts);
+        if (html) push(html);
+      }
     } catch (e) {
       console.error(e);
-      out.push(`<section class="block"><div class="card pad"><p class="empty">This block can't reach its table. Check the bindings in the menu.</p></div></section>`);
+      out.push(BLOCK_ERROR);
     }
   });
   flush();
-  return { main: out.join(''), dock, blocks };
+  const heroNode = screen.header === 'hero' && screen.hero && typeof screen.hero === 'object' ? screen.hero : null;
+  let hero = '';
+  if (heroNode) { try { hero = toolkitHtml(heroNode, `${screen.id}.hero`, screenEnv(new Map())); } catch (e) { console.error(e); } }
+  return { main: out.join(''), dock, blocks, hero };
 }
 
 export function renderScreen(iface, screenId, opts = {}) {
@@ -1714,7 +1822,7 @@ export function editFields(iface, slot, id) {
     // The first form field for this column on any screen decides how it is edited (options, control, min, max, step...).
     const ff = fieldSettings(iface.spec, slot, c.key);
     const d = fieldDesc(ff, c, true);
-    return { ...d, label: ff && ff.label ? ff.label : c.label || colLabel(c), value };
+    return { ...d, label: ff && ff.label ? ff.label : c.label || colLabel(c), value, ...(c.kind === 'tags' ? { used: usedTags(h, slot, c.key) } : {}) };
   });
   return { slot, id: Number(id), table: h.table(slot), label: slotLabel(iface, slot), fields };
 }

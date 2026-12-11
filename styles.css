@@ -1180,6 +1180,192 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .look-sheet .look-body > .block + .block, .look-flat .look-body > .block + .block { margin-top: var(--look-gap); padding-top: var(--look-gap); border-top: 1px solid var(--line); }
 .look-sheet .look-body > .block:first-child, .look-flat .look-body > .block:first-child { margin-top: 4px; }
 
+/* ---------- Toolkit v2 (0.14.0): design tokens ----------
+   Specs name things (gap "md", role "title", tone "good"); these tokens are the only place the numbers live, so a later
+   design pass changes values here and no spec changes. Spacing scales with the app look's density (roomy x1.15, compact
+   x0.85). The tones map onto the palette every look and dark mode already redefine. New pieces use only these tokens and
+   the existing palette variables. (docs/toolkit-v2.md, "Design tokens first, visual tuning last".) */
+:root { --sp-scale: 1; }
+.look-roomy { --sp-scale: 1.15; }
+.look-compact { --sp-scale: 0.85; }
+/* The steps are declared where the scale is, so each look recomputes them from its own --sp-scale. */
+:root, .look-roomy, .look-compact {
+  --sp-none: 0px;
+  --sp-xs: calc(4px * var(--sp-scale));
+  --sp-sm: calc(8px * var(--sp-scale));
+  --sp-md: calc(12px * var(--sp-scale));
+  --sp-lg: calc(16px * var(--sp-scale));
+  --sp-xl: calc(24px * var(--sp-scale));
+}
+:root {
+  /* Type roles: weight, size / line height, family. 600 is the heaviest bundled weight in use (the 700 file is not cached). */
+  --t-display: 600 32px/1.1 var(--font);
+  --t-title: 600 20px/1.25 var(--font);
+  --t-body: 400 16px/1.45 var(--font);
+  --t-caption: 500 13px/1.35 var(--font);
+  --t-number: 600 28px/1.1 var(--font);
+  --t-number-lg: 600 38px/1.05 var(--font);
+  --t-number-xl: 600 56px/1 var(--font);
+  /* Sizes of the new elements, and the smallest touch target. */
+  --tk-tap: 44px;
+  --tk-edge: 20px; /* the scroller's side gutter (.scroll), for a band that bleeds to the screen edge */
+  --tk-icon-sm: 20px; --tk-icon-md: 28px; --tk-icon-lg: 40px;
+  --tk-ring-sm: 56px; --tk-ring-md: 84px; --tk-ring-lg: 120px;
+  --tk-min-cell: 8rem;
+}
+
+/* Containers. Every new node has .tk; containers also .tk-c (a column of flex items), elements .tk-e. */
+.tk { min-width: 0; }
+.tk-c { display: flex; flex-direction: column; gap: var(--sp-md); }
+.tk .block, .tk .block:first-child, .tk-cell .block, .tk-cell .block:first-child { margin-top: 0; }
+.tk-gap-none { gap: var(--sp-none); } .tk-gap-xs { gap: var(--sp-xs); } .tk-gap-sm { gap: var(--sp-sm); }
+.tk-gap-md { gap: var(--sp-md); } .tk-gap-lg { gap: var(--sp-lg); } .tk-gap-xl { gap: var(--sp-xl); }
+.tk-c.tk-align-start { align-items: flex-start; } .tk-c.tk-align-center { align-items: center; }
+.tk-c.tk-align-end { align-items: flex-end; }
+.tk-e.tk-align-start { align-items: flex-start; text-align: left; } .tk-e.tk-align-center { align-items: center; text-align: center; }
+.tk-e.tk-align-end { align-items: flex-end; text-align: right; }
+
+/* Surfaces and padding (a surface pads md unless pad says otherwise). */
+.tk-surface-card { background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-lg); padding: var(--sp-md); }
+.tk-surface-sunk { background: var(--sunk); border-radius: var(--r-lg); padding: var(--sp-md); }
+.tk-surface-accent { background: var(--accent); color: var(--look-on-accent, var(--on-ink)); border-radius: var(--r-lg); padding: var(--sp-md); }
+.tk-surface-accent .tk-number-label, .tk-surface-accent .tk-number-unit, .tk-surface-accent .tk-role-caption { color: inherit; opacity: 0.8; }
+.tk-surface-accent .tk-trend { color: inherit; }
+.tk-pad-none { padding: var(--sp-none); } .tk-pad-xs { padding: var(--sp-xs); } .tk-pad-sm { padding: var(--sp-sm); }
+.tk-pad-md { padding: var(--sp-md); } .tk-pad-lg { padding: var(--sp-lg); } .tk-pad-xl { padding: var(--sp-xl); }
+
+/* Row: side by side. A child's width is fit (its own size) or 1 to 4 shares of what is left. */
+.tk-row { flex-direction: row; }
+.tk-row > * { flex: 1 1 0; min-width: 0; }
+.tk-row > .tk-w-fit { flex: 0 0 auto; } .tk-row > .tk-w-2 { flex-grow: 2; } .tk-row > .tk-w-3 { flex-grow: 3; } .tk-row > .tk-w-4 { flex-grow: 4; }
+.tk-row.tk-wrap { flex-wrap: wrap; }
+.tk-row.tk-wrap > * { flex: 1 1 var(--tk-min-cell); }
+.tk-j-start { justify-content: flex-start; } .tk-j-center { justify-content: center; }
+.tk-j-end { justify-content: flex-end; } .tk-j-between { justify-content: space-between; }
+.tk-cell { display: flex; flex-direction: column; min-width: 0; }
+.tk-cell > * { flex: 1 1 auto; }
+@media (max-width: 279px) { .tk-row { flex-wrap: wrap; } .tk-row > * { flex-basis: 100%; } }
+
+/* Grid: tiles. The box is what the narrow-screen rule measures; under about 360 px a 3 or 4 column grid draws 2. */
+.tk-gridbox { container-type: inline-size; min-width: 0; }
+.tk-grid, .tk-lay-grid { display: grid; grid-template-columns: repeat(var(--tk-cols, 2), minmax(0, 1fr)); gap: var(--sp-md); }
+.tk-cols-2 { --tk-cols: 2; } .tk-cols-3 { --tk-cols: 3; } .tk-cols-4 { --tk-cols: 4; }
+.tk-span-2 { grid-column: span 2; } .tk-span-3 { grid-column: span 3; } .tk-span-4 { grid-column: span 4; }
+@container (max-width: 359px) {
+  .tk-cols-3, .tk-cols-4 { --tk-cols: 2; }
+  .tk-span-3, .tk-span-4 { grid-column: span 2; }
+}
+.tk-aspect-square > * { aspect-ratio: 1; } .tk-aspect-wide > * { aspect-ratio: 2; } .tk-aspect-tall > * { aspect-ratio: 3 / 4; }
+
+/* Scroller: one line that scrolls sideways inside itself, snapping to items; the page never scrolls sideways. */
+.tk-scroller, .tk-lay-scroller { display: flex; flex-direction: row; gap: var(--sp-md); overflow-x: auto; max-width: 100%; scroll-snap-type: x proximity; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: var(--sp-xs); }
+.tk-scroller::-webkit-scrollbar, .tk-lay-scroller::-webkit-scrollbar { display: none; }
+.tk-scroller > *, .tk-lay-scroller > * { flex: 0 0 auto; max-width: 85%; scroll-snap-align: start; }
+.tk-scroller:focus-visible, .tk-lay-scroller:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: var(--r-md); }
+/* collection.layout row: rows side by side, wrapping when they no longer fit. */
+.tk-lay-row { display: flex; flex-wrap: wrap; gap: var(--sp-md); }
+.tk-lay-row > * { flex: 1 1 var(--tk-min-cell); min-width: 0; }
+.tk-empty { margin: 0; }
+
+/* Section: a title, an optional subtitle and action, and its children. Collapsible sections use <details>. */
+.tk-section { display: flex; flex-direction: column; gap: var(--sp-sm); }
+.tk-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md); }
+.tk-section-titles { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.tk-section-title { font: var(--t-title); overflow-wrap: anywhere; }
+.tk-section-sub { font: var(--t-caption); color: var(--ink-2); }
+.tk-section-act { flex: none; display: flex; }
+.tk-act { min-height: var(--tk-tap); padding: 0 var(--sp-lg); font: var(--t-body); font-weight: 600; width: auto; flex: none; }
+.tk-collapsible > summary { list-style: none; cursor: pointer; min-height: var(--tk-tap); }
+.tk-collapsible > summary::-webkit-details-marker { display: none; }
+.tk-collapsible > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: var(--r-md); }
+.tk-chev { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--tk-tap); height: var(--tk-tap); color: var(--ink-2); font: var(--t-title); }
+.tk-chev::before { content: "›"; display: inline-block; transform: rotate(90deg); transition: transform var(--d-ui) var(--ease-out); }
+.tk-collapsible[open] > summary .tk-chev::before { transform: rotate(-90deg); }
+.tk-section-body { display: flex; flex-direction: column; gap: var(--sp-md); }
+.tk-section-act + .tk-section-body, .tk-collapsible > .tk-section-act { margin-top: var(--sp-xs); }
+
+/* A node with `open`: the whole node is one tap target. */
+.tk-open { display: block; width: 100%; min-height: var(--tk-tap); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: var(--r-md); }
+.tk-open:active { opacity: 0.7; }
+.tk-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Elements. */
+.tk-text { margin: 0; overflow-wrap: anywhere; }
+.tk-text p { margin: 0; }
+.tk-text p + p { margin-top: var(--sp-sm); }
+.tk-role-display { font: var(--t-display); letter-spacing: -0.02em; }
+.tk-role-title { font: var(--t-title); letter-spacing: -0.01em; }
+.tk-role-body { font: var(--t-body); }
+.tk-role-caption { font: var(--t-caption); color: var(--ink-2); }
+.tk-number { display: flex; flex-direction: column; gap: var(--sp-xs); }
+.tk-number-label { font: var(--t-caption); color: var(--tk-label, var(--ink-2)); overflow-wrap: anywhere; }
+.tk-number-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-xs); }
+.tk-number-value { font: var(--t-number); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tk-size-lg .tk-number-value { font: var(--t-number-lg); } .tk-size-xl .tk-number-value { font: var(--t-number-xl); letter-spacing: -0.03em; }
+.tk-number-unit { font: var(--t-caption); color: var(--tk-label, var(--ink-2)); }
+.tk-trend { display: inline-flex; align-items: center; gap: var(--sp-xs); font: var(--t-caption); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tk-trend-good { color: var(--ok); } .tk-trend-bad { color: var(--danger); } .tk-trend-muted { color: var(--ink-2); }
+.tk-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-xs); }
+.tk-badge { display: inline-flex; align-items: center; padding: var(--sp-xs) var(--sp-sm); border-radius: var(--r-pill); font: var(--t-caption); font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--tk-tone, var(--ink-2)); background: color-mix(in srgb, var(--tk-tone, var(--ink-2)) 12%, var(--surface)); }
+.tk-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 1; font-size: var(--tk-icon-md); }
+.tk-icon-sm { font-size: var(--tk-icon-sm); } .tk-icon-lg { font-size: var(--tk-icon-lg); }
+.tk-divider { border: 0; height: 1px; margin: 0; background: var(--line); }
+.tk-spacer-sm { height: var(--sp-sm); } .tk-spacer-md { height: var(--sp-lg); } .tk-spacer-lg { height: var(--sp-xl); }
+/* Ring: value against a goal. Over the goal the ring is full and takes the warn tone. */
+.tk-ring { display: flex; flex-direction: column; align-items: center; gap: var(--sp-xs); text-align: center; --tk-ring-size: var(--tk-ring-md); }
+.tk-ring-sm { --tk-ring-size: var(--tk-ring-sm); } .tk-ring-lg { --tk-ring-size: var(--tk-ring-lg); }
+.tk-ring-dial { position: relative; display: grid; place-items: center; width: var(--tk-ring-size); aspect-ratio: 1; max-width: 100%; }
+.tk-ring-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tk-ring-track { stroke: var(--line); }
+.tk-ring-arc { stroke: var(--tk-tone, var(--accent)); transition: stroke-dasharray var(--d-sheet) var(--ease-out); }
+.tk-ring-center { position: relative; display: flex; flex-direction: column; align-items: center; max-width: 70%; line-height: 1.1; }
+.tk-ring-value { font: var(--t-caption); font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tk-ring-md .tk-ring-value { font: var(--t-title); } .tk-ring-lg .tk-ring-value { font: var(--t-number); }
+.tk-ring-long .tk-ring-value { font: var(--t-caption); font-weight: 600; }
+.tk-ring-unit { font: var(--t-caption); color: var(--ink-2); }
+.tk-ring-sm .tk-ring-unit { display: none; }
+.tk-ring-label { font: var(--t-caption); color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* Tones: text and the --tk-tone colour (ring arc, badges) follow the palette, so every look and dark mode follow. */
+.tk-tone-muted { --tk-tone: var(--ink-2); color: var(--ink-2); }
+.tk-tone-accent { --tk-tone: var(--accent); color: var(--accent); }
+.tk-tone-good { --tk-tone: var(--ok); color: var(--ok); }
+.tk-tone-warn { --tk-tone: var(--signal-ink); color: var(--signal-ink); }
+.tk-tone-bad { --tk-tone: var(--danger); color: var(--danger); }
+.tk-surface-card[class*="tk-tone-"], .tk-surface-sunk[class*="tk-tone-"] { background: color-mix(in srgb, var(--tk-tone) 10%, var(--surface)); }
+.tk-ring-over { --tk-tone: var(--signal-ink); }
+
+/* Screen headers (screen.header): compact (a plain title row), hero (the band with one big node), none (a dashboard). */
+.tk-head-gap { height: calc(env(safe-area-inset-top, 0px) + var(--sp-lg)); }
+.tk-head-compact { padding-top: env(safe-area-inset-top, 0px); margin-bottom: var(--sp-md); }
+.tk-head-title { margin: var(--sp-sm) 0 0; font: var(--t-title); letter-spacing: -0.01em; }
+.tk-hero-head { gap: var(--sp-xs); --tk-label: var(--look-head-sub, var(--ink-2)); }
+.tk-hero-head:not(.look-head) { margin: calc(-1 * var(--sp-xs)) calc(-1 * var(--tk-edge)) var(--sp-md); padding: calc(env(safe-area-inset-top, 0px) + var(--sp-lg)) var(--tk-edge) var(--sp-xl); background: var(--sunk); border-radius: 0 0 var(--r-xl) var(--r-xl); }
+.tk-hero { margin-top: var(--sp-md); align-self: stretch; }
+.tk-hero .tk-trend, .tk-hero .tk-number-unit { color: inherit; }
+.tk-hero .tk-role-caption { color: var(--tk-label); }
+
+/* Long text and tags in forms. */
+.long-field { flex-wrap: wrap; align-items: flex-start; }
+.long-field .field-label { width: 100%; }
+.long-field textarea { flex: 1 1 100%; width: 100%; min-height: 7em; padding: var(--sp-sm) var(--sp-md); border: 0; border-radius: var(--r-md); background: var(--sunk); outline: none; font: var(--t-body); resize: vertical; }
+.long-field textarea:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); }
+.tagsin { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-xs); min-width: 0; }
+.tagsin-chips { display: contents; }
+.tags-field .tagsin-input { flex: 1 1 8rem; min-width: 6rem; min-height: var(--tk-tap); padding: 0 var(--sp-xs); text-align: left; border: 0; background: none; outline: none; font: var(--t-body); }
+.tags-field .tagsin-input:focus-visible { box-shadow: inset 0 -2px 0 var(--ink); }
+.tagsin-sugg { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--sp-xs); }
+.tagsin-sugg[hidden] { display: none; }
+.tchip { display: inline-flex; align-items: center; gap: var(--sp-xs); min-height: var(--tk-tap); padding: 0 var(--sp-md); border-radius: var(--r-pill); background: var(--sunk); color: var(--ink); font: var(--t-caption); font-size: inherit; font-weight: 500; max-width: 100%; }
+.tchip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tchip svg { flex: none; color: var(--ink-2); }
+.tchip.sugg { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink-2); }
+.tchip:focus-visible, .tags-field button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.fchips.tk-tall .fchip { min-height: var(--tk-tap); display: inline-flex; align-items: center; }
+/* A list subtitle of long text is one line. */
+.item-sub.clamp1 { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-tags { margin-top: var(--sp-xs); }
+
 /* ---- App look sheet (S2 M4) ---- */
 .scrim.clear { background: transparent; }
 .sheet.look-panel { max-height: 60%; overflow: hidden; gap: 10px; }

@@ -4,6 +4,7 @@
 import { query, run, batch, qi, validIdent, userTables, columns, rowCount, kindOf } from './db.js';
 import { editGuard, periodStart, dayKey, lockedColumn } from './base.js';
 import { installedInterfaces } from './rows.js';
+import { tagsText, allTags } from './tags.js';
 
 const day10 = (col) => `substr(CAST(${qi(col)} AS TEXT), 1, 10)`;
 const DATEISH = (c) => kindOf(c.type) === 'date' || kindOf(c.type) === 'datetime';
@@ -108,6 +109,26 @@ export function linkColumns(table, interfaces = installedInterfaces()) {
   return out;
 }
 
+// The columns of a table that apps bind as tags (0.14.0). Their cells are JSON arrays of labels ('["work","health"]'); the
+// table view shows them as chips, search matches a tag, the edit sheet uses the chip input and Export CSV writes "a, b".
+export function tagColumns(table, interfaces = installedInterfaces()) {
+  const out = new Set();
+  for (const i of interfaces) {
+    for (const n of (i.spec && Array.isArray(i.spec.needs) ? i.spec.needs : [])) {
+      const b = i.bindings && i.bindings[n.slot];
+      if (!b || b.table !== table) continue;
+      for (const c of n.columns || []) if (c && c.kind === 'tags' && b.columns && validIdent(b.columns[c.key])) out.add(b.columns[c.key]);
+    }
+  }
+  return out;
+}
+
+// Every tag used in a tags column, most used first (the chip input's suggestions).
+export function tagValues(table, col) {
+  if (!validIdent(table) || !validIdent(col)) return [];
+  return allTags(query(`SELECT ${qi(col)} AS v FROM ${qi(table)} WHERE ${qi(col)} IS NOT NULL AND ${qi(col)} <> ''`), 'v');
+}
+
 // The entries that point to one entry: [{ table, count }].
 export function linksTo(table, id, interfaces = installedInterfaces()) {
   const out = [];
@@ -131,9 +152,15 @@ function whereFor(table, info, state, now) {
   if (q) {
     const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     const cols = info.filter((c) => validIdent(c.name));
+    const tags = tagColumns(table);
     if (cols.length) {
-      conds.push(`(${cols.map((c) => `CAST(${qi(c.name)} AS TEXT) LIKE ? ESCAPE '\\'`).join(' OR ')})`);
-      for (let k = 0; k < cols.length; k++) params.push(like);
+      // A tags column matches a tag's text, not the brackets and quotes of its stored form.
+      const lk = (c) => `CAST(${qi(c.name)} AS TEXT) LIKE ? ESCAPE '\\'`;
+      const one = (c) => (tags.has(c.name)
+        ? `(CASE WHEN json_valid(${qi(c.name)}) THEN (CASE WHEN json_type(${qi(c.name)}) = 'array' THEN EXISTS (SELECT 1 FROM json_each(${qi(c.name)}) WHERE CAST(value AS TEXT) LIKE ? ESCAPE '\\') ELSE ${lk(c)} END) ELSE ${lk(c)} END)`
+        : lk(c));
+      conds.push(`(${cols.map(one).join(' OR ')})`);
+      for (const c of cols) { params.push(like); if (tags.has(c.name)) params.push(like, like); }
     }
   }
   const col = addedColumn(info);
@@ -180,7 +207,8 @@ export function tableCsvRows(table, state = {}, { now = new Date() } = {}) {
   const info = tableInfo(table).filter((c) => validIdent(c.name));
   const w = whereFor(table, info, state, now);
   const rows = query(`SELECT * FROM ${qi(table)}${w.sql}${orderFor(info, state.sort)}`, w.params);
-  return { header: info.map((c) => c.name), rows: rows.map((r) => info.map((c) => r[c.name])) };
+  const tags = tagColumns(table);
+  return { header: info.map((c) => c.name), rows: rows.map((r) => info.map((c) => (tags.has(c.name) ? tagsText(r[c.name]) : r[c.name]))) };
 }
 
 // Summary tiles over what is shown: entries, and for the first number column its average and highest.
@@ -214,8 +242,9 @@ export function fieldStats(table, interfaces = installedInterfaces()) {
   const info = tableInfo(table);
   const total = rowCount(table);
   const parents = linkColumns(table, interfaces);
+  const tags = tagColumns(table, interfaces);
   return info.filter((c) => validIdent(c.name)).map((c) => ({
-    name: c.name, kind: c.kind, locked: lockedColumn(c), total,
+    name: c.name, kind: tags.has(c.name) ? 'tags' : c.kind, locked: lockedColumn(c), total,
     filled: Number(query(`SELECT COUNT(*) AS n FROM ${qi(table)} WHERE ${qi(c.name)} IS NOT NULL AND CAST(${qi(c.name)} AS TEXT) <> ''`)[0].n),
     links: parents.get(c.name) || null,
   }));

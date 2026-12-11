@@ -11,7 +11,9 @@ import {
   tableLabel, usageLine, activityGrid, activityLine, backupAge, needsBackupNudge, nudgeText, hasRealData, freeUsage, refill,
   ownCost, maskKey, findLookalikes, lookalikeText, lockedColumn, linkWarning, lastAddedText, PERIODS, readableWhen, dateInputType,
 } from './base.js';
-import { tableStats, activityValues, tableRows, tableSummary, sortOptions, distinctValues, fieldStats, addedColumn, linkColumns, getEntry, tableInfo } from './base-data.js';
+import { tableStats, activityValues, tableRows, tableSummary, sortOptions, distinctValues, fieldStats, addedColumn, linkColumns, getEntry, tableInfo, tagColumns, tagValues } from './base-data.js';
+import { parseTags } from './tags.js';
+import { tagsFieldHtml } from './tag-input.js';
 
 // Where the last backup time is kept (this phone only, like the key; a backup file never holds it).
 export const BACKUP_KEY = 'onebase.lastBackup';
@@ -219,8 +221,8 @@ export function exploreScreen({ now = new Date(), icons = new Map() } = {}) {
 // ---------- one table ----------
 
 // The label, sub line and value of one entry in the list, from its columns.
-function entryParts(row, info, links, addedCol) {
-  const data = info.filter((c) => !lockedColumn(c) && !links.has(c.name));
+function entryParts(row, info, links, addedCol, tagCols = new Set()) {
+  const data = info.filter((c) => !lockedColumn(c) && !links.has(c.name) && !tagCols.has(c.name));
   const text = data.find((c) => c.kind === 'text' && row[c.name] != null && row[c.name] !== '');
   const numCol = data.find((c) => c.kind === 'number');
   const title = text ? String(row[text.name]) : `Entry ${row.__rid}`;
@@ -228,12 +230,14 @@ function entryParts(row, info, links, addedCol) {
   if (addedCol && row[addedCol] != null) sub.push(readableWhen(row[addedCol]));
   for (const c of info) {
     if (sub.length >= 3) break;
-    if (lockedColumn(c) || c.name === addedCol || (text && c.name === text.name) || (numCol && c.name === numCol.name)) continue;
+    if (lockedColumn(c) || tagCols.has(c.name) || c.name === addedCol || (text && c.name === text.name) || (numCol && c.name === numCol.name)) continue;
     const v = row[c.name];
     if (v == null || v === '') continue;
     sub.push(`${c.name.replace(/_/g, ' ')} ${readableWhen(v)}`);
   }
-  return { title, sub: sub.join(' · '), value: numCol && row[numCol.name] != null ? String(row[numCol.name]) : '' };
+  // Tags (0.14.0) show as chips under the entry, not as their stored JSON.
+  const tags = [...tagCols].flatMap((c) => parseTags(row[c]));
+  return { title, sub: sub.join(' · '), value: numCol && row[numCol.name] != null ? String(row[numCol.name]) : '', tags };
 }
 
 // v: { id: table, tab: 'entries'|'fields', q, sort, period, filter: { col, value } }.
@@ -253,6 +257,7 @@ function entriesPanel(v, now) {
   const table = v.id;
   const info = tableInfo(table);
   const links = linkColumns(table);
+  const tagCols = tagColumns(table);
   const added = addedColumn(info);
   const state = { q: v.q, sort: v.sort, period: v.period, filter: v.filter };
   const r = tableRows(table, state, { now });
@@ -262,7 +267,7 @@ function entriesPanel(v, now) {
   // A field filter for the first text column with a handful of values.
   let field = '';
   for (const c of info) {
-    if (lockedColumn(c) || c.kind !== 'text' || links.has(c.name)) continue;
+    if (lockedColumn(c) || c.kind !== 'text' || links.has(c.name) || tagCols.has(c.name)) continue;
     const vals = distinctValues(table, c.name);
     if (!vals || vals.length < 2) continue;
     const cur = v.filter && v.filter.col === c.name ? String(v.filter.value) : '\u0000all';
@@ -273,8 +278,8 @@ function entriesPanel(v, now) {
   const sorts = sortOptions(info, links);
   const sort = `<label class="chip-select"><span class="sr-only">Sort</span><select data-change="tv-sort">${sorts.map((o) => opt(o.id, o.label, v.sort || 'newest')).join('')}</select></label>`;
   const list = r.rows.map((row) => {
-    const p = entryParts(row, info, links, added);
-    return `<button class="row item tap entry-row" type="button" data-act="entry-open" data-rid="${esc(String(row.__rid))}"><span class="item-main"><span class="item-title">${esc(p.title)}</span>${p.sub ? `<span class="item-sub">${esc(p.sub)}</span>` : ''}</span>${p.value ? `<span class="item-value">${esc(p.value)}</span>` : ''}</button>`;
+    const p = entryParts(row, info, links, added, tagCols);
+    return `<button class="row item tap entry-row" type="button" data-act="entry-open" data-rid="${esc(String(row.__rid))}"><span class="item-main"><span class="item-title">${esc(p.title)}</span>${p.sub ? `<span class="item-sub">${esc(p.sub)}</span>` : ''}${p.tags.length ? `<span class="tk-badges tv-tags">${p.tags.map((t) => `<span class="tk-badge">${esc(t)}</span>`).join('')}</span>` : ''}</span>${p.value ? `<span class="item-value">${esc(p.value)}</span>` : ''}</button>`;
   }).join('');
   const shown = r.rows.length < r.matching ? `${fmtCount(r.rows.length)} of ${fmtCount(r.matching)} shown` : `${fmtCount(r.matching)} shown`;
   const sortLabel = (sorts.find((o) => o.id === (v.sort || 'newest')) || sorts[0]).label;
@@ -286,7 +291,7 @@ function entriesPanel(v, now) {
     <div class="sheet-actions tv-actions"><button class="btn" type="button" data-act="table-csv">${I.download}Export CSV</button><button class="btn primary" type="button" data-act="table-ask">${I.agent}Ask about this</button></div>`;
 }
 
-const KIND_WORD = { number: 'Number', text: 'Text', date: 'Date', datetime: 'Date and time', boolean: 'Yes or no' };
+const KIND_WORD = { number: 'Number', text: 'Text', date: 'Date', datetime: 'Date and time', boolean: 'Yes or no', tags: 'Tags' };
 function fieldsPanel(table) {
   const rows = fieldStats(table).map((f) => `<div class="row item"><span class="item-main"><span class="item-title">${esc(f.name.replace(/_/g, ' '))}</span>
       <span class="item-sub">${f.locked ? 'Entry number · set by OneBase, can\'t be changed' : `${esc(f.links ? `Links to ${tableLabel(f.links)}` : KIND_WORD[f.kind] || 'Text')} · filled in ${esc(fmtCount(f.filled))} of ${esc(fmtCount(f.total))}`}</span></span></div>`).join('');
@@ -309,9 +314,17 @@ export function entrySheet(s) {
   }
   const info = tableInfo(s.table);
   const links = linkColumns(s.table);
+  const tagCols = tagColumns(s.table);
   const field = (c) => {
     const id = `ef-${c.name}`;
     const name = c.name.replace(/_/g, ' ');
+    if (tagCols.has(c.name) && !lockedColumn(c)) {
+      // Tags edit as chips (0.14.0). The hidden value is the JSON the column stores; data-orig lets Save skip it when untouched.
+      const stored = row[c.name] == null ? '' : String(row[c.name]);
+      const cur = s.values && c.name in s.values ? s.values[c.name] : stored;
+      const used = tagValues(s.table, c.name);
+      return tagsFieldHtml({ key: c.name, label: name }, parseTags(cur), used, id).replace('data-tags-value>', `data-tags-value data-orig="${esc(stored)}">`);
+    }
     if (lockedColumn(c)) return `<div class="row field ro"><span class="field-label">${esc(name)}</span><span class="ro-val"><b>${esc(String(row[c.name] ?? row.__rid))}</b> · can't be changed</span></div>`;
     const stored = row[c.name] == null ? '' : String(row[c.name]);
     const v = s.values && c.name in s.values ? s.values[c.name] : stored;

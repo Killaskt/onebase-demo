@@ -282,6 +282,8 @@ Enforcement is checked before each request, so one request can overshoot the cap
 
 ## Temporary tester refill (remove before launch)
 
+Live since 2026-12-11: migration applied, `ai` function v10 deployed (checked: non-tester refill returns 403 `not_allowed`).
+
 A TEMPORARY button so the owner can reset their own device's monthly free-AI usage while testing (0.17.2). Every piece is marked
 `TEMPORARY (remove before launch)` in the code. Remove all of it before public launch:
 

@@ -136,6 +136,20 @@ None yet.
 - Model use per `/token-saving`: stage 1 of PR A on Opus (validator and value grammar); later stages on Sonnet unless
   core logic needs Opus.
 
+### 2026-12-11: PR A stage 1 done (Opus subagent), reviewed and accepted by the lead
+
+- Commits on `claude/toolkit-pr-a`: `317657c` (golden HTML fixture from the unchanged renderer: 72 screens of every
+  gallery and seed spec), `909938d` (regression test), `bdb0032` (`js/toolkit.js`, `js/values.js`, `js/tags.js`;
+  `spec.js` and `render.js` changes; version 0.14.0). Unit 1579 passing; e2e green except the two known local-only.
+- Review: render.js changes are small and additive (exports, a `has` where op, tags/longtext formatting, trend and
+  table aggregates routed to `values.js`); old specs render identical HTML.
+- Deviations (accepted): `checkToolkitNode` takes a hooks object to avoid an import cycle; `trend` takes optional
+  `date` and `where`, refuses `range`; table aggregates follow the screen's filter and search like stats (trend does
+  not); tag matching is case-insensitive for ASCII only.
+- **Decision for PR D:** a spec using 0.14 pieces without `minVersion` is a hard validator error. The builder should
+  add `minVersion` itself before validating (from `FEATURES_0_14`), so no repair call is spent on it.
+- Stage 2 (renderer, tokens, CSS, nested addressing, tags in forms, My Base and import) started on a Sonnet subagent.
+
 ## Review 1 (Fable, 2026-12-11): plan and spec, before any build
 
 Checked: the spec, the plan, the baseline and two claims against the code (slots do bind to any existing table with a

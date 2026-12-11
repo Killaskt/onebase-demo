@@ -7,6 +7,9 @@ description: Hand OneBase build or test work to a subagent with a Definition of 
 
 Shaz's rule: plan and review with the strongest model. Hand implementation out as small tasks with a written goal, the files to touch, and a Definition of Done. Review every result yourself.
 
+## Model
+Sonnet by default; Haiku for mechanical work; Opus only for hard core logic (see `/token-saving`).
+
 ## Isolation
 - Give each parallel task its own git worktree and branch, e.g. `git worktree add /home/user/onebase-<topic> -b claude/<topic> origin/main`.
 - Give each worktree its own e2e port (8798, 8799, 8800, ...), set through `PORT` and `PW_PORT`.

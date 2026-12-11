@@ -59,6 +59,7 @@ our Supabase edge function `ai`; people can also use their own Anthropic key on 
 - `onebase-ai-deploy`: deploy the `ai` edge function, allow-list hashes, no-cost live check.
 - `onebase-handoff`: update Notion (Handoff page, Handoff log, ticket statuses) so the PM and SME can follow.
 - `onebase-delegate`: brief a subagent with a Definition of Done and review its work.
+- `token-saving`: push heavy reading and coding into subagents (fresh context is cheaper); Haiku/Sonnet by default, Opus only for hard core logic.
 
 ## Notion (tracking)
 - Handoff page (current state, decisions, next steps): `427416da20ab81c88db4d08334fffd48`. Newest update goes at the top.

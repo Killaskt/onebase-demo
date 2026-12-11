@@ -107,6 +107,28 @@ A cheap model should be able to build a good app from the prebuilt components al
 4. No live model calls in CI. Unit tests cover the validator, renderer and lint for every new piece; e2e covers a
    seeded app per structure at phone width, light and dark.
 
+## Scoring a run
+
+After `tests/eval/run.mjs` has written one JSON file per prompt (no model is called from here on):
+
+```
+node --import ./tests/setup.mjs tests/eval/score.mjs --dir tests/eval/out --prompts north --label baseline --shots
+```
+
+- `--prompts north|legacy|subset` picks the prompt list (`ideal` and `needs` come from it); `--label` names the outputs.
+- `--shots` starts `tests/serve.mjs` on a free port (8801 or `PORT` up), installs each valid spec into a fresh Pixel 7
+  page with a few sample rows per table, and screenshots the home screen. Where Playwright's own browser is missing,
+  set `CHROME_PATH` (as for e2e). The server is always stopped.
+- Writes `<dir>/score-<label>.json` and `<dir>/score-<label>.md`, plus `<dir>/shots/<slug>-light.png`, `-dark.png`
+  and `shots/sheet-<label>.png` (every app, light, one grid).
+- Per prompt: valid, errors, lint, screens, blocks, tabs, gaps. Across the run (distinctness): how many different home
+  signatures (tab count, header, ordered home block types with nesting, names ignored; also a coarser count with
+  repeated types merged), tab sets and tab labels shared by two or more apps, and every block type used.
+- **The human fills in** the "Ideal match (0-3):" line per prompt in the `.md`, reading the shot against `ideal`.
+- No model, no baseline yet? `node --import ./tests/setup.mjs tests/eval/gallery-to-run.mjs <dir> --prompts legacy`
+  writes the gallery as a run to score. Legacy gallery (2026-12-11): 9/9 valid, 7 home layouts of 9 (4 merged), no
+  identical tab sets, but "history" is a tab in 7 of 9 and "progress" in 4.
+
 ## Suggested order (each a PR, each with Shaz's go)
 
 1. Baseline run and final lists (this doc updated, no app change).

@@ -61,21 +61,31 @@ coloured header), and Dark apps are dark in both modes.
   look", so it is a new version that history can undo. Cancel or Escape reverts. Tapping the scrim does nothing, so
   changes are never lost by accident. Save stores all five keys.
 
-## Design tokens (0.14.0, Toolkit v2)
+## Design tokens (0.14.0, Toolkit v2; tuned and applied to every block in design pass 3d)
 
-Specs name things; the numbers live only in `styles.css` (the "Toolkit v2: design tokens" block), so the design pass changes
-values there and no spec changes. The values are first guesses, and the design pass will tune them.
+Specs name things; the numbers live only in `styles.css` (the "Toolkit v2: design tokens" block), so a design pass changes
+values there and no spec changes. Since 3d the old blocks (rows, cards, stats, forms, buttons, home grid, toasts) read the
+same tokens as the toolkit pieces; new CSS must not add a hard-coded spacing or font size.
 
 - **Spacing steps** `--sp-none` (0), `--sp-xs` (4px), `--sp-sm` (8px), `--sp-md` (12px), `--sp-lg` (16px), `--sp-xl` (24px).
   They are `calc(base * var(--sp-scale))`, and the app look's density sets the scale: `.look-roomy` 1.15, default 1,
-  `.look-compact` 0.85. A spec's `gap` and `pad` pick a step by name.
-- **Type roles** `--t-display`, `--t-title`, `--t-body`, `--t-caption` (text `role`), and `--t-number`, `--t-number-lg`,
-  `--t-number-xl` (number `size` md, lg, xl). Weight 600 at most (the 700 font is not bundled).
-- **Sizes** `--tk-tap` (44px, smallest touch target), `--tk-icon-sm/md/lg`, `--tk-ring-sm/md/lg`, `--tk-min-cell`, `--tk-edge`.
+  `.look-compact` 0.85. A spec's `gap` and `pad` pick a step by name. Old blocks: `.block` gap is `--sp-xl`, a row pads
+  `--sp-md` by `--sp-lg`, cards and stats pad `--sp-md`/`--sp-lg`, `.grid` and `.stats` gap `--sp-md`/`--sp-sm`.
+- **Type scale** `--fs-micro` 11, `--fs-caption` 13, `--fs-small` 14, `--fs-body` 16, `--fs-lead` 18, `--fs-title` 20,
+  `--fs-number` 28, `--fs-display` 32 (px). Every `font-size` in `styles.css` is one of these, except the big display
+  figures, icon glyph sizes and SVG chart labels. The roles `--t-display`, `--t-title`, `--t-body`, `--t-caption`
+  (text `role`) and `--t-number`, `--t-number-lg`, `--t-number-xl` (number `size` md, lg, xl) are the same sizes as font
+  shorthands. Weight 600 at most (the 700 font is not bundled; nothing in the CSS asks for 700).
+- **Sizes** `--tk-tap` (44px, smallest touch target; form fields and the form footer button use it), `--tk-icon-sm/md/lg`,
+  `--tk-ring-sm/md/lg`, `--tk-min-cell`, `--tk-edge` (20px; a scroller or board directly under a screen block bleeds
+  to the screen edge by this much).
 - **Tones** set `--tk-tone` and the text colour from the palette every look and dark mode already redefine: `muted` is `--ink-2`,
   `accent` is `--accent`, `good` is `--ok`, `warn` is `--signal-ink`, `bad` is `--danger` (`default` sets nothing). A trend takes
   good or bad from its direction and the number's `better` (`up` default; `down` for spending or weight).
 - **Surfaces** `plain`, `card` (`--surface` + `--shadow`), `sunk` (`--sunk`), `accent` (`--accent`), with radius `--r-lg`.
+  In dark mode a card redefines `--sunk` one step lighter, so chips and list items on a card are not black holes.
+- **Toast**: bottom of the screen, 72px above the nav clearance so it clears the pill and the resume and active bars.
+- `days_left` reads "6 days overdue" (danger tone, `--fs-lead`) and "due today" instead of a signed number; `raw` stays signed.
 
 ## Status (2026-12-10)
 

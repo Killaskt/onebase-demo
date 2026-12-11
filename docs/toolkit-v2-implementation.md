@@ -363,3 +363,36 @@ Unit 1836 pass, e2e green except the two known local-only floating-nav failures,
 
 ### 2026-12-11: PR D reviewed by the lead; hash allow-listed
 Unit 1907 pass, e2e green except the known local-only floating-nav failures. Reviewed the three changed `agent.test.mjs` tests (they follow the examples moving from SYSTEM into the request; none weakened) and the seven examples (habit grid, board, hero budget, week calendar, journal with backlinks, pager dashboard, workout session: all different shapes). New builder hash `44220ca4…d9a3` added to `ops_config.allowed_prompt_hashes` before merge (old hashes kept; 10 entries). Design pass 3d is on its own branch, held for Shaz's look approval. Step 5 (after-run eval, four-arm test, gallery rebuild) waits for Shaz's cost OK.
+## Design pass 3d log (no version bump; the lead bumps when it ships)
+
+Branch `claude/toolkit-3d`, based on 0.16.0. Screenshots (390 px, light and dark, 2x) are in the session scratchpad
+`.../scratchpad/3d/`: `before/` and `after/` (same names: every toolkit showcase `tk-*`, the hub, and every gallery and
+sample app `app-*`, 40 each), a before | after (light) | before | after (dark) sheet per app in `sheets/<name>.png`, and
+`sheets/overview.png` (before light | after light | after dark for all 40). The gallery script is `gallery-shots.mjs`
+(installs every catalog and gallery spec with four sample rows per table); `tests/_shots/shots.mjs` gained `SHOT_H`.
+
+- **Spacing onto tokens.** Rows, cards, `.block`, block titles, stats, the home grid, `.empty`, `.item-open`, `.form-foot`
+  and buttons now use `--sp-*`: block gap 18 to `--sp-xl` (24), row padding 11/14 to `--sp-md`/`--sp-lg` (12/16, min height
+  46 to 48), card pad 14 to `--sp-lg` (16), stat pad 12/12/10 to `--sp-md`, grid gap 10 to `--sp-md`, stats gap 8 to
+  `--sp-sm`, card radius 14 to `--r-lg` (same). The scale values themselves did not change (4/8/12/16/24).
+- **Type scale.** New `--fs-micro` 11, `--fs-caption` 13, `--fs-small` 14, `--fs-body` 16, `--fs-lead` 18, `--fs-title` 20,
+  `--fs-number` 28, `--fs-display` 32; the `--t-*` roles now use them (values unchanged). 223 `font-size` declarations moved
+  onto them (10 to 11.5 to micro; 12 to 13.5 to caption; 14 and 14.5 to small; 15 to 16.5 to body; 17 to 19 to lead; 20 to
+  title). Stat values 26 to `--fs-number` (28, weight 400 to 500), 18 when three or more sit across so "$161.00" fits.
+  Left as is: display figures 30 to 36, icon glyphs, SVG chart labels. Weight 700 is gone from the CSS (600).
+- **Form fields.** Inputs and selects were about 30 to 40 px tall; now `--tk-tap` (44) and the row is the input
+  (`.field` has no vertical padding); the form footer button is 44.
+- **Fixes.** `days_left` reads "6 days overdue" (red, `--fs-lead`), "1 day overdue" and "due today" (the number element
+  drops its `unit` for these; `raw` stays signed so sorting and tones work). The plain toast moved from the top (it covered
+  the hub tiles) to the bottom, 72 px above the nav clearance so it also clears the resume and active bars. Horizontal bands
+  directly under a block (scroller, board columns) bleed to the screen edge instead of being cut inside the 20 px gutter.
+  In dark mode a card lifts `--sunk` a step (chips and backlinks were black holes). No horizontal page scroll in any shot
+  (the script flags `scrollWidth` above 390; none flagged).
+- **Golden render test.** Unchanged: no markup or class changes for old blocks (only CSS). New markup only for the days_left
+  phrase (`tk-phrase`, `tk-phrase-late` on a number whose value is a phrase).
+- **Tests.** Unit 1837 pass (+1: days_left words). e2e: toolkit-b garden test now reads "N days overdue" (signed helper), one
+  new toolkit-b test (old form block inputs 44 px, light and dark), toolkit-c `checks()` no longer skips form inputs; full run
+  217+ pass, only the known local-only floating-nav 344 and 376 fail.
+- **Not done.** `.btn.small` (34 px) and the look chips (36 px) keep their size; tap-size for them is a later call. Timetable
+  cell words still truncate at 390 px (mobile limit). Old mono block titles (`RECENT`) and toolkit section titles are two
+  heading voices by design; Shaz to say if they should merge.

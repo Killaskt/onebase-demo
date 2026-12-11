@@ -122,16 +122,19 @@ for (const scheme of ['light', 'dark']) {
     const { ctx, page, errors } = await open(browser, scheme, 'tk-garden');
     await checks(page, `garden ${scheme}`);
     const names = () => page.locator('main .tk-e.tk-text, main .card-title, main h3').allTextContents();
+    // "6 days overdue" reads as -6 (design pass 3d), "due today" as 0.
+    const signed = (t) => (/overdue/.test(t) ? -parseFloat(t) : /today/.test(t) ? 0 : Number(t));
     const days = () => page.locator('main .tk-number-value').allTextContents();
     // Sorted by days left: Mint (overdue), Fern, Ivy, Cactus.
     const before = await days();
-    expect(before.map((t) => Number(t))).toEqual([...before.map((t) => Number(t))].sort((a, b) => a - b));
-    expect(Number(before[0])).toBeLessThan(0);
+    expect(before.map(signed)).toEqual([...before.map(signed)].sort((a, b) => a - b));
+    expect(signed(before[0])).toBeLessThan(0);
+    expect(before[0]).toMatch(/^\d+ days? overdue$/);
     await page.getByRole('button', { name: 'Watered' }).first().click();
     await expect(page.locator('.toast.undo')).toContainText('Updated');
     const after = await days();
     expect(after).not.toEqual(before);
-    expect(after.map((t) => Number(t)).every((n) => n >= 0)).toBe(true);
+    expect(after.map(signed).every((n) => n >= 0)).toBe(true);
     await page.locator('.toast.undo .undo-btn').click();
     await expect.poll(days).toEqual(before);
     // The sheet: opens over the page, closes by button, backdrop and Escape.
@@ -216,3 +219,16 @@ test('a 7-column matrix fits a 390 px phone without sideways scroll, and the hea
     await ctx.close();
   }
 });
+
+// Design pass 3d: the old form block's fields are 44px tall too, (toast placement is a CSS-only change, checked in the screenshots).
+for (const scheme of ['light', 'dark']) {
+  test(`move log (old form block): inputs are at least 44px tall, no sideways scroll (${scheme})`, async ({ browser }) => {
+    const { ctx, page, errors } = await open(browser, scheme, 'tk-moves');
+    await checks(page, `moves ${scheme}`);
+    const heights = await page.locator('main .field input:not([type=hidden]), main .field select').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    expect(heights.length).toBeGreaterThan(1);
+    for (const h of heights) expect(h).toBeGreaterThanOrEqual(44);
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+}

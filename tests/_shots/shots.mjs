@@ -4,7 +4,7 @@ import { SHOW, installShowcase } from '../e2e/helpers-toolkit.mjs';
 const [port, out] = [process.argv[2], process.argv[3]];
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, args: ['--no-sandbox'] });
 for (const scheme of ['light', 'dark']) for (const sc of SHOW()) {
-  const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: Number(process.env.SHOT_W || 412), height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, baseURL: `http://127.0.0.1:${port}/` });
+  const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: Number(process.env.SHOT_W || 412), height: Number(process.env.SHOT_H || 915) }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, baseURL: `http://127.0.0.1:${port}/` });
   const page = await ctx.newPage();
   await page.goto('/'); await page.locator('.tile[data-id]').first().waitFor();
   await installShowcase(page, sc); await page.reload();

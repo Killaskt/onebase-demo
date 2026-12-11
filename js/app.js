@@ -27,6 +27,7 @@ import { buildMapRequest, askMapping, importAiPath, sampleRows, SAMPLE_ROWS, est
 import { costUsd, needsCostConfirm, formatCost } from './ai-prices.js';
 import { wireAgentFab, FAB_DECOR } from './agent-fab.js';
 import { fabColors, fabStyle } from './fab-colors.js';
+import { refillFree, showTesterId } from './tester.js'; // TEMPORARY (remove before launch)
 import { baseScreen, exploreScreen, tableScreen, ownKeySheet, restorePickSheet, settingsSheet, entrySheet, askAbout, BACKUP_KEY } from './my-base.js';
 import { matrixCell } from './render-data.js';
 import { openAppChoice, noAppText } from './open-app.js';
@@ -4433,6 +4434,12 @@ Object.assign(actions, {
   backup() { backupNow(); },
   'restore-open'(el) { openBaseSheet({ kind: 'restore-pick', label: 'Restore from a backup' }, selectorFor(el)); },
   'restore-choose'() { const i = $app.querySelector('input.restore-input'); if (i) i.click(); },
+  // TEMPORARY (remove before launch): owner-only refill of this device's free AI month (js/tester.js).
+  async 'tester-refill'() {
+    const r = await refillFree();
+    toast(r === 'ok' ? 'Free AI refilled' : r === 'denied' ? 'Refill isn\'t available on this device' : 'Couldn\'t refill. Try again.');
+    render();
+  },
   'own-key'(el) { openBaseSheet({ kind: 'own-key', label: el.dataset.change ? 'Change your key' : 'Use your own key', change: !!el.dataset.change, error: null }, selectorFor(el)); },
   'base-gaps'(el) { openBaseSheet({ kind: 'base-set', which: 'gaps', label: 'Things OneBase couldn\'t do yet' }, selectorFor(el)); },
   'base-appearance'(el) { openBaseSheet({ kind: 'base-set', which: 'appearance', label: 'Appearance' }, selectorFor(el)); },
@@ -4924,6 +4931,7 @@ async function boot() {
     return;
   }
   writerLock.start();
+  showTesterId(); // TEMPORARY (remove before launch): #tester shows this device's id
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('service worker not registered', e));
 }
 boot();

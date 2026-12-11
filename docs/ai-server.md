@@ -279,3 +279,24 @@ Enforcement is checked before each request, so one request can overshoot the cap
 - Free AI is ON (0.7.1, 2026-12-08): `monthly_cap_usd` = 30 (owner's decision), `daily_cap_usd` null (so $1/day), `device_month_cap_usd` = 0.30, Sonnet only, and `js/ai-config.js` has `enabled: true`. Kill switch: `ai_enabled = false` (server) or `enabled: false` (app).
 - 0.4.2 (2026-12-05): chat model picker and the per-device monthly cap. Needs migration `20261205_model_pick.sql` and a redeploy of `ai` (see below for status).
 - To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, `model_prices` and `device_month_cap_usd` (SQL above), and `allowed_prompt_hashes` (run `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.
+
+## Temporary tester refill (remove before launch)
+
+A TEMPORARY button so the owner can reset their own device's monthly free-AI usage while testing (0.17.2). Every piece is marked
+`TEMPORARY (remove before launch)` in the code. Remove all of it before public launch:
+
+- **Migration** `supabase/migrations/20261211_tester_refill.sql`: `ops_config.tester_devices text[]` (raw device ids) and
+  `reset_device_month(p_day, p_subject)`, which zeroes cost, tokens and counts for that device's rows (`scope = 'device'`) in the
+  UTC month of `p_day`. `global` and `ip` rows are never touched, so global spend stays honest and the global caps still protect us.
+- **Server** `supabase/functions/ai/handler.js`: `kind: 'refill'` (body `{ kind: 'refill', device }`), handled right after the body
+  is parsed, before the effort/system/messages checks. Origin checks still apply. A device not in `tester_devices` (or a missing
+  column) gets 403 `not_allowed`. A tester gets 200 `{ ok: true }` with `x-onebase-free-used: 0`, the reset date and `x-onebase-tester: 1`.
+  No model call, no usage bump; the log line is `{fn, kind, status}` only. Every other reply to a tester device (success,
+  `device_cap`, `rate_limited`) also carries `x-onebase-tester: 1`. `index.ts`: `db.resetDeviceMonth`. `_shared/http.js`: the header is exposed to CORS.
+- **Client**: `js/ai-usage.js` (`noteFreeReply` sets `onebase.tester`, `isTester()`, `setTester()`), `js/tester.js` (`refillFree()`,
+  `showTesterId()`), the `tester-refill` action and `#tester` hook in `js/app.js`, the button in `js/my-base.js`, `js/tester.js` in `sw.js` FILES.
+- **Tests**: the `tester refill` blocks in `tests/unit/server-ai.test.mjs` and `tests/unit/my-base.test.mjs`, and `tests/e2e/tester-refill.spec.mjs`.
+
+Add a device: open the app with `#tester` in the URL (shows "Device ID (for testing)" with a Copy button), then run
+`update ops_config set tester_devices = array_append(tester_devices, '<device id>') where id = 1;`
+The button shows on My Base after the next free-AI reply from that device.

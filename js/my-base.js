@@ -6,7 +6,7 @@ import { esc } from './render.js';
 import { getKey } from './agent.js';
 import { listImports } from './import-store.js';
 import { listGaps } from './gaps.js';
-import { aiUsage, freeShareNow } from './ai-usage.js';
+import { aiUsage, freeShareNow, isTester } from './ai-usage.js';
 import {
   tableLabel, usageLine, activityGrid, activityLine, backupAge, needsBackupNudge, nudgeText, hasRealData, freeUsage, refill,
   ownCost, maskKey, findLookalikes, lookalikeText, lockedColumn, linkWarning, lastAddedText, PERIODS, readableWhen, dateInputType,
@@ -124,6 +124,7 @@ function aiSection(now) {
       ${f.none ? `<p class="ai-big none"><span>${esc(f.line)}</span></p>` : `<p class="ai-big"><b class="mono">${f.pct}%</b> <span>of this month's free AI used</span></p>`}
       <div class="meter ${f.pct >= 75 ? 'low' : ''}" role="progressbar" aria-label="This month's free AI used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${f.pct}"><i style="width:${f.pct}%"></i></div>
       <p class="ai-foot"><span class="ai-status">${esc(f.status)}</span><span>${esc(r.line)}</span></p>
+      ${isTester() ? '<button class="btn wide" type="button" data-act="tester-refill">Refill free AI (testing)</button>' : ''}<!-- TEMPORARY (remove before launch) -->
       <button class="ai-own" type="button" data-act="own-key"><span class="key-ico">${I.key}</span><span class="item-main"><span class="ai-own-t">Use your own key</span><span class="item-sub">No limits, any model. You pay Anthropic directly.</span></span>${I.chev}</button>
     </section>`;
 }

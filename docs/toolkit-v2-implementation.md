@@ -126,6 +126,26 @@ None yet.
 | timetable | stats, button, 2 × cards | no clock-time field; no reminders | `time` + `weekday` kinds, `matrix` (reminders later) |
 | routines | stats, button, list | can't start a workout from a routine | `copy` on `start` |
 
+## Review 1 (Fable, 2026-12-11): plan and spec, before any build
+
+Checked: the spec, the plan, the baseline and two claims against the code (slots do bind to any existing table with a
+column map, `js/app.js` ~1443/3390, so cross-app read needs no new mechanism; lists sort with SQL `ORDER BY` on a
+column, `js/render.js` ~660). Verdict: **sound; PR A can start with items 1-2 folded in.** The rest are for the PR named.
+
+| # | Finding | Fix | Where |
+| --- | --- | --- | --- |
+| 1 | `tags` are JSON text in a column, but My Base (table view, search, edit, Export CSV) and import treat cells as plain text | Show tags as chips and export/import them as "a, b"; search matches a tag | PR A |
+| 2 | New kinds must bind to existing tables: a `longtext` slot column has to accept an existing text column (and tags a text column) in the install matching | State the compatibility in the validator/binding and test it | PR A |
+| 3 | The spec says collections can sort by `next_due` / `days_left`, but `sort` is still `{col, dir}` | Add `sort: {"by": VALUE, "dir"}` (SQL expression where possible, else sort in JS before `limit`) | PR B |
+| 4 | A `matrix` by weekday over a date column only shows the current week; meal planning needs next week | `"nav": true` (previous / next week or month) on `matrix` and `calendar` | PR B |
+| 5 | `trend` is described as "value plus change" but a VALUE is one figure | `trend` yields the change (percent) only; `number.value` carries the figure | PR A (spec wording) |
+| 6 | Component expansion happens before validation, so the model's one repair call could get errors about nodes it never wrote | Validate each component's own parameters with its own messages; expansion output is valid by construction (tested); store the unexpanded spec so edits keep components | PR D |
+| 7 | Prompt size: SYSTEM already carries every block; about 35 new pieces could double it, and free edits (Haiku) read the same prompt | Core pieces always; details of data-shaped pieces and components added by the recipe pick; set a size budget and report cost per build in the four-arm test | PR D |
+| 8 | Free edits run on Haiku and will see the bigger toolkit; only builds are in the four-arm test | Rerun the existing edit eval (`tests/eval/edit-eval.mjs`) in step 5 | Step 5 |
+| 9 | The lead who builds also gives the 0-3 ideal scores; the signature count is order-sensitive (9 "layouts" where the eye sees 1) | After run scored by a different agent (Fable), blind to which run is which where possible; add an order-free signature; rerun my-day's baseline with its schema before PR D | Step 5 / PR D |
+| 10 | `open: {app: slot}` is ambiguous when several apps write that table | Open the app that owns the table (created it); if unclear, a short chooser | PR C |
+| 11 | PR A is large (tokens, 5 containers, 7 elements, value grammar, header, 2 kinds, lint) | Keep one release, but land it as the three sequential subagent commits in the handoff prompt, each reviewed before the next starts | PR A |
+
 ## Handoff prompt: PR A (paste into a new agent session)
 
 ```
@@ -149,6 +169,8 @@ PR A scope (and nothing else):
 - Screen header: band | compact | hero (+ hero node) | none.
 - Column kinds: tags (JSON array text; chips in forms; filter chips; where op "has"; badge per tag) and longtext
   (multi-line field; paragraphs in text; one-line preview in list subtitle).
+- From Review 1: tags work in My Base (chips in the table view, search, edit, CSV export as "a, b") and in import;
+  a longtext or tags slot column can bind to an existing text column; `trend` yields the change only.
 - minVersion 0.14.0 for every new piece; lint adds it when missing. Lint basics: grid of one, row with more than 3
   text elements, ring without goal, more than one hero, header none on home without title text.
 - Version 0.14.0 everywhere (/onebase-release lists the places), new JS files in sw.js.

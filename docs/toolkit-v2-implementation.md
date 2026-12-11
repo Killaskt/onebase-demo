@@ -126,6 +126,16 @@ None yet.
 | timetable | stats, button, 2 × cards | no clock-time field; no reminders | `time` + `weekday` kinds, `matrix` (reminders later) |
 | routines | stats, button, list | can't start a workout from a routine | `copy` on `start` |
 
+### 2026-12-11, 1:25 AM ET: standing approval (Shaz)
+
+- Build PR A through PR D in order, and **merge each to main once CI is green** (squash; reset the dev branch after).
+  PR D's new prompt hash may go on the server before its merge. Anything that costs model money (the step 5 eval)
+  still needs Shaz. The after-run comparison stays at the end (step 5), as planned.
+- If usage runs low: write the handoff here and in Notion. Resume reminders are set for 3:05 AM and 8:05 AM ET
+  (scheduled tasks "Resume Toolkit v2").
+- Model use per `/token-saving`: stage 1 of PR A on Opus (validator and value grammar); later stages on Sonnet unless
+  core logic needs Opus.
+
 ## Review 1 (Fable, 2026-12-11): plan and spec, before any build
 
 Checked: the spec, the plan, the baseline and two claims against the code (slots do bind to any existing table with a

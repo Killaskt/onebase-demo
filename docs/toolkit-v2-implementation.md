@@ -24,6 +24,7 @@ The brief is `docs/toolkit-v2.md`; the contract (exact spec shapes) is `docs/too
 | 3a | PR A, 0.14.0, foundations: shared attributes, `stack` `row` `grid` `section` `scroller`, `collection.layout`, elements `text` `number` `badge` `icon` `ring` `divider` `spacer`, VALUE grammar (table aggregates + `trend`), screen `header`, minVersion gating, lint basics | Shaz merges |
 | 3b | PR B, 0.15.0, data structures: `matrix` `board` `calendar` `heatmap` `sparkline`, `time` + `weekday` kinds, `update` action, sheet screens, chart `goal` / `projection` / new kinds, `left` `next_due` `days_left` `projection` `ratio` | Shaz merges |
 | 3c | PR C, 0.16.0: photos (if kept), `pager`, `copy` on start, `insight`, `open` app | Shaz merges |
+| 3d | Design pass (after 3c, before the prompt rewrite): tune token values and each new piece's look against screenshots of the ten north-star apps; move today's blocks from hard-coded px onto the same tokens, with before/after screenshots of every gallery app (the parked S2 M6 item) | Shaz approves the look |
 | 4 | PR D: `js/components.js` expansions, builder prompt rewritten as principles + 5-6 varied examples picked per request, new prompt hashes deployed first, lint grown, eval `schema` for my-day | Shaz merges; server hash before merge |
 | 5 | Four-arm test (Haiku/Sonnet × full toolkit/prebuilt-first) and the after run; gallery rebuilt from the north-star set | Shaz OK for cost (~$1.50), then approves the gallery |
 
@@ -40,6 +41,13 @@ rerun, screenshots), shipped with `/onebase-release`. Notion updated after each 
   specs without new pieces.
 - **Seeded showcase specs.** Each PR adds hand-written specs that use the new pieces (`js/seed.js` or a test fixture),
   drawn in e2e at Pixel 7 in light and dark, with screenshots in the PR.
+- **Design tokens first, visual tuning last** (Shaz, 2026-12-11: adapt the design system after everything is built, so
+  nothing is redone). Today colours, radius and motion are tokens (`js/look.js` derives each app's palette into CSS
+  variables), but spacing and type sizes are hard-coded px across `styles.css` (only `--look-gap` follows density).
+  PR A therefore adds a token layer: `--sp-xs`…`--sp-xl`, `--t-display`…`--t-caption` (+ `--t-number`), tones mapped to the
+  existing palette, all scaled by density, set to about today's values. Every new piece uses only these tokens; no
+  new hard-coded px. Spec names map to tokens, so specs never change when values do. Step 3d then tunes the values and
+  moves the old blocks onto the tokens.
 - **Mobile limits.** Grid and row degrade on narrow screens; every tap target is at least 44 px; no horizontal page
   scroll (an e2e check measures `scrollWidth`).
 
@@ -57,6 +65,9 @@ rerun, screenshots), shipped with `/onebase-release`. Notion updated after each 
 - Wrote the step 2 draft: `docs/toolkit-v2-spec.md`. Finding: cross-app data needs no new mechanism, because slots
   already bind to existing tables at install. But the eval sends an empty schema, so my-day can't show existing data
   in the eval; the north-star prompts need an optional schema (planned in PR D, with a 5¢ rerun of my-day's baseline).
+
+- Shaz liked comparing the current toolkit and instructions against the next. Decision on the design system: tokens in
+  PR A, visual tuning and migrating the old blocks in one design pass (step 3d) after all pieces exist.
 
 ## Deviations from the spec
 

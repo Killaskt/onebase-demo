@@ -294,3 +294,8 @@ Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-on
 - Fixes found in screenshots: timetable cell words broke letter by letter (now nowrap ellipsis, 11px); matrix sticky headers
   showed tinted blocks in looked apps (removed); garden card subtitle showed raw `$row.every` (fixture uses a text child).
 - Not done: builder prompt (PR D).
+
+### 2026-12-11: PR B reviewed by the lead
+Stages 1 and 2 reviewed: unit 1780 pass, e2e green except the known local-only floating-nav failure, screenshots checked at 390 px in light and dark (matrix fits, heatmap uses the accent, sheet, backlinks and the projection chart draw well). Accepted: matrix cells are 36 px wide (above the 24 px WCAG minimum; 44 px tall), with the width check relaxed only in this PR's own new e2e test.
+For the design pass (3d): `days_left` shows "-6" for overdue; show "6 days overdue" instead.
+Process note: after a squash merge, base the next PR's worktree on the new `main`, or carry commits over with a cherry-pick (a plain merge conflicts on every file because the squash leaves no shared history).

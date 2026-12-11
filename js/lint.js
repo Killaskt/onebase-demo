@@ -1,6 +1,7 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, allNodes, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14, FEATURES_0_15, FEATURES_0_16 } from './spec.js';
+import { screensOf, allBlocks, allNodes, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14, FEATURES_0_15, FEATURES_0_16, FEATURES_0_17 } from './spec.js';
+import { MIN_VERSION_COMPONENTS } from './components.js';
 import { isContainerType, kidsOf, MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER } from './toolkit.js';
 
 const isAction = (n) => !!n && n.type === 'action';
@@ -21,14 +22,39 @@ const MAX_BLOCKS = 6;
 
 // SHAPES the agent names in its brief ("Shape: calculator"). The home/history/chart rules are only for logs and
 // sessions; without a known shape (tests, imports) they apply as before.
-export const SHAPES = ['calculator', 'checklist', 'collection', 'planner', 'queue', 'log', 'session'];
+export const SHAPES = ['calculator', 'checklist', 'collection', 'planner', 'queue', 'log', 'session', 'dashboard'];
 export function shapesOf(brief) {
   const m = /shape\s*:\s*([^.\n(]*)/i.exec(String(brief || ''));
   if (!m) return null;
   const found = SHAPES.filter((x) => new RegExp(`\\b${x}`, 'i').test(m[1]));
   return found.length ? found : null;
 }
-export function lintSpec(spec, { shapes = null } = {}) {
+// Lint messages that start with HINT are advice: sent along with a repair, but never the reason for one (js/agent.js), and
+// never a reason to redo a free edit (js/edit-guard.js).
+export const HINT = 'Hint: ';
+export const isHint = (m) => typeof m === 'string' && m.startsWith(HINT);
+// The nodes of a screen outside templates: its blocks and, through containers, pager pages and section actions,
+// everything inside them (what the person sees as the screen itself).
+function screenLevel(blocks) {
+  const out = [];
+  const go = (n, depth) => {
+    if (!n || typeof n !== 'object' || depth > 16) return;
+    out.push(n);
+    if (isContainerType(n.type)) { kidsOf(n).forEach((c) => go(c, depth + 1)); if (n.type === 'section') go(n.action, depth + 1); }
+  };
+  (blocks || []).forEach((b) => go(b, 0));
+  return out;
+}
+// Toolkit v2: a home's main action may be a primary button or action anywhere on the screen (a section's action too), a
+// form, or a matrix or calendar that adds rows itself.
+const mainAction = (s) => screenLevel(s.blocks).some((n) => ((n.type === 'button' || n.type === 'action') && n.style === 'primary') || n.type === 'form' || ((n.type === 'matrix' || n.type === 'calendar') && n.add));
+// Rows looked back on without a list: a calendar, matrix, board, heatmap, or a collection of 20 or more.
+const LOOK_BACK = ['calendar', 'matrix', 'board', 'heatmap'];
+const looksBack = (spec) => allNodes(spec).some((x) => LOOK_BACK.includes(x.node.type) || (x.node.type === 'collection' && !x.inTemplate && (x.node.limit || 0) >= 20));
+// Progress over time without a chart block: a sparkline, a heatmap or a heat-marked calendar.
+const showsTrend = (spec) => allNodes(spec).some((x) => ['chart', 'sparkline', 'heatmap'].includes(x.node.type) || (x.node.type === 'calendar' && x.node.mark === 'heat'));
+
+export function lintSpec(spec, { shapes = null, build = false } = {}) {
   const logShape = !shapes || shapes.includes('log') || shapes.includes('session');
   const out = [];
   if (!spec || !Array.isArray(spec.needs)) return out;
@@ -40,16 +66,16 @@ export function lintSpec(spec, { shapes = null } = {}) {
   screens.forEach((s) => (s.blocks || []).forEach((b) => walk(b, (node, rows, card) => nodes.push({ screen: s.id, node, rows, card }))));
   const isPrimary = (b) => b && (b.type === 'button' || b.type === 'action') && b.style === 'primary';
 
-  if (logShape && multi && writes && !(screens[0].blocks || []).some(isPrimary)) {
+  if (logShape && multi && writes && !(screens[0].blocks || []).some(isPrimary) && !mainAction(screens[0])) {
     out.push(`The home screen "${screens[0].id}" has no primary button. Add one for the main action (for example Start or Add).`);
   }
   if (logShape && multi && writes) {
     const history = screens.slice(1).some((s) => (s.blocks || []).some((b) => b.type === 'list' && !b.scope && (b.rule || (b.limit || 0) >= 20)));
-    if (!history) out.push('There is no history screen. Add one with a list (rule:true, limit 50) so entries can be found again.');
+    if (!history && !looksBack(spec)) out.push('There is no history screen. Add one with a list (rule:true, limit 50) so entries can be found again.');
   }
   const hasTime = spec.needs.some((n) => n.columns.some((c) => c.kind === 'date' || c.kind === 'datetime'));
   const hasNum = spec.needs.some((n) => n.columns.some((c) => c.kind === 'number'));
-  if (logShape && multi && hasTime && hasNum && !blocks.some((b) => b.type === 'chart')) {
+  if (logShape && multi && hasTime && hasNum && !blocks.some((b) => b.type === 'chart') && !showsTrend(spec)) {
     out.push('There is a date and a number but no chart. Add a progress screen with a chart.');
   }
   for (const s of screens) {
@@ -73,7 +99,47 @@ export function lintSpec(spec, { shapes = null } = {}) {
   lintToolkit(spec, screens, out);
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
+  lintStructure(spec, screens, out, build);
   return out;
+}
+
+// Toolkit v2 PR D: the structure of the screens. `build` is set for a new interface from the builder (js/agent.js).
+const SIG_SKIP = ['note', 'divider', 'spacer'];
+// A screen's shape, names and settings ignored: "stats,button,list" or "grid>(number,number),section>(chart)".
+export function screenShape(s) {
+  const sig = (n, depth) => {
+    if (!n || typeof n !== 'object') return '';
+    const kids = depth < 3 && isContainerType(n.type) ? kidsOf(n).filter((c) => c && !SIG_SKIP.includes(c.type)) : [];
+    return kids.length ? `${n.type}>(${kids.map((c) => sig(c, depth + 1)).join(',')})` : String(n.type);
+  };
+  return (s.blocks || []).filter((b) => b && !SIG_SKIP.includes(b.type)).map((b) => sig(b, 0)).join(',');
+}
+// The baseline look every app had (docs/toolkit-v2/baseline-score.md): figures, one button and a list, nothing else.
+const STOCK = ['stats', 'list', 'collection', 'button', 'filter', 'search', 'note'];
+function lintStructure(spec, screens, out, build) {
+  if (!Array.isArray(spec.screens)) return;
+  for (const s of screens) {
+    const first = (s.blocks || [])[0];
+    if (first && first.type === 'section' && Array.isArray(first.children) && first.children.length && first.children.every((c) => c && (c.type === 'button' || c.type === 'action'))) {
+      out.push(`Screen "${s.id}" opens with a section that holds only buttons, so the first thing on the screen is not content. Put what the screen is for first (the figures, the grid, the list), and the buttons after it or in the section's "action".`);
+    }
+  }
+  // Two screens drawn the same way (pages and sheets with a single form are expected to look alike).
+  const seen = new Map();
+  for (const s of screens) {
+    if (s.present === 'sheet' || (s.blocks || []).length < 2) continue;
+    const sig = screenShape(s);
+    if (seen.has(sig)) out.push(`${HINT}screens "${seen.get(sig)}" and "${s.id}" have the same structure (${sig}). If they show different things, give each the layout that fits what it shows.`);
+    else seen.set(sig, s.id);
+  }
+  if (build) {
+    const home = screens[0];
+    const top = (home.blocks || []).filter(Boolean);
+    const stockCollection = (b) => b.type !== 'collection' || ((b.layout == null || b.layout === 'stack') && b.template && ['card', 'line'].includes(b.template.type));
+    if (top.length && !home.hero && top.every((b) => STOCK.includes(b.type) && stockCollection(b)) && top.some((b) => b.type === 'stats') && top.some((b) => b.type === 'list' || b.type === 'collection')) {
+      out.push(`Home "${home.id}" is the stock layout (stats, a button and a list), the same as most apps. Give it the structure this app's data has: a hero number or stat_tiles for the one figure that matters, a matrix, board or calendar when rows sit on days, stages or time slots, rings against limits, a heatmap or sparkline for history at a glance.`);
+    }
+  }
 }
 
 // A spec that uses a feature from a newer OneBase should say so with minVersion, so an older app shows
@@ -89,14 +155,18 @@ function lintMinVersion(spec, out) {
   }
 }
 
-// The spec with "minVersion" set to the newest version its pieces need ("0.16.0" for the pager, start with copy, insight and
+// The spec with "minVersion" set to the newest version its pieces need ("0.17.0" for prebuilt components; "0.16.0" for the pager, start with copy, insight and
 // open another app; "0.15.0" for time, weekday, matrix, board, calendar,
 // heatmap or sparkline; "0.14.0" for the earlier Toolkit v2 pieces) when it has none or a lower one. Pure: returns the same
-// object when nothing needs to change, else a copy. Lint offers this fix; the validator never applies it.
+// object when nothing needs to change, else a copy. The builder (js/agent.js) applies it to every model spec before
+// validating, so a missing minVersion never costs a repair; the validator itself never applies it.
 export function addMinVersion(spec) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return spec;
   const uses = (list) => list.some((f) => { try { return f.uses(spec); } catch { return false; } });
-  const need = uses(FEATURES_0_16) ? MIN_VERSION_PAGER : uses(FEATURES_0_15) ? MIN_VERSION_DATA : uses(FEATURES_0_14) ? MIN_VERSION_TOOLKIT : null;
+  // Newest first; the 0.5.0, 0.5.1 and 0.7.0 features (cards, calculators, agent tools) too, so lint has nothing to add.
+  const versions = [[MIN_VERSION_COMPONENTS, FEATURES_0_17], [MIN_VERSION_PAGER, FEATURES_0_16], [MIN_VERSION_DATA, FEATURES_0_15], [MIN_VERSION_TOOLKIT, FEATURES_0_14], ...[...FEATURES_BY_VERSION].reverse()];
+  const hit = versions.find(([, list]) => uses(list));
+  const need = hit ? hit[0] : null;
   if (!need) return spec;
   const v = spec.minVersion;
   const ok = typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) && compareVersions(v, need) >= 0;

@@ -64,6 +64,18 @@ export function homeSignature(spec) {
   return parts.join('|');
 }
 
+// An order-free view (Review 1 item 9): the tab count, the header and the SET of node types anywhere on the home
+// screen (hero included), sorted. "stats,button,list" and "stats,list,button" are one layout here, as they are to the
+// eye; a home that adds a grid of numbers or a matrix is a different one.
+export function typeSetSignature(spec) {
+  if (!spec || typeof spec !== 'object') return 'none';
+  const home = homeScreen(spec);
+  const types = new Set();
+  const go = (n, depth) => { types.add(n.type); if (depth < MAX_DEPTH) for (const k of childNodes(n)) go(k, depth + 1); };
+  for (const b of [...nodesIn(home.hero), ...nodesIn(home.blocks || [])]) go(b, 0);
+  return `tabs:${tabList(spec).length}|header:${headerStyle(spec)}|${types.size ? [...types].sort().join(',') : 'empty'}`;
+}
+
 // homeSignature with runs of the same block type collapsed ("stats,stats,button" -> "stats,button"): a coarser view
 // of "looks the same", so two stat rows instead of one do not count as a different layout.
 export function coarseSignature(spec) {
@@ -103,6 +115,7 @@ export function distinctness(specs) {
     blockTypes: blockTypesOf(spec),
     signature: homeSignature(spec),
     coarse: coarseSignature(spec),
+    typeSet: typeSetSignature(spec),
   }));
   const bySig = new Map();
   for (const a of perApp) bySig.set(a.signature, [...(bySig.get(a.signature) || []), a.slug]);
@@ -123,6 +136,7 @@ export function distinctness(specs) {
     apps: perApp.length,
     layouts: bySig.size,
     coarseLayouts: new Set(perApp.map((a) => a.coarse)).size,
+    typeSetLayouts: new Set(perApp.map((a) => a.typeSet)).size,
     groups,
     sharedTabSets,
     sharedTabLabels,
@@ -260,7 +274,7 @@ export function formatTable(result) {
 }
 
 export function formatDistinctness(d) {
-  const lines = [`Distinctness: ${d.layouts} home layouts across ${d.apps} apps (${d.coarseLayouts} when repeated block types are merged).`];
+  const lines = [`Distinctness: ${d.layouts} home layouts across ${d.apps} apps (${d.coarseLayouts} when repeated block types are merged, ${d.typeSetLayouts} by the order-free set of node types).`];
   for (const g of d.groups.filter((x) => x.slugs.length > 1)) lines.push(`  same layout (${g.slugs.length}): ${g.slugs.join(', ')}  [${g.signature}]`);
   if (d.sharedTabSets.length) for (const t of d.sharedTabSets) lines.push(`  same tabs (${t.slugs.length}): ${t.slugs.join(', ')}  [${t.labels.join(', ')}]`);
   else lines.push('  no tab set is shared by two apps.');

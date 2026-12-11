@@ -18,14 +18,15 @@ export async function runEval({ prompts = PROMPTS, outDir = path.join(here, 'out
   mkdirSync(outDir, { recursive: true });
   const rows = [];
   const specs = {};
-  for (const { slug, prompt, edit, base } of prompts) {
+  for (const { slug, prompt, edit, base, schema } of prompts) {
     const row = { slug, prompt, screens: 0, flow: false, ref: false, lint: 0, valid: false, tabs: false, filter: false, range: false, edit: false, gaps: 0, note: '' };
     try {
       // An edit prompt changes the spec built by its base prompt.
       let currentSpec = edit ? specs[base] : undefined;
       if (edit && !currentSpec) { try { currentSpec = JSON.parse(readFileSync(path.join(outDir, `${base}.json`), 'utf8')).spec; } catch { /* none saved */ } }
       if (edit && !currentSpec) throw new Error(`no spec from ${base} to edit`);
-      const out = await askModel({ chat: [{ role: 'user', text: prompt }], schema: [], ...(currentSpec ? { currentSpec } : {}) });
+      // A prompt may carry the person's existing tables (prompts.mjs `schema`, my-day); the rest start from an empty database.
+      const out = await askModel({ chat: [{ role: 'user', text: prompt }], schema: Array.isArray(schema) ? schema : [], ...(currentSpec ? { currentSpec } : {}) });
       if (out.spec) specs[slug] = out.spec;
       row.gaps = (out.gaps || []).length;
       if (!out.spec) {

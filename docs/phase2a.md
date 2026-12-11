@@ -255,3 +255,13 @@ not finite such as `sqrt(-1)`). The env is a null-prototype object read with `Ob
   and Move up/down persisting after reload; search filtering without losing focus; share falling back to
   clipboard; touch return key adds a new line in the chat box.
 - Full unit + e2e green, the e2e suite run twice with no flakes.
+
+## Prompt structure since 0.17.0 (Toolkit v2 PR D)
+
+The builder SYSTEM prompt (`js/agent.js`) is now a compact reference (old blocks, toolkit containers and elements, data
+containers, prebuilt components from `js/components.js`) plus short design principles. It holds no worked example. A new
+build's request context (`buildContext`) carries the schema, the checklist, the domain recipes (`js/recipes.js`) and 1-2
+worked examples from `js/examples.js`, picked for the request and added only within `PROMPT_BUDGET.build` (the 0.16.0 size
++25%; SYSTEM alone is capped at `PROMPT_BUDGET.system`). Edits carry the current spec instead. Because the examples live in
+the request, picking different ones never changes the prompt hash. The builder adds `minVersion` itself (`addMinVersion`)
+before validating, and lint hints ("Hint: ...") never cause a repair. Tests: `tests/unit/prompt.test.mjs`.

@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  homeSignature, coarseSignature, tabLabelSet, distinctness, scoreRun, sampleRows, sampleValue, seedOrder,
+  homeSignature, coarseSignature, typeSetSignature, tabLabelSet, distinctness, scoreRun, sampleRows, sampleValue, seedOrder,
   nodeSignature, allNodes, renderMarkdown, formatTable, parseArgs,
 } from '../eval/score-lib.mjs';
 import { galleryToRun } from '../eval/gallery-to-run.mjs';
@@ -276,5 +276,49 @@ describe('CLI helpers', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// Toolkit v2 PR D: an order-free home layout (Review 1 item 9) and the my-day prompt's existing tables.
+describe('typeSetSignature (order-free home layout)', () => {
+  const home = (blocks, extra = {}) => ({ name: 'x', needs: [need('t', [{ key: 'd', kind: 'date' }, { key: 'n', kind: 'number' }])], screens: [{ id: 'home', title: 'x', blocks, ...extra }] });
+  const S = { type: 'stats', slot: 't', items: [{ agg: 'count', label: 'n' }] };
+  const B = { type: 'button', label: 'Add', to: 'home' };
+  const L = { type: 'list', slot: 't', title: 'L', cols: { title: 'd' } };
+  test('the same pieces in another order are one layout; homeSignature still tells them apart', () => {
+    const a = home([S, B, L]);
+    const b = home([L, S, B]);
+    assert.equal(typeSetSignature(a), typeSetSignature(b));
+    assert.notEqual(homeSignature(a), homeSignature(b));
+    assert.equal(typeSetSignature(a), 'tabs:0|header:plain|button,list,stats');
+  });
+  test('repeats collapse, nested pieces and the hero count, a new piece makes a new layout', () => {
+    assert.equal(typeSetSignature(home([S, S, L])), typeSetSignature(home([S, L])));
+    const g = home([{ type: 'grid', columns: 2, children: [{ type: 'number', value: 1 }, { type: 'ring', value: 1, goal: 2 }] }, L]);
+    assert.equal(typeSetSignature(g), 'tabs:0|header:plain|grid,list,number,ring');
+    const h = home([L], { header: 'hero', hero: { type: 'number', value: 3 } });
+    assert.match(typeSetSignature(h), /\|header:hero\|list,number$/);
+    assert.equal(typeSetSignature(null), 'none');
+  });
+  test('distinctness reports the order-free count beside the others', () => {
+    const d = distinctness([{ slug: 'a', spec: home([S, B, L]) }, { slug: 'b', spec: home([L, B, S]) }, { slug: 'c', spec: home([L]) }]);
+    assert.equal(d.layouts, 3);
+    assert.equal(d.typeSetLayouts, 2);
+    assert.deepEqual(d.perApp.map((x) => x.typeSet), [typeSetSignature(home([S, B, L])), typeSetSignature(home([S, B, L])), typeSetSignature(home([L]))]);
+  });
+});
+
+describe('north-star prompts: existing tables', () => {
+  test('my-day carries the tables it reads, in the shape schemaSummary sends', () => {
+    const p = PROMPTS.find((x) => x.slug === 'my-day');
+    assert.ok(Array.isArray(p.schema) && p.schema.length >= 3);
+    for (const t of p.schema) {
+      assert.equal(typeof t.table, 'string');
+      assert.ok(t.columns.length && t.columns.every((c) => typeof c.name === 'string' && typeof c.kind === 'string'), t.table);
+    }
+    assert.deepEqual(p.schema.map((t) => t.table).sort(), ['habit_ticks', 'sleep', 'spending', 'workouts']);
+  });
+  test('the other prompts carry no schema (they start from an empty database)', () => {
+    assert.deepEqual(PROMPTS.filter((x) => x.schema).map((x) => x.slug), ['my-day']);
   });
 });

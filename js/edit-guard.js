@@ -3,7 +3,7 @@
 // A problem on the free path sends the same edit once to Sonnet (see askModel in agent.js and docs/ai-server.md).
 // Scoring was validated on a real Haiku-vs-Sonnet eval: tests/eval/edit-eval.mjs.
 import { validateSpec, screensOf, accessRank } from './spec.js';
-import { lintSpec } from './lint.js';
+import { lintSpec, isHint } from './lint.js';
 
 // Every (slot, column) a block reads or writes, collected from the spec's JSON: "col" keys anywhere (form fields, stats items,
 // sort, filter, where), x/y/by of charts, the cols of lists and cards, and "reorder". The slot is the nearest enclosing "slot".
@@ -85,7 +85,8 @@ export function droppedBlocks(base, after) {
   return gone;
 }
 
-export const lintNew = (base, spec) => { const b = new Set(lintSpec(base, { shapes: [] })); return lintSpec(spec, { shapes: [] }).filter((m) => !b.has(m)); };
+// Hints (js/lint.js) are advice, never a reason to redo an edit.
+export const lintNew = (base, spec) => { const b = new Set(lintSpec(base, { shapes: [] })); return lintSpec(spec, { shapes: [] }).filter((m) => !b.has(m) && !isHint(m)); };
 
 // Problems with `after` as an edit of `before`; empty = fine to apply.
 //   - the spec must pass validateSpec;  - no lint problems the previous spec did not have;

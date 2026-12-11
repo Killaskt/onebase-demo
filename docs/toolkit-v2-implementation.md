@@ -315,3 +315,6 @@ Process note: after a squash merge, base the next PR's worktree on the new `main
 - Tests: `toolkit-c` unit (56), unit total 1836 green; e2e `toolkit-c.spec.mjs` 8 (4 showcases, light and dark); full e2e 215 pass,
   only the known floating-nav 344/376 fail. Screenshots in the session scratchpad `pr-c/`.
 - Not done: swipe-between-screens nav (later PR), builder prompt (PR D).
+
+### 2026-12-11: PR C reviewed by the lead
+Unit 1836 pass, e2e green except the two known local-only floating-nav failures, screenshots checked at 390 px (pager, insight with "correlation is not cause", routine start with Undo, open-app hub). For the design pass (3d): the "no other app fills it" toast covers the hub tiles while it shows. Next: design pass 3d, then PR D.

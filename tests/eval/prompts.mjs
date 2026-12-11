@@ -2,11 +2,20 @@
 // really type, and together they show what OneBase should be able to do if it is "Obsidian for your life". They are a
 // target, not a regression set: most cannot be built well with the current blocks. `ideal` is what a great result
 // looks like; `needs` names the abilities it depends on (the Toolkit v2 list). A run is judged by reading the result
-// against `ideal`, and by how different the ten results look from each other.
+// against `ideal`, and by how different the ten results look from each other. An optional `schema` is the person's
+// existing tables for that prompt (my-day reads what other apps fill).
 export const PROMPTS = [
   { slug: 'my-day', prompt: 'one screen for my day: how I slept, what I spent this week, my workouts this week and my habits for today',
     ideal: 'One dashboard of tiles in a grid, each fed by a different table the person already has; tapping a tile opens that app. No forms, no tabs.',
-    needs: ['grid', 'cross-app data', 'big number', 'mini chart', 'open another app'] },
+    needs: ['grid', 'cross-app data', 'big number', 'mini chart', 'open another app'],
+    // The person's existing tables (what js/db.js schemaSummary sends: names and kinds, never rows). run.mjs passes it on,
+    // so the builder can bind read slots to them. The baseline ran without it (docs/toolkit-v2-spec.md "Cross-app data").
+    schema: [
+      { table: 'sleep', columns: [{ name: 'night', kind: 'date' }, { name: 'hours', kind: 'number' }, { name: 'quality', kind: 'number' }] },
+      { table: 'spending', columns: [{ name: 'date', kind: 'date' }, { name: 'amount', kind: 'number' }, { name: 'category', kind: 'text' }, { name: 'note', kind: 'text' }] },
+      { table: 'workouts', columns: [{ name: 'started_at', kind: 'datetime' }, { name: 'kind', kind: 'text' }, { name: 'minutes', kind: 'number' }] },
+      { table: 'habit_ticks', columns: [{ name: 'day', kind: 'date' }, { name: 'habit', kind: 'text' }] },
+    ] },
   { slug: 'habit-squares', prompt: 'habit tracker with those squares like github, tap to tick off today and show my streaks',
     ideal: 'Today is a row of habits ticked in one tap; each habit has a heatmap of the last weeks and a streak count. No history list, no line chart.',
     needs: ['heatmap', 'row layout', 'streak', 'one-tap toggle per day'] },

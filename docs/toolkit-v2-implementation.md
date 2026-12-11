@@ -318,3 +318,48 @@ Process note: after a squash merge, base the next PR's worktree on the new `main
 
 ### 2026-12-11: PR C reviewed by the lead
 Unit 1836 pass, e2e green except the two known local-only floating-nav failures, screenshots checked at 390 px (pager, insight with "correlation is not cause", routine start with Undo, open-app hub). For the design pass (3d): the "no other app fills it" toast covers the hub tiles while it shows. Next: design pass 3d, then PR D.
+
+## PR D log (0.17.0: the builder learns the toolkit)
+- Built: `js/components.js`, 12 prebuilt components that expand into toolkit nodes: `stat_tiles`, `hero_number` (only as a
+  screen `hero`), `quick_add`, `habit_grid`, `ring_set`, `week_planner`, `month_calendar`, `kanban`, `goal_chart`,
+  `detail_header`, `timeline`, `top_bars`. Each has its own validation with plain messages; the stored spec keeps the short
+  form and `screensOf` expands it (cached per stored screens array; nodes it does not replace are shared), so the renderer,
+  lint, refs and walkers all see the expansion (Review 1 item 6). A problem left in an expansion is reported at the component
+  (`Screen "home", block 1 (stat_tiles): item 1: ... Check the stat_tiles parameters.`). Components need `minVersion` 0.17.0
+  (`FEATURES_0_17`). The builder applies `addMinVersion` to every model spec before validating (also in repairs and the free
+  Haiku edit path), so a missing `minVersion` never costs a repair; `addMinVersion` now also covers 0.5.0, 0.5.1 and 0.7.0.
+- Prompt: SYSTEM rewritten as a compact reference (old blocks kept and valid, toolkit, data containers, components) plus design
+  principles (shapes now include `dashboard`; answer first; the structure fits the data; header and sheet variety). Worked
+  examples moved out of SYSTEM into the new-build request context (`js/examples.js`: habits, gig board, envelope budget, kids
+  week, journal with people, morning dashboard, plus the 0.17 Training Log "session" for workout requests); 2 are picked per
+  request by keyword with varied defaults, and added only while SYSTEM + context fits the budget. Recipes and the checklist
+  point at toolkit pieces.
+- Size: SYSTEM 21,492 -> 22,512 chars (budget 26,865 = +25%). Largest new-build prompt (SYSTEM + checklist + recipes, now +
+  examples) 25,220 -> 31,010 chars (workout-fresh; budget 31,525 = +25%); the north-star prompts run 27.3K-29.9K.
+  `PROMPT_BUDGET` in `js/agent.js`, enforced by `tests/unit/prompt.test.mjs` for every eval prompt.
+- Hashes: builder SYSTEM `e39eb98126dfacc889281c53b4719273229feaf3941a755bde1f7c8ce9b71b32` ->
+  `44220ca46035f783e7dbe1483c9be5d8b56a46a7c9e18b5b565c9179de04d9a3` (must be added to `ops_config.allowed_prompt_hashes`
+  before the app ships; keep the old one). Chat, map and photo prompt hashes unchanged.
+- Lint: structure rules (a screen opening with a section of only buttons; two non-sheet screens with the same structure, as a
+  hint; on a fresh build only, a home that is the stock stats + button + list). Hints start with "Hint: ", ride along with a
+  repair but never cause one (nor the free Haiku -> Sonnet fallback). The log rules (primary button, history, chart) are also
+  met by a form or an adding matrix/calendar; a calendar, matrix, board, heatmap or long collection; a sparkline, heatmap or
+  heat calendar.
+- Eval (not run; needs Shaz's cost OK): `schema` for my-day in `tests/eval/prompts.mjs` (passed on by `run.mjs`);
+  `typeSetSignature` (order-free home layout: tabs, header and the set of node types) and `typeSetLayouts` in the scorer.
+- Deviations: `habit_grid` takes one ticks table with a choice column (`slot, habit, col, weeks`) instead of habits + log
+  tables, with a streak per habit via `where`; `quick_add` is 1-3 fields in a stacked form (date fields allowed) and adds
+  `scope`/`then`; `ring_set` adds `name`, `date`, `period`, `columns`, `rowOpen`; `week_planner` adds `show`; `top_bars` has no
+  `n` (the chart shows its top 12); `detail_header` is a `scope: "row"` collection; `timeline` has no rule line; `hero_number`
+  only in a screen's `hero`; `photo_gallery` waits for photos; `insight` stays a base element; 7 examples (the 6 varied ones
+  plus the session Training Log, which workout requests and an existing test rely on); examples live in the request, not SYSTEM.
+- Tests: new `components.test.mjs` (32), `prompt.test.mjs` (22), `lint-structure.test.mjs` (12), 5 more in
+  `eval-score.test.mjs`; unit total 1907 green. e2e 215 pass, 8 skipped (existing), only the known floating-nav 344/376 fail.
+- Existing tests changed: version tests (slice4, slice4c) for 0.17.0 and the two new files in `sw.js`; `agent.test.mjs`: the
+  SYSTEM size cap (21,500) is now `PROMPT_BUDGET.system`; "its worked example is a valid spec" now checks the examples in a
+  new-build request (SYSTEM has none); "the card-style Training Log lints clean" now checks the 0.17 session example
+  (answer-first home, same needs and active screen, `minVersion` 0.17.0, lints clean as a build).
+- Not done: real-model eval (pending Shaz's cost OK); allow-listing the new hash, deploy and merge (lead/Shaz).
+
+### 2026-12-11: PR D reviewed by the lead; hash allow-listed
+Unit 1907 pass, e2e green except the known local-only floating-nav failures. Reviewed the three changed `agent.test.mjs` tests (they follow the examples moving from SYSTEM into the request; none weakened) and the seven examples (habit grid, board, hero budget, week calendar, journal with backlinks, pager dashboard, workout session: all different shapes). New builder hash `44220ca4…d9a3` added to `ops_config.allowed_prompt_hashes` before merge (old hashes kept; 10 entries). Design pass 3d is on its own branch, held for Shaz's look approval. Step 5 (after-run eval, four-arm test, gallery rebuild) waits for Shaz's cost OK.

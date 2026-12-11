@@ -4,6 +4,7 @@ import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
 import { validateLook } from './look.js';
+import { MIN_VERSION_COMPONENTS, hasComponents, componentErrors, expandComponents, expandedList, COMPONENT_TYPES } from './components.js';
 import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER, kidsOf, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue } from './toolkit.js';
 
 // The column kinds before Toolkit v2 (tool params keep exactly these).
@@ -108,6 +109,12 @@ export const FEATURES_0_16 = [
   { name: 'insight', uses: (spec) => anyNode(spec, (n) => n.type === 'insight') },
   { name: 'open another app', uses: (spec) => anyNode(spec, (n) => !!n.open && typeof n.open === 'object' && !Array.isArray(n.open)) },
 ];
+// Features that need OneBase 0.17.0 (Toolkit v2, PR D): prebuilt components (js/components.js). The validator refuses a
+// spec that uses one without "minVersion": "0.17.0" or later. Checked on the stored spec (expansion removes them).
+export const FEATURES_0_17 = [
+  { name: 'components', uses: (spec) => hasComponents(spec) },
+];
+export const isComponentSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_COMPONENTS) >= 0;
 export const isPagerSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_PAGER) >= 0;
 export const isDataSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_DATA) >= 0;
 // Does this spec ask for OneBase 0.14.0 or later?
@@ -329,9 +336,11 @@ export function whenHolds(when, v, kind) {
 // A spec has either top-level `blocks` (v1: one screen) or `screens` (v2), never both.
 // screens: [{ id, title, blocks }]; the first screen is home. 'back' is not a valid screen id.
 // A block is addressed by a ref string "<screenId>.<index>", e.g. "home.0".
+// 0.17.0: prebuilt components (js/components.js) are expanded here, so everything that reads screens sees base pieces;
+// the stored spec keeps the component.
 export function screensOf(spec) {
-  if (spec && Array.isArray(spec.screens)) return spec.screens;
-  return [{ id: 'home', title: (spec && spec.name) || '', blocks: (spec && spec.blocks) || [] }];
+  if (spec && Array.isArray(spec.screens)) return expandedList(spec, spec.screens, 'screens');
+  return [{ id: 'home', title: (spec && spec.name) || '', blocks: (spec && expandedList(spec, spec.blocks, 'blocks')) || [] }];
 }
 export const homeScreenId = (spec) => screensOf(spec)[0].id;
 export const screenById = (spec, id) => screensOf(spec).find((s) => s.id === id) || null;
@@ -550,7 +559,42 @@ export function kindsFit(want, have) {
 }
 
 // Returns a list of problems. Empty list means the spec is safe to render.
+// 0.17.0: a spec with prebuilt components is checked in two steps: the components' own parameters (with their own
+// messages, js/components.js), then the expanded spec. A problem the expansion still has is reported where the component
+// sits, so a repair never asks about nodes the model did not write.
 export function validateSpec(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec) || !hasComponents(spec)) return validateBase(spec);
+  const errs = componentErrors(spec);
+  if (!isComponentSpec(spec)) errs.push(`This interface uses components, which need OneBase ${MIN_VERSION_COMPONENTS}. Add "minVersion": "${MIN_VERSION_COMPONENTS}" to the spec.`);
+  const sites = componentSites(spec);
+  for (const e of validateBase(expandComponents(spec))) {
+    if (errs.includes(e)) continue;
+    const site = sites.find((x) => e.startsWith(`${x.at}:`) || e.startsWith(`${x.at} ›`));
+    const rest = e.slice(site ? site.at.length : 0).replace(/^:\s*/, '').replace(/^ › child (\d+)/, site && site.type === 'stat_tiles' ? 'item $1' : 'inside it, child $1').replace(/^ › /, 'inside it, ');
+    errs.push(site ? `${site.at} (${site.type}): ${rest} Check the ${site.type} parameters.` : e);
+  }
+  return [...new Set(errs)];
+}
+// Where each component sits, as the validator names the place ("Screen \"home\", block 2 › child 1").
+function componentSites(spec) {
+  const out = [];
+  const visit = (n, at, depth) => {
+    if (!n || typeof n !== 'object' || Array.isArray(n) || depth > 16) return;
+    if (COMPONENT_TYPES.includes(n.type)) { out.push({ at, type: n.type }); return; }
+    if (n.type === 'pager') (Array.isArray(n.pages) ? n.pages : []).forEach((p, pi) => (p && Array.isArray(p.children) ? p.children : []).forEach((c, i) => visit(c, `${at} › page ${pi + 1} › child ${i + 1}`, depth + 1)));
+    else if (isContainerType(n.type)) (Array.isArray(n.children) ? n.children : []).forEach((c, i) => visit(c, `${at} › child ${i + 1}`, depth + 1));
+  };
+  if (Array.isArray(spec.screens)) {
+    for (const sc of spec.screens) {
+      if (!sc || typeof sc !== 'object') continue;
+      const label = sc.id ? `Screen "${sc.id}"` : 'Screen';
+      if (sc.hero && COMPONENT_TYPES.includes(sc.hero.type)) out.push({ at: `${label}, hero`, type: sc.hero.type });
+      (Array.isArray(sc.blocks) ? sc.blocks : []).forEach((b, i) => visit(b, `${label}, block ${i + 1}`, 0));
+    }
+  } else (Array.isArray(spec.blocks) ? spec.blocks : []).forEach((b, i) => visit(b, `Block ${i + 1}`, 0));
+  return out;
+}
+function validateBase(spec) {
   const errs = [];
   const isStr = (v) => typeof v === 'string' && v.trim().length > 0;
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return ['Spec must be a JSON object.'];

@@ -2,7 +2,7 @@
 // No network: every test replaces globalThis.fetch.
 import { test, describe, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { getKey, setKey, askModel, getModel, setModel, MODELS, FREE_MODELS, FREE_FALLBACK, freeModelFor, modelLabel } from '../../js/agent.js';
+import { getKey, setKey, askModel, getModel, setModel, MODELS, FREE_MODELS, FREE_FALLBACK, freeModelFor, modelLabel, PROMPT_BUDGET } from '../../js/agent.js';
 import { validateSpec } from '../../js/spec.js';
 import { lintSpec } from '../../js/lint.js';
 import { trainingLog } from '../../js/seed.js';
@@ -121,7 +121,8 @@ describe('system prompt', () => {
     const sys = calls[0].body.system;
     for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>', 'link buttons on home']) assert.ok(sys.includes(word), word);
     assert.match(sys, /3 or more top-level destinations/);
-    assert.ok(sys.length < 21500, `system prompt is ${sys.length} chars`);
+    // 0.17.0 (Toolkit v2 PR D): the old fixed 21,500 cap became the explicit budget, at most 25% over the 0.16 prompt.
+    assert.ok(sys.length <= PROMPT_BUDGET.system, `system prompt is ${sys.length} chars`);
     assert.doesNotMatch(sys, /tab bars? (is|are) not|cannot (filter|edit)/i);
   });
   test('teaches the 1a and 1b card vocabulary and the session design rule', async () => {
@@ -134,23 +135,27 @@ describe('system prompt', () => {
     assert.match(sys, /what is stopping it/);
     assert.doesNotMatch(sys, /Things with parts get parent and child slots\.\s*Never say/);
   });
-  test('its worked example is a valid spec', async () => {
+  // 0.17.0: the worked examples moved out of SYSTEM into the new-build request (picked per request, js/examples.js).
+  test('its worked examples (in a new-build request) are valid specs', async () => {
     mockFetch(textReply('Sure.'));
-    await ask();
-    const m = /```json\n([\s\S]*?)\n```/.exec(calls[0].body.system);
-    assert.deepEqual(validateSpec(JSON.parse(m[1])), []);
+    await ask('workout tracker');
+    assert.ok(!/```json\n\{/.test(calls[0].body.system), 'SYSTEM carries no example spec');
+    const blocks = [...calls[0].body.messages.at(-1).content.matchAll(/```json\n([\s\S]*?)\n```/g)];
+    assert.ok(blocks.length >= 1);
+    for (const m of blocks) assert.deepEqual(validateSpec(JSON.parse(m[1])), []);
   });
 });
 
 describe('system prompt example', () => {
-  test('is the card-style Training Log and lints clean', async () => {
+  test('a workout request is shown the card-style Training Log (answer-first home), and it lints clean', async () => {
     mockFetch(textReply('Sure.'));
-    await ask();
-    const m = /```json\n([\s\S]*?)\n```/.exec(calls[0].body.system);
+    await ask('workout tracker');
+    const m = /```json\n([\s\S]*?)\n```/.exec(calls[0].body.messages.at(-1).content);
     const spec = JSON.parse(m[1]);
-    assert.deepEqual(lintSpec(spec), []);
-    assert.deepEqual(spec, JSON.parse(JSON.stringify(trainingLog)));
-    assert.equal(spec.minVersion, '0.5.0');
+    assert.deepEqual(lintSpec(spec, { build: true }), []);
+    assert.deepEqual(spec.needs, JSON.parse(JSON.stringify(trainingLog.needs)));
+    assert.deepEqual(spec.screens.find((s) => s.id === 'active'), JSON.parse(JSON.stringify(trainingLog.screens.find((s) => s.id === 'active'))));
+    assert.equal(spec.minVersion, '0.17.0');
     assert.deepEqual(spec.needs.map((n) => n.slot), ['workouts', 'exercises', 'sets']);
   });
 });

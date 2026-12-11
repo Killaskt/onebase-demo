@@ -4,14 +4,16 @@ import { showcases } from '../fixtures/toolkit-showcase.mjs';
 export const SHOW = () => showcases(new Date());
 
 export async function installShowcase(page, sc) {
+  // A showcase that reads a table another one fills (`after`) installs that one first.
+  if (sc.after) await installShowcase(page, SHOW().find((x) => x.id === sc.after));
   await page.evaluate(async ({ sc }) => {
     const db = await import('/js/db.js');
     const bindings = {};
     for (const need of sc.spec.needs) {
       const t = sc.tables.find((x) => x.name === sc.bindings[need.slot]);
-      db.createTable(t.name, t.columns);
       const keys = t.columns.map((c) => c.key);
-      for (const r of t.rows) db.run(`INSERT INTO "${t.name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, r);
+      if (!t.existing) db.createTable(t.name, t.columns);
+      if (!t.existing) for (const r of t.rows) db.run(`INSERT INTO "${t.name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, r);
       bindings[need.slot] = { table: t.name, access: need.access, columns: Object.fromEntries(keys.map((k) => [k, k])) };
     }
     db.batch((exec) => {

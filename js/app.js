@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, screensOf, blockAt, screenNodes, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, restoreRowValues, toggleRowCol, stepRowCol, moveRow, moveBoardCard, matrixTap, addRowFields, addRowFromSheet, shareListText, saveCalculator, calcResultsHtml } from './render.js';
+import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, restoreRowValues, undoStartCopy, toggleRowCol, stepRowCol, moveRow, moveBoardCard, matrixTap, addRowFields, addRowFromSheet, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
 import { tagAdd, tagRemove, tagKey, tagInput, commitPendingTags } from './tag-input.js';
 import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
@@ -29,6 +29,7 @@ import { wireAgentFab, FAB_DECOR } from './agent-fab.js';
 import { fabColors, fabStyle } from './fab-colors.js';
 import { baseScreen, exploreScreen, tableScreen, ownKeySheet, restorePickSheet, settingsSheet, entrySheet, askAbout, BACKUP_KEY } from './my-base.js';
 import { matrixCell } from './render-data.js';
+import { openAppChoice, noAppText } from './open-app.js';
 import { tableCsvRows, linksTo, updateEntry, revertEntry, deleteEntry, appsByTable } from './base-data.js';
 import { toCsv, tableLabel } from './base.js';
 import './share-core.js'; // sets globalThis.OneBaseShare (the same file the service worker loads)
@@ -1972,6 +1973,14 @@ function sheetHtml() {
       ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
       <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="act-confirm-go">${esc(s.label)}</button></div></div>`;
   }
+  if (s.kind === 'open-app') {
+    const fresh = s.fresh ? 'enter' : '';
+    s.fresh = false;
+    return `<div class="scrim ${fresh}" data-act="scrim"></div><div class="sheet edit ${fresh}" role="dialog" aria-label="Open which app?"><div class="grabber"></div>
+      <div class="sheet-head"><div><h2>Open which app?</h2><p>More than one app fills this table.</p></div></div>
+      <div class="card">${s.options.map((o) => `<button class="row item tap" data-act="open-app-pick" data-id="${esc(o.id)}"><span class="item-main"><span class="item-title">${esc(o.name)}</span></span>${ICON.chev}</button>`).join('')}</div>
+      <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button></div></div>`;
+  }
   if (s.kind === 'children-confirm') {
     const fresh = s.fresh ? 'enter' : '';
     s.fresh = false;
@@ -2118,6 +2127,7 @@ function render() {
   if (screenSheet && !state.sheet) screenSheet.focus({ preventScroll: true });
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
+  restorePagers();
   if (logKeep) {
     const f = $app.querySelector(`form.log-form[data-form="${CSS.escape(logKeep.ref)}"]`);
     if (f) for (const [n, val] of Object.entries(logKeep.vals)) {
@@ -3466,7 +3476,7 @@ const actions = {
         toCreate.push({ name, need });
         const cols = {};
         for (const col of need.columns) cols[col.key] = col.key;
-        bindings[need.slot] = { table: name, columns: cols, access: need.access };
+        bindings[need.slot] = { table: name, columns: cols, access: need.access, created: true };
       } else {
         const add = extendWith(need, c.table);
         if (add) { toExtend.push({ need, table: c.table, cols: add }); continue; }
@@ -3578,6 +3588,26 @@ const actions = {
     if (!m) { toast('That row no longer exists'); render(); return; }
     state.sheet = { kind: 'edit-row', slot: b.slot, row: m.id, values: Object.fromEntries(m.fields.map((f) => [f.key, f.value])), confirm: false, plan: null, error: null, fresh: true };
     render();
+  },
+  // ---- 0.16.0: pager, open another app ----
+  // A dot of a pager: go to that page (the track scrolls; the page is kept in the view so a redraw stays on it).
+  'tk-page'(el) { pagerGo(el.dataset.node, Number(el.dataset.page), true); },
+  // A tile with open {app: slot}: open the installed app that fills that slot's table (js/open-app.js). Never throws.
+  'open-app'(el) {
+    const v = state.view;
+    if (!v || v.type !== 'iface' || state.sheet) return;
+    try {
+      const pick = openAppChoice(loadInterfaces(), v.id, el.dataset.slot);
+      if (pick.kind === 'open') openOtherApp(pick.id);
+      else if (pick.kind === 'choose') { state.sheet = { kind: 'open-app', options: pick.options, fresh: true }; render(); }
+      else { toast(noAppText(pick.table ? tableLabel(pick.table) : '')); render(); }
+    } catch (err) { console.error(err); toast(noAppText('')); render(); }
+  },
+  'open-app-pick'(el) {
+    const s = state.sheet;
+    if (!s || s.kind !== 'open-app') return;
+    state.sheet = null;
+    if (getIface(el.dataset.id)) openOtherApp(el.dataset.id); else { toast('That app is no longer installed.'); render(); }
   },
   // ---- 0.15.0: matrix, board and calendar ----
   // Previous / next week or month on a matrix or calendar (0 goes back to now). The offset lives in the view only.
@@ -4051,6 +4081,40 @@ function rowControl(el, write) {
 
 // Run an action node of the open interface. insert, stamp and finish write at once; delete goes through the
 // same confirm sheet and Undo toast as the edit sheet's Delete (js/rows.js).
+// Open another installed app (the target of open {app}). The view of the one being left is remembered like any other.
+function openOtherApp(id) {
+  const saved = ui.stacks[id];
+  state.view = { type: 'iface', id, stack: Array.isArray(saved) ? [...saved] : undefined };
+  render();
+}
+
+// Pager: go to page `i` of the pager at `addr`: remember it in the view and scroll the track there.
+function pagerGo(addr, i, focus = false) {
+  const v = state.view;
+  if (!v || v.type !== 'iface' || !Number.isInteger(i) || i < 0) return;
+  const track = [...$app.querySelectorAll('[data-pager-track]')].find((t) => t.dataset.pagerTrack === addr);
+  if (!track) return;
+  const n = track.querySelectorAll('.tk-page').length;
+  if (i >= n) return;
+  (v.filters ||= {})[`page:${addr}`] = i;
+  pagerMark(track, i);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  track.scrollTo({ left: i * track.clientWidth, behavior: reduce ? 'auto' : 'smooth' });
+  if (focus) { const dot = track.parentElement.querySelector(`.tk-dot[data-page="${i}"]`); if (dot) dot.focus({ preventScroll: true }); }
+}
+// Which dot is on (no redraw: a redraw would wipe what is being typed on the page).
+function pagerMark(track, i) {
+  track.dataset.pageNow = String(i);
+  track.parentElement.querySelectorAll('.tk-dot').forEach((d, k) => { d.classList.toggle('on', k === i); if (k === i) d.setAttribute('aria-current', 'true'); else d.removeAttribute('aria-current'); });
+}
+// After a redraw each pager shows the page it was on, instantly.
+function restorePagers() {
+  $app.querySelectorAll('[data-pager-track]').forEach((t) => {
+    const i = Number(t.dataset.pageNow) || 0;
+    if (i > 0) { const prev = t.style.scrollBehavior; t.style.scrollBehavior = 'auto'; t.scrollLeft = i * t.clientWidth; t.style.scrollBehavior = prev; }
+  });
+}
+
 function performNodeAction(addr, rows, extra = {}) {
   const v = state.view;
   if (!v || v.type !== 'iface') return;
@@ -4073,6 +4137,21 @@ function performNodeAction(addr, rows, extra = {}) {
       if (r.changed) {
         showUndo([], 'Updated', { revert: () => restoreRowValues(iface, r.slot, r.id, r.prev) });
         whenSaved().then((ok) => { if (!ok) render(); });
+      }
+    } else if (r.op === 'start' && r.copied !== undefined) {
+      // 0.16.0: a flow started with copied rows (a workout from a routine). Go to it; Undo removes just what this made.
+      goFlowScreen(r.screen);
+      if (r.existed) toast('Already started. Carry on here.');
+      else {
+        const noun = String((iface.spec.needs.find((x) => x.slot === r.copySlot) || {}).label || r.copySlot).toLowerCase();
+        showUndo([], r.copied ? `Started with ${r.copied} ${r.copied === 1 && /s$/.test(noun) ? noun.slice(0, -1) : noun}${r.truncated ? ' (the first ones)' : ''}` : 'Started', {
+          revert: () => {
+            try { undoStartCopy(iface, r); } catch (e) { throw new Error(/added to it/.test(e.message) ? "it already has entries, so it was left as it is" : e.message); }
+            const cv = state.view;
+            if (cv && cv.type === 'iface' && cv.id === iface.id) { cv.stack = [homeScreenId(iface.spec)]; cv.ruleOpen = null; }
+          },
+        });
+        whenSaved().then((ok) => { if (ok) requestPersistence(); else render(); });
       }
     } else if (r.op === 'finish' && !activeFlow(iface)) {
       v.stack = [homeScreenId(iface.spec)];
@@ -4548,6 +4627,15 @@ $app.addEventListener('keydown', (e) => {
       return;
     }
   }
+  // A pager's track: arrows, Home and End move between pages (the track is focusable, so keyboard users can reach every page).
+  if (el.classList && el.classList.contains('tk-pager-track') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const n = el.querySelectorAll('.tk-page').length;
+    const cur = Number(el.dataset.pageNow) || 0;
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : Math.max(0, Math.min(n - 1, cur + (e.key === 'ArrowRight' ? 1 : -1)));
+    e.preventDefault();
+    pagerGo(el.dataset.pagerTrack, to);
+    return;
+  }
   if (e.key === 'Enter' && el.dataset && el.dataset.search) { e.preventDefault(); el.blur(); return; } // "search" on a phone keyboard closes it
   if (el.dataset && el.dataset.tagsInput !== undefined && tagKey(el, e)) return; // chip input: a comma or Enter adds a tag
   // Radio groups (choice, rating): arrow keys move the choice, like native radios.
@@ -4572,7 +4660,17 @@ $app.addEventListener('keydown', (e) => {
 $app.addEventListener('mousedown', (e) => { if (e.target.closest('[data-keepfocus]')) e.preventDefault(); });
 
 // The message list is a scroller; scroll events don't bubble, so listen in the capture phase.
-$app.addEventListener('scroll', (e) => { if (e.target.classList && e.target.classList.contains('chat')) updateToLatest(); }, true);
+$app.addEventListener('scroll', (e) => {
+  const t = e.target;
+  if (!t.classList) return;
+  if (t.classList.contains('chat')) updateToLatest();
+  // A pager's track: the page it settles on becomes the one the dots show and the view remembers.
+  if (t.classList.contains('tk-pager-track') && t.clientWidth > 0) {
+    const i = Math.round(t.scrollLeft / t.clientWidth);
+    const v = state.view;
+    if (v && v.type === 'iface' && String(i) !== t.dataset.pageNow && i >= 0 && i < t.querySelectorAll('.tk-page').length) { (v.filters ||= {})[`page:${t.dataset.pagerTrack}`] = i; pagerMark(t, i); }
+  }
+}, true);
 
 // Keep the message box above the on-screen keyboard (iOS standalone PWA, Safari, Android).
 $app.addEventListener('focusin', (e) => {

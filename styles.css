@@ -1885,3 +1885,29 @@ label.opt.model-pick { padding: 0; background: none; }
 .tk-sheet:focus { outline: none; }
 .tk-sheet-body { display: flex; flex-direction: column; gap: var(--sp-md); min-height: 0; overflow-y: auto; }
 .tk-backlinks .tk-empty { padding: 0; text-align: left; font: var(--t-caption); color: var(--ink-3); }
+
+/* ---- Toolkit v2, 0.16.0: pager, insight, open another app ---- */
+/* Pager: pages side by side inside the screen. The track scrolls and snaps to a page; the page never scrolls the screen sideways. */
+.tk-pager { display: flex; flex-direction: column; gap: var(--sp-xs); min-width: 0; max-width: 100%; }
+.tk-pager-track { display: flex; flex-direction: row; margin: calc(-1 * var(--sp-xs)); overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; border-radius: var(--r-lg); }
+.tk-pager-track::-webkit-scrollbar { display: none; }
+.tk-pager-track:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tk-page { flex: 0 0 100%; min-width: 0; box-sizing: border-box; scroll-snap-align: start; scroll-snap-stop: always; }
+.tk-page-body { display: flex; flex-direction: column; gap: var(--sp-md); min-width: 0; padding: var(--sp-xs); } /* room for a card's shadow, which the track would clip */
+.tk-pager-dots { display: flex; justify-content: center; align-items: center; margin-top: calc(-1 * var(--sp-sm)); }
+.tk-dot { display: inline-flex; align-items: center; justify-content: center; width: var(--tk-tap); height: var(--tk-tap); padding: 0; border: 0; background: none; border-radius: var(--r-pill); }
+.tk-dot > span { display: block; width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--line-strong); transition: width var(--d-press) var(--ease-out), background-color var(--d-press) var(--ease-out); }
+.tk-dot.on > span { width: 22px; background: var(--accent); }
+.tk-dot:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; }
+@media (prefers-reduced-motion: reduce) { .tk-dot > span { transition: none; } }
+
+/* Insight: a card with one plain sentence worked out on the device. */
+.tk-insight { display: flex; flex-direction: column; gap: var(--sp-xs); background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-lg); padding: var(--sp-md); border-left: 4px solid var(--accent); }
+.tk-insight-few, .tk-insight-none { border-left-color: var(--line-strong); }
+.tk-insight-title { font: var(--t-caption); color: var(--ink-2); text-transform: none; }
+.tk-insight-head { font: var(--t-title); letter-spacing: -0.01em; }
+.tk-insight-body { margin: 0; font: var(--t-body); overflow-wrap: anywhere; }
+.tk-insight-note { margin: 0; font: var(--t-caption); color: var(--ink-2); }
+
+/* A tile that opens another app. */
+.tk-open-app { cursor: pointer; }

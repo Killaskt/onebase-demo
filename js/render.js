@@ -8,7 +8,7 @@ import { tagsFieldHtml } from './tag-input.js';
 import { parseTime, fmtTime, parseWeekday, weekdayName, WEEKDAY_NAMES } from './times.js';
 import { resolveValue, trendValue } from './values.js';
 import { dayNumber, dayString, project } from './derived.js';
-import { isAggValue, isDerivedValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
+import { isAggValue, isDerivedValue, isToolkitType, kidsOf, COPY_MAX_ROWS, COLLECTION_LAYOUTS } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
 import { matrixCell, axisCond } from './render-data.js';
 
@@ -1087,7 +1087,7 @@ export function evalCalc(c, h, rc, ctx, cache) {
 // The calc objects of a template row (its text fields, and those of card and line children, and progress values).
 function calcsOf(t, out = []) {
   for (const k of ['title', 'subtitle', 'value', 'badge']) if (isCalcObj(t[k])) out.push(t[k]);
-  for (const c of t.children || []) {
+  for (const c of kidsOf(t)) {
     if (!c || c.type === 'collection') continue;
     if (c.type === 'card' || c.type === 'line') calcsOf(c, out);
     else if (c.type === 'progress') { if (isCalcObj(c.value)) out.push(c.value); }
@@ -1198,7 +1198,7 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
 // Fetch every nested collection of a template for all rows of this level at once, then go one level down.
 function prefetch(tpl, rows, slot, h, ctx, cache) {
   const found = [];
-  (function walk(x) { if (!x || typeof x !== 'object') return; if (x.type === 'collection') { found.push(x); return; } (x.children || []).forEach(walk); })(tpl);
+  (function walk(x) { if (!x || typeof x !== 'object') return; if (x.type === 'collection') { found.push(x); return; } kidsOf(x).forEach(walk); })(tpl);
   for (const c of found) {
     if (cache.has(c)) continue;
     const m = loadCollection(c, h, ctx, rows.map((r) => r.id), slot);
@@ -1514,7 +1514,7 @@ export function nextPosition(iface, slot, refOf = () => null) {
   const cur = m && m.m !== null && m.m !== undefined ? Number(m.m) : 0;
   return { key: t.col, value: (Number.isFinite(cur) ? Math.floor(cur) : 0) + 1 };
 }
-function insertRow(h, slot, vals, iface = null) {
+function insertRow(h, slot, vals, iface = null, exec = run) {
   if (iface) {
     const have = (k) => vals.has(k) && vals.get(k) !== null && vals.get(k) !== undefined && vals.get(k) !== '';
     const np = nextPosition(iface, slot, (k) => (vals.has(k) ? vals.get(k) : null));
@@ -1522,8 +1522,8 @@ function insertRow(h, slot, vals, iface = null) {
   }
   const keys = [...vals.keys()];
   try {
-    if (keys.length) run(`INSERT INTO ${h.T(slot)} (${keys.map((k) => h.C(slot, k)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => vals.get(k)));
-    else run(`INSERT INTO ${h.T(slot)} DEFAULT VALUES`);
+    if (keys.length) exec(`INSERT INTO ${h.T(slot)} (${keys.map((k) => h.C(slot, k)).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => vals.get(k)));
+    else exec(`INSERT INTO ${h.T(slot)} DEFAULT VALUES`);
   } catch (e) {
     if (/NOT NULL/i.test(String(e && e.message))) throw new Error(`Couldn't add: a required value is missing (${String(e.message).replace(/^.*: /, '')}).`);
     throw e;
@@ -1537,6 +1537,83 @@ export function restoreRowValues(iface, slot, id, prev) {
   const keys = Object.keys(prev || {}).filter((k) => h.meta(slot, k));
   if (!keys.length || !validId(id)) return;
   run(`UPDATE ${h.T(slot)} SET ${keys.map((k) => `${h.C(slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...keys.map((k) => prev[k]), Number(id)]);
+}
+
+// 0.16.0, start with copy: start the top-level flow `node.target` (a workout) and copy the rows of `copy.from` that point at
+// the enclosing row (a routine's items) into `copy.to` (the workout's exercises), one new row each, all in one save. When the
+// flow is already open nothing is written (no duplicate, nothing lost). Nothing in the source rows changes.
+// Returns { op: 'start', slot, id, screen, table, copied, copyIds, copySlot, existed, truncated }.
+function startWithCopy(iface, node, rows, h, env) {
+  const last = rows[rows.length - 1];
+  if (!last) throw new Error('There is no row to start from here.');
+  const tneed = needOf(iface.spec, node.target);
+  const tb = writable(iface, node.target);
+  if (!tneed || !tneed.flow || isChildFlow(tneed)) throw new Error('That can only start a flow.');
+  const base = { op: 'start', slot: node.target, table: tb.table, screen: tneed.flow.screen };
+  const open = openFlow(iface, node.target);
+  if (open) return { ...base, id: open.id, existed: true, copied: 0, copyIds: [], copySlot: node.copy.to, truncated: false };
+  const { from, to } = node.copy;
+  const fneed = needOf(iface.spec, from);
+  const toNeed = needOf(iface.spec, to);
+  const fb = iface.bindings[from];
+  const tob = writable(iface, to);
+  if (!fneed || !toNeed || !fb) throw new Error("Couldn't start: the rows to copy aren't available.");
+  const fromRef = fneed.columns.find((c) => c.kind === 'ref' && c.to === last.slot);
+  const toRef = toNeed.columns.find((c) => c.kind === 'ref' && c.to === node.target);
+  if (!fromRef || !toRef || !fb.columns[fromRef.key] || !tob.columns[toRef.key]) throw new Error("Couldn't start: the rows to copy aren't linked here.");
+  const ro = reorderTargets(iface.spec).find((t) => t.slot === from && fb.columns[t.col]);
+  const order = ro ? `${h.C(from, ro.col)} IS NULL, ${h.C(from, ro.col)} ASC, rowid ASC` : 'rowid ASC';
+  const cols = fneed.columns.filter((c) => c.kind !== 'ref' && fb.columns[c.key]);
+  const fetched = query(`SELECT rowid AS "__rid"${cols.map((c) => `, ${h.C(from, c.key)} AS ${qi(c.key)}`).join('')} FROM ${h.T(from)} WHERE ${h.C(from, fromRef.key)} = ? ORDER BY ${order} LIMIT ?`, [last.id, COPY_MAX_ROWS + 1]);
+  const truncated = fetched.length > COPY_MAX_ROWS;
+  const src = fetched.slice(0, COPY_MAX_ROWS);
+  const entries = Object.entries(node.copy.set || {});
+  const srcCols = entries.filter(([, v]) => typeof v === 'string' && /^\$src\./.test(v));
+  const rest = Object.fromEntries(entries.filter(([, v]) => !(typeof v === 'string' && /^\$src\./.test(v))));
+  const flowVals = insertValues(iface, h, node.target, node.set, env, new Map([[tneed.flow.start, nowIso()]]));
+  const copyIds = [];
+  let flowId = null;
+  batch((exec) => {
+    insertRow(h, node.target, flowVals, iface, exec);
+    flowId = Number(query('SELECT last_insert_rowid() AS id')[0].id);
+    for (const r of src) {
+      const auto = new Map([[toRef.key, flowId]]);
+      if (toNeed.flow) auto.set(toNeed.flow.start, nowStamp());
+      const vals = insertValues(iface, h, to, rest, env, auto);
+      for (const [k, v] of srcCols) {
+        const x = r[/^\$src\.(.+)$/.exec(v)[1]];
+        vals.set(k, x === undefined ? null : x);
+      }
+      insertRow(h, to, vals, iface, exec);
+      copyIds.push(Number(query('SELECT last_insert_rowid() AS id')[0].id));
+    }
+  });
+  return { ...base, id: flowId, existed: false, copied: copyIds.length, copyIds, copySlot: to, truncated };
+}
+
+// Undo a start with copy: remove the flow row and the copies it made, and nothing else. Refuses (and changes nothing) when
+// something else has been added under them since, such as sets logged in the new workout.
+export function undoStartCopy(iface, r) {
+  const h = helpers(iface);
+  writable(iface, r.slot);
+  writable(iface, r.copySlot);
+  const mine = new Set(r.copyIds.map(Number));
+  for (const need of iface.spec.needs) {
+    const b = iface.bindings[need.slot];
+    if (!b) continue;
+    for (const c of need.columns) {
+      if (c.kind !== 'ref' || !b.columns[c.key] || (c.to !== r.slot && c.to !== r.copySlot)) continue;
+      const ids = c.to === r.slot ? [r.id] : r.copyIds;
+      if (!ids.length) continue;
+      const found = query(`SELECT rowid AS r FROM ${h.T(need.slot)} WHERE ${h.C(need.slot, c.key)} IN (${ids.map(() => '?').join(',')})`, ids.map(Number));
+      const foreign = found.filter((x) => !(need.slot === r.copySlot && c.to === r.slot && mine.has(Number(x.r))));
+      if (foreign.length) throw new Error('something was added to it since');
+    }
+  }
+  batch((exec) => {
+    if (r.copyIds.length) exec(`DELETE FROM ${h.T(r.copySlot)} WHERE rowid IN (${r.copyIds.map(() => '?').join(',')})`, r.copyIds.map(Number));
+    exec(`DELETE FROM ${h.T(r.slot)} WHERE rowid = ?`, [Number(r.id)]);
+  });
 }
 
 // Run an action. insert, start, stamp and finish write here; delete is only resolved (the app confirms it, then
@@ -1601,6 +1678,7 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
     if (r && r.needsConfirm) return { op: 'finish-confirm', table: r.table, slot: node.target, children: r.children };
     return { op: 'finish', table: r ? r.table : h.table(node.target), slot: node.target, none: !r };
   }
+  if (node.op === 'start' && node.copy) return startWithCopy(iface, node, rows, h, env);
   if (node.op === 'start') {
     // A child flow (section 9): a new row with its start set to now and its ref set to the open parent.
     const need = needOf(iface.spec, node.target);

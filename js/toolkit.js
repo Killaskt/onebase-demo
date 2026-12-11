@@ -5,6 +5,7 @@
 
 export const MIN_VERSION_TOOLKIT = '0.14.0';
 export const MIN_VERSION_DATA = '0.15.0'; // matrix, board, calendar, heatmap, sparkline, time and weekday columns
+export const MIN_VERSION_PAGER = '0.16.0'; // pager, start with copy, insight, open another app
 
 // ---- vocabulary: names, never numbers (the renderer owns pixels, sizes and colours) ----
 export const SPACE_STEPS = ['none', 'xs', 'sm', 'md', 'lg', 'xl'];
@@ -23,8 +24,8 @@ export const ICON_SIZES = ['sm', 'md', 'lg'];
 export const RING_SIZES = ['sm', 'md', 'lg'];
 export const SPACER_SIZES = ['sm', 'md', 'lg'];
 
-export const CONTAINER_TYPES = ['stack', 'row', 'grid', 'section', 'scroller'];
-export const ELEMENT_TYPES = ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer'];
+export const CONTAINER_TYPES = ['stack', 'row', 'grid', 'section', 'scroller', 'pager'];
+export const ELEMENT_TYPES = ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer', 'insight'];
 // 0.15.0: data-shaped pieces. They read a whole slot (not the enclosing row), so a matrix, board or calendar never sits
 // inside a template; a heatmap or sparkline may (with scope "parent"). They are not in CONTAINER_TYPES: they hold no children.
 export const DATA_CONTAINER_TYPES = ['matrix', 'board', 'calendar'];
@@ -67,6 +68,21 @@ export const SPARK_BUCKETS_LIST = ['day', 'week', 'month'];
 export const DATA_SCOPES = ['open', 'row', 'parent'];
 export const BACKLINKS_MAX = 20;
 export const BACKLINKS_DEFAULT = 5;
+// 0.16.0: pager (in-screen pages), insight (a local compare of two slots), start with copy, open another app.
+export const PAGER_MIN_PAGES = 2;
+export const PAGER_MAX_PAGES = 6;
+export const PAGE_LABEL_MAX = 24;
+export const INSIGHT_BUCKETS = ['day', 'week'];
+export const INSIGHT_AGGS = ['sum', 'avg', 'count', 'max', 'min'];
+export const INSIGHT_RANGE = [7, 365];
+export const INSIGHT_MIN_PAIRS = 7; // fewer paired days or weeks: the card says how many more to log
+export const COPY_MAX_ROWS = 50;
+const SIDE_KEYS = ['of', 'date', 'col', 'agg', 'label'];
+// The nodes inside a container, in drawing order. A pager's are its pages' children one after the other, so an address
+// "home.0/3" is the fourth node of the pager whatever page it is on (the renderer cuts them back into pages).
+export const kidsOf = (n) => (!n || typeof n !== 'object' ? [] : n.type === 'pager'
+  ? (Array.isArray(n.pages) ? n.pages.flatMap((p) => (p && typeof p === 'object' && Array.isArray(p.children) ? p.children : [])) : [])
+  : (Array.isArray(n.children) ? n.children : []));
 
 // ---- value sources (VALUE): literal, "$row.col", today's calcs, table aggregates, trend ----
 export const AGG_FNS = ['count', 'sum', 'avg', 'min', 'max', 'latest'];
@@ -275,6 +291,8 @@ const TYPE_KEYS = {
   grid: ['children', 'columns', 'aspect', 'empty'],
   section: ['children', 'title', 'subtitle', 'action', 'collapsible', 'empty'],
   scroller: ['children', 'empty'],
+  pager: ['pages'],
+  insight: ['a', 'b', 'bucket', 'lag', 'range', 'title'],
   text: ['text', 'role'],
   number: ['value', 'label', 'unit', 'format', 'size', 'trend', 'better'],
   badge: ['text', 'value'],
@@ -289,7 +307,7 @@ const TYPE_KEYS = {
   backlinks: ['of', 'ref', 'template', 'limit', 'empty', 'where'],
   sparkline: ['of', 'x', 'y', 'agg', 'bucket', 'range', 'where', 'scope'],
 };
-const MAX_CHILDREN = { stack: CONTAINER_MAX_CHILDREN, row: ROW_MAX_CHILDREN, grid: GRID_MAX_CHILDREN, section: CONTAINER_MAX_CHILDREN, scroller: CONTAINER_MAX_CHILDREN };
+const MAX_CHILDREN = { stack: CONTAINER_MAX_CHILDREN, row: ROW_MAX_CHILDREN, grid: GRID_MAX_CHILDREN, section: CONTAINER_MAX_CHILDREN, scroller: CONTAINER_MAX_CHILDREN, pager: CONTAINER_MAX_CHILDREN };
 // What a container may hold inside a template (card children, line, plus every toolkit node). At screen level it holds
 // any screen block too; spec.js checks those with its block rules.
 export const TEMPLATE_CHILD_TYPES = ['collection', 'card', 'line', 'toggle', 'stepper', 'action', 'timer', 'progress', ...CONTAINER_TYPES, ...ELEMENT_TYPES, ...DATA_ELEMENT_TYPES];
@@ -328,7 +346,7 @@ export function checkToolkitNode(n, at, env, tk) {
   if (n.width != null && env.parent !== 'row') errs.push(`${at}: width only applies to a child of a row.`);
   if (n.span != null && env.parent !== 'grid') errs.push(`${at}: span only applies to a child of a grid.`);
   errs.push(...tk.checkWhen(n.when, at, env));
-  if (n.open != null) errs.push(...tk.openTarget(n.open, at));
+  if (n.open != null) errs.push(...(isObj(n.open) ? checkOpenApp(n.open, at, tk) : tk.openTarget(n.open, at)));
 
   if (DATA_TYPES.includes(t)) { errs.push(...checkDataNode(n, at, env, tk)); return errs; }
 
@@ -337,6 +355,7 @@ export function checkToolkitNode(n, at, env, tk) {
     const depth = cdepth + (env.tdepth || 0);
     if (depth > MAX_CONTAINER_DEPTH) { errs.push(`${at}: containers are nested more than ${MAX_CONTAINER_DEPTH} levels deep (each template around them counts as a level).`); return errs; }
     const max = MAX_CHILDREN[t];
+    if (t === 'pager') return [...errs, ...checkPager(n, at, env, tk, cdepth)];
     if (t === 'grid' && !isInt(n.columns, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS)) errs.push(`${at}: a grid needs columns: ${GRID_MIN_COLUMNS}, 3 or ${GRID_MAX_COLUMNS}.`);
     if (t === 'grid') oneOf(errs, at, 'aspect', n.aspect, GRID_ASPECTS);
     if (t === 'row') {
@@ -366,6 +385,7 @@ export function checkToolkitNode(n, at, env, tk) {
     return errs;
   }
 
+  if (t === 'insight') { errs.push(...checkInsight(n, at, tk)); return errs; }
   if (t === 'text') {
     if (!shortText(n.text, TEXT_MAX)) errs.push(`${at}: a text needs "text" (1 to ${TEXT_MAX} characters).`);
     else errs.push(...checkTokens(n.text, at, 'text', env, tk));
@@ -410,6 +430,68 @@ export function checkToolkitNode(n, at, env, tk) {
   }
   if (t === 'spacer') { oneOf(errs, at, 'size', n.size, SPACER_SIZES); return errs; }
   return errs; // divider: shared attributes only
+}
+
+// open: {app: slot}: opens the installed app that writes the table bound to this interface's slot (js/open-app.js picks it).
+function checkOpenApp(o, at, tk) {
+  const extra = Object.keys(o).filter((k) => k !== 'app');
+  if (extra.length) return [`${at}: open has no ${extra.map((k) => `"${k}"`).join(', ')} (to open another app use {"app": slot}).`];
+  if (typeof o.app !== 'string' || !tk.slots[o.app]) return [`${at}: open {"app": "${o.app}"} must name a slot of this interface: the app that fills that table is the one that opens.`];
+  return [];
+}
+
+// pager: {pages: [{label, children: [nodes]}]}, 2 to 6 pages that scroll sideways inside the screen, with dots.
+function checkPager(n, at, env, tk, cdepth) {
+  const errs = [];
+  if (!Array.isArray(n.pages) || n.pages.length < PAGER_MIN_PAGES || n.pages.length > PAGER_MAX_PAGES) return [`${at}: a pager needs pages: a list of ${PAGER_MIN_PAGES} to ${PAGER_MAX_PAGES} pages, each {"label": text, "children": [nodes]} (use a stack for a single page).`];
+  const inTemplate = (env.rows && env.rows.length > 0) || (env.tdepth || 0) > 0;
+  n.pages.forEach((p, pi) => {
+    const pat = `${at} › page ${pi + 1}`;
+    if (!isObj(p)) { errs.push(`${pat}: a page must be {"label": text, "children": [nodes]}.`); return; }
+    for (const k of Object.keys(p)) if (!['label', 'children'].includes(k)) errs.push(`${pat}: a page has no "${k}" (it takes label and children).`);
+    if (!shortText(p.label, PAGE_LABEL_MAX)) errs.push(`${pat}: a page needs a label (1 to ${PAGE_LABEL_MAX} characters): it names the dot for screen readers.`);
+    if (!Array.isArray(p.children) || p.children.length === 0 || p.children.length > CONTAINER_MAX_CHILDREN) { errs.push(`${pat}: a page needs children: a list of 1 to ${CONTAINER_MAX_CHILDREN} nodes.`); return; }
+    p.children.forEach((c, i) => {
+      const cat = `${pat} › child ${i + 1}`;
+      if (inTemplate && isObj(c) && DATA_CONTAINER_TYPES.includes(c.type)) { errs.push(`${cat}: a ${c.type} draws a whole table, so it can't sit inside a collection template or card. Put it on the screen, in a stack, section or grid.`); return; }
+      if (inTemplate && isObj(c) && !TEMPLATE_CHILD_TYPES.includes(c.type)) { errs.push(`${cat}: inside a template a pager can hold ${listOf(TEMPLATE_CHILD_TYPES)}, not "${c.type}".`); return; }
+      errs.push(...tk.checkChild(c, cat, { ...env, cdepth, parent: 'pager', level: env.level + 1 }));
+    });
+  });
+  return errs;
+}
+
+// insight: a sentence computed on the device from two slots over time ("on days you slept more, you trained harder").
+// {a: {of, date, col?, agg?, label?}, b: {...}, bucket?: day|week, lag?: 0|1, range?: 7-365 days, title?}.
+function checkInsight(n, at, tk) {
+  const errs = [];
+  const sides = {};
+  for (const which of ['a', 'b']) {
+    const s = n[which];
+    const w = `${at}: insight ${which}`;
+    if (!isObj(s)) { errs.push(`${w} must be {"of": slot, "date": dateColumn, "col": numberColumn, "agg": "avg"}.`); continue; }
+    const extra = Object.keys(s).filter((k) => !SIDE_KEYS.includes(k));
+    if (extra.length) errs.push(`${w} has no ${extra.map((k) => `"${k}"`).join(', ')} (it takes ${SIDE_KEYS.join(', ')}).`);
+    const os = typeof s.of === 'string' ? tk.slots[s.of] : null;
+    if (!os) { errs.push(`${w}: "of" must name a slot of this interface (got "${s.of}").`); continue; }
+    const d = typeof s.date === 'string' ? os.cols[s.date] : null;
+    if (!d) errs.push(`${w}: date "${s.date}" is not a column of slot "${s.of}".`);
+    else if (!DATE_KINDS.includes(d.kind)) errs.push(`${w}: date must be a date or datetime column, "${s.date}" is ${d.kind}.`);
+    const agg = s.agg == null ? (s.col == null ? 'count' : 'avg') : s.agg;
+    if (!INSIGHT_AGGS.includes(agg)) errs.push(`${w}: agg must be one of ${INSIGHT_AGGS.join(', ')}.`);
+    const c = s.col == null ? null : os.cols[s.col];
+    if (s.col != null && !c) errs.push(`${w}: col "${s.col}" is not a column of slot "${s.of}".`);
+    else if (c && !numericKind(c.kind)) errs.push(`${w}: col must be a number or duration column, "${s.col}" is ${c.kind}.`);
+    else if (agg !== 'count' && s.col == null) errs.push(`${w}: ${agg} needs "col", a number column of slot "${s.of}" (count needs none).`);
+    if (s.label != null && !shortText(s.label, 24)) errs.push(`${w}: label must be text of 1 to 24 characters.`);
+    sides[which] = { of: s.of, date: s.date, col: s.col ?? null, agg };
+  }
+  if (sides.a && sides.b && sides.a.of === sides.b.of && sides.a.col === sides.b.col && sides.a.agg === sides.b.agg) errs.push(`${at}: insight a and b are the same figure; compare two different columns or slots.`);
+  oneOf(errs, at, 'bucket', n.bucket, INSIGHT_BUCKETS);
+  if (n.lag != null && n.lag !== 0 && n.lag !== 1) errs.push(`${at}: lag must be 0 (same ${n.bucket || 'day'}) or 1 (b the ${n.bucket || 'day'} after a).`);
+  if (n.range != null && !isInt(n.range, INSIGHT_RANGE[0], INSIGHT_RANGE[1])) errs.push(`${at}: range must be a whole number of days from ${INSIGHT_RANGE[0]} to ${INSIGHT_RANGE[1]}.`);
+  optText(errs, at, 'title', n.title, 60);
+  return errs;
 }
 
 // The VALUE objects a node holds in its own keys (not its children): calcs, aggregates and trends.

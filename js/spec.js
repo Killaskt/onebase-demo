@@ -4,7 +4,7 @@ import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
 import { validateLook } from './look.js';
-import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue } from './toolkit.js';
+import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER, kidsOf, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue } from './toolkit.js';
 
 // The column kinds before Toolkit v2 (tool params keep exactly these).
 const MATRIX_LIKE = ['matrix', 'board', 'calendar']; // data-shaped containers: whole-table pieces, never inside a template
@@ -100,6 +100,15 @@ export const FEATURES_0_15 = [
   { name: 'goal and projection charts', uses: (spec) => anyNode(spec, (n) => n.type === 'chart' && (n.goal != null || n.projection != null || n.by != null)) },
   { name: 'derived values', uses: (spec) => anyNode(spec, (n) => nodeValues(n).some(isDerivedValue) || (n.type === 'collection' && n.sort != null && typeof n.sort === 'object' && n.sort.by !== undefined)) },
 ];
+// Features that need OneBase 0.16.0 (Toolkit v2, PR C): the pager, start with copy, insight and open another app. The
+// validator refuses a spec that uses one without "minVersion": "0.16.0" or later.
+export const FEATURES_0_16 = [
+  { name: 'pager', uses: (spec) => anyNode(spec, (n) => n.type === 'pager') },
+  { name: 'start with copy', uses: (spec) => anyNode(spec, (n) => n.type === 'action' && n.op === 'start' && n.copy != null) },
+  { name: 'insight', uses: (spec) => anyNode(spec, (n) => n.type === 'insight') },
+  { name: 'open another app', uses: (spec) => anyNode(spec, (n) => !!n.open && typeof n.open === 'object' && !Array.isArray(n.open)) },
+];
+export const isPagerSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_PAGER) >= 0;
 export const isDataSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_DATA) >= 0;
 // Does this spec ask for OneBase 0.14.0 or later?
 export const isToolkitSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_TOOLKIT) >= 0;
@@ -203,7 +212,7 @@ export function walkNodes(spec, fn) {
     if (n.type === 'matrix' && n.cell) go(n.cell, depth + 1);
     if (n.groupTemplate) go(n.groupTemplate, depth + 1);
     if (sectionAction(n)) go(n.action, depth + 1);
-    if (Array.isArray(n.children)) for (const c of n.children) go(c, depth + 1);
+    for (const c of kidsOf(n)) go(c, depth + 1);
   };
   for (const sc of screensOf(spec)) {
     if (sc && sc.hero) go(sc.hero, 0);
@@ -235,7 +244,7 @@ export function allNodes(spec) {
     }
     const tpl = inTemplate || n.type === 'card' || n.type === 'line';
     if (sectionAction(n)) go(n.action, screen, `${addr}/a`, rows, tpl, depth + 1);
-    if (Array.isArray(n.children)) n.children.forEach((c, i) => go(c, screen, `${addr}/${i}`, rows, tpl, depth + 1));
+    kidsOf(n).forEach((c, i) => go(c, screen, `${addr}/${i}`, rows, tpl, depth + 1));
   };
   for (const sc of screensOf(spec)) {
     if (!sc || typeof sc !== 'object') continue;
@@ -274,7 +283,7 @@ export function countNodes(node, depth = 0) {
   if (node.type === 'matrix' && node.cell) n += countNodes(node.cell, depth + 1);
   if (node.groupTemplate) n += countNodes(node.groupTemplate, depth + 1);
   if (sectionAction(node)) n += countNodes(node.action, depth + 1);
-  if (Array.isArray(node.children)) for (const c of node.children) n += countNodes(c, depth + 1);
+  for (const c of kidsOf(node)) n += countNodes(c, depth + 1);
   return n;
 }
 // Address of a nested node: "<screen>.<block>" (or "<screen>.hero", 0.14.0) then "/t" into a collection's template,
@@ -294,7 +303,7 @@ export function nodeAt(spec, addr) {
     else if (node.type === 'matrix' && seg === 'c' && node.cell) { slots.push(node.slot); node = node.cell; }
     else if (node.type === 'collection' && seg === 'g' && node.groupTemplate && node.groupBy) { group = node; node = node.groupTemplate; }
     else if (seg === 'a' && sectionAction(node)) node = node.action;
-    else if ((node.type === 'card' || node.type === 'line' || isContainerType(node.type)) && /^\d+$/.test(seg) && Array.isArray(node.children) && node.children[Number(seg)]) node = node.children[Number(seg)];
+    else if ((node.type === 'card' || node.type === 'line' || isContainerType(node.type)) && /^\d+$/.test(seg) && kidsOf(node)[Number(seg)]) node = kidsOf(node)[Number(seg)];
     else return null;
   }
   return { node, slots, group };
@@ -339,8 +348,8 @@ export function blockAt(spec, ref) {
   let node = (s && s.blocks && s.blocks[Number(m[2])]) || null;
   if (!m[3]) return node;
   for (const seg of m[3].slice(1).split('/')) {
-    if (!node || typeof node !== 'object' || !isContainerType(node.type) || !Array.isArray(node.children)) return null;
-    node = node.children[Number(seg)] || null;
+    if (!node || typeof node !== 'object' || !isContainerType(node.type)) return null;
+    node = kidsOf(node)[Number(seg)] || null;
   }
   return node && typeof node === 'object' ? node : null;
 }
@@ -352,7 +361,7 @@ export function screenNodes(spec, screenId) {
   const go = (n, ref, depth) => {
     if (!n || typeof n !== 'object' || Array.isArray(n) || depth > 16) return;
     out.push({ ref, node: n });
-    if (isContainerType(n.type) && Array.isArray(n.children)) n.children.forEach((c, i) => go(c, `${ref}/${i}`, depth + 1));
+    if (isContainerType(n.type)) kidsOf(n).forEach((c, i) => go(c, `${ref}/${i}`, depth + 1));
   };
   ((s && s.blocks) || []).forEach((b, i) => go(b, `${s.id}.${i}`, 0));
   return out;
@@ -492,7 +501,7 @@ export function reorderTargets(spec) {
     const enc = n.type === 'collection' ? n.slot : enclosing;
     if (n.template) go(n.template, screenId, enc, depth + 1);
     if (n.groupTemplate) go(n.groupTemplate, screenId, enc, depth + 1);
-    if (Array.isArray(n.children)) for (const c of n.children) go(c, screenId, enc, depth + 1);
+    for (const c of kidsOf(n)) go(c, screenId, enc, depth + 1);
   };
   for (const sc of screensOf(spec)) for (const b of (sc && sc.blocks) || []) go(b, sc && sc.id, null, 0);
   return out;
@@ -840,6 +849,57 @@ export function validateSpec(spec) {
       for (const k of [p.a, p.b]) if (!keys.includes(k)) errs.push(`${at}: slot "${s.need.slot}" has two related refs ("${p.a}" and "${p.b}"); set both (${k} is missing).`);
     }
   };
+  // 0.16.0: {op: "start", target: flowSlot, set?, copy: {from, to, set}}. Inside a row of a template slot (a routine) it
+  // starts the top-level flow (a workout) and copies that row's children (`from`: rows with a ref to it) into `to` (rows
+  // with a ref to the new flow). In copy.set a value is a literal, "$src.col" (the copied row's column), "$last.col" or "$now".
+  const compatKinds = (src, dst) => src.kind === dst.kind ? (src.kind !== 'choice' || (Array.isArray(src.options) && Array.isArray(dst.options) && src.options.every((o) => dst.options.includes(o))))
+    : (isNumeric(src.kind) && isNumeric(dst.kind)) || (DATE_KINDS.includes(src.kind) && DATE_KINDS.includes(dst.kind)) || (dst.kind === 'text' && isTextish(src.kind));
+  const checkStartCopy = (n, at, env, s) => {
+    const c = n.copy;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) { errs.push(`${at}: copy must be {"from": slot, "to": slot, "set": {column: "$src.column"}}.`); return; }
+    const extra = Object.keys(c).filter((k) => !['from', 'to', 'set'].includes(k));
+    if (extra.length) errs.push(`${at}: copy has no ${extra.map((k) => `"${k}"`).join(', ')} (it takes from, to, set).`);
+    const rs = rowSlotOf(env, at, 'start with copy');
+    const f = s.need.flow;
+    if (!f) { errs.push(`${at}: start with copy needs a flow slot to start (a workout, a session); "${n.target}" has no flow.`); return; }
+    if (f.screen == null) { errs.push(`${at}: start with copy starts a top-level flow; "${n.target}" is a child flow (start it without copy).`); return; }
+    if (!canWrite(s.need.access)) errs.push(`${at}: start needs write access on slot "${n.target}".`);
+    if (n.set != null && (typeof n.set !== 'object' || Array.isArray(n.set))) { errs.push(`${at}: set must be an object of column values.`); return; }
+    for (const [k, v] of Object.entries(n.set || {})) {
+      if (!s.cols[k]) errs.push(`${at}: set "${k}" is not a column of slot "${n.target}".`);
+      else if (k === f.start || k === f.end) errs.push(`${at}: start fills "${k}" itself; leave it out of set.`);
+      else checkSetValue(at, k, s.cols[k], v, env, s);
+    }
+    const from = typeof c.from === 'string' ? slots[c.from] : null;
+    const to = typeof c.to === 'string' ? slots[c.to] : null;
+    if (!from) errs.push(`${at}: copy from "${c.from}" is not a slot of this interface (the rows to copy, such as the items of a routine).`);
+    if (!to) errs.push(`${at}: copy to "${c.to}" is not a slot of this interface (where the copies go, such as the exercises of a workout).`);
+    if (!from || !to) return;
+    if (from === to) errs.push(`${at}: copy from and to are the same slot ("${c.from}"); copy into a different slot.`);
+    const fromRefs = rs ? Object.values(from.cols).filter((x) => x.kind === 'ref' && x.to === rs.need.slot) : [];
+    if (rs && fromRefs.length !== 1) errs.push(`${at}: copy from "${c.from}" needs exactly one ref column pointing to "${rs.need.slot}" (the row the action sits in); it has ${fromRefs.length}.`);
+    const toRefs = Object.values(to.cols).filter((x) => x.kind === 'ref' && x.to === n.target);
+    if (toRefs.length !== 1) errs.push(`${at}: copy to "${c.to}" needs exactly one ref column pointing to "${n.target}" (the flow being started); it has ${toRefs.length}.`);
+    if (!canWrite(to.need.access)) errs.push(`${at}: copy to needs write access on slot "${c.to}".`);
+    if (c.set == null || typeof c.set !== 'object' || Array.isArray(c.set) || !Object.keys(c.set).length) { errs.push(`${at}: copy.set needs at least one column, like {"name": "$src.name"}.`); return; }
+    const parent = toRefs.length === 1 ? toRefs[0].key : null;
+    for (const [k, v] of Object.entries(c.set)) {
+      const dc = to.cols[k];
+      if (!dc) { errs.push(`${at}: copy.set "${k}" is not a column of slot "${c.to}".`); continue; }
+      if (k === parent) { errs.push(`${at}: copy fills "${k}" itself (it points at the new ${n.target} row); leave it out of copy.set.`); continue; }
+      if (to.need.flow && (k === to.need.flow.start || k === to.need.flow.end)) { errs.push(`${at}: copy fills "${k}" itself; leave it out of copy.set.`); continue; }
+      const sm = typeof v === 'string' ? /^\$src\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v) : null;
+      if (typeof v === 'string' && /^\$src(\.|$)/.test(v) && !sm) { errs.push(`${at}: copy.set "${k}": "${v}" isn't a known token (use $src.column).`); continue; }
+      if (sm) {
+        const sc = from.cols[sm[1]];
+        if (!sc) errs.push(`${at}: copy.set "${k}": "${sm[1]}" is not a column of slot "${c.from}".`);
+        else if (sc.kind === 'ref' || dc.kind === 'ref') errs.push(`${at}: copy.set "${k}": a copy never carries a link ("${dc.kind === 'ref' ? k : sm[1]}" is a ref column).`);
+        else if (!compatKinds(sc, dc)) errs.push(`${at}: copy.set "${k}": "$src.${sm[1]}" (${sc.kind}) is not the same kind of value as "${k}" (${dc.kind}).`);
+      } else if (typeof v === 'string' && /^\$row(\.|$)/.test(v)) errs.push(`${at}: copy.set "${k}": $row is not available while copying; use $src.column for the copied row.`);
+      else checkSetValue(at, k, dc, v, env, to);
+    }
+    checkRefPairs(at, to, [...Object.keys(c.set), ...(parent ? [parent] : [])]);
+  };
   // Section 13: when = { col, op: empty | notEmpty | eq, value } on a column of the enclosing row.
   const checkWhen = (w, at, env) => {
     if (w == null) return;
@@ -1044,6 +1104,7 @@ export function validateSpec(spec) {
       if (n.op === 'start') {
         const s = typeof n.target === 'string' ? slots[n.target] : null;
         if (!s) { errs.push(`${at}: start target "${n.target}" is not a slot of this interface.`); return; }
+        if (n.copy != null) { checkStartCopy(n, at, env, s); return; }
         const f = s.need.flow;
         if (!f || f.screen != null) { errs.push(`${at}: start needs a child flow slot (a flow with screen null); "${n.target}" is not one. Use a button to start a top-level flow.`); return; }
         if (!canWrite(s.need.access)) errs.push(`${at}: start needs write access on slot "${n.target}".`);
@@ -1411,7 +1472,7 @@ export function validateSpec(spec) {
   // the per-screen filter, search and calculator limits.
   const toolkitSpec = isToolkitSpec(spec);
   const nodeLimit = toolkitSpec ? MAX_NODES_PER_SCREEN_V2 : MAX_NODES_PER_SCREEN;
-  const levelTypes = (blocks) => { const out = []; const go = (n) => { if (!n || typeof n !== 'object' || out.length > 999) return; out.push(n.type); if (isContainerType(n.type) && Array.isArray(n.children)) n.children.forEach(go); }; blocks.forEach(go); return out; };
+  const levelTypes = (blocks) => { const out = []; const go = (n) => { if (!n || typeof n !== 'object' || out.length > 999) return; out.push(n.type); if (isContainerType(n.type)) kidsOf(n).forEach(go); }; blocks.forEach(go); return out; };
   if (v2) {
     spec.screens.forEach((sc) => {
       if (!sc || typeof sc !== 'object') return;
@@ -1465,6 +1526,11 @@ export function validateSpec(spec) {
   if (!isDataSpec(spec)) {
     const used = FEATURES_0_15.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
     if (used.length) errs.push(`This interface uses ${used.join(', ')}, which need OneBase ${MIN_VERSION_DATA}. Add "minVersion": "${MIN_VERSION_DATA}" to the spec.`);
+  }
+  // 0.16.0 pieces (pager, start with copy, insight, open another app) need "minVersion": "0.16.0".
+  if (!isPagerSpec(spec)) {
+    const used = FEATURES_0_16.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
+    if (used.length) errs.push(`This interface uses ${used.join(', ')}, which need OneBase ${MIN_VERSION_PAGER}. Add "minVersion": "${MIN_VERSION_PAGER}" to the spec.`);
   }
   return errs;
 }

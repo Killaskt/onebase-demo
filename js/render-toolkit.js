@@ -12,7 +12,8 @@ import { fmtDuration } from './spec.js';
 import { resolveValue, percentChangeText } from './values.js';
 import { parseTags } from './tags.js';
 import { matrixHtml, boardHtml, calendarHtml, heatmapHtml, sparklineHtml, backlinksHtml } from './render-data.js';
-import { SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, GRID_ASPECTS, NUMBER_SIZES, ICON_SIZES, RING_SIZES, SPACER_SIZES, isContainerType } from './toolkit.js';
+import { insightHtml } from './render-insight.js';
+import { SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, GRID_ASPECTS, NUMBER_SIZES, ICON_SIZES, RING_SIZES, SPACER_SIZES, PAGER_MAX_PAGES, isContainerType } from './toolkit.js';
 
 const pick = (v, list, dflt = null) => (list.includes(v) ? v : dflt);
 const isBlank = (v) => v === null || v === undefined || v === '';
@@ -163,6 +164,31 @@ function containerHtml(n, addr, env) {
   return '';
 }
 
+// Pager: 2 to 6 pages side by side inside the screen. The track scrolls sideways and snaps to a page (swipe, trackpad, the
+// arrow keys on the focused track); the dots below are buttons that go to a page. The page the person is on lives in the view
+// (filters "page:<addr>") so a redraw keeps it. Children are addressed through all pages in order (kidsOf), so a page's
+// first child continues where the page before it ended.
+export const pagerIndex = (ctx, addr, count) => {
+  const v = Number(ctx && ctx.filters && ctx.filters[`page:${addr}`]);
+  return Number.isInteger(v) && v >= 0 && v < count ? v : 0;
+};
+function pagerHtml(n, addr, env) {
+  const pages = (Array.isArray(n.pages) ? n.pages : []).slice(0, PAGER_MAX_PAGES);
+  if (!pages.length) return '';
+  const cur = pagerIndex(env.ctx, addr, pages.length);
+  let at = 0;
+  const bodies = pages.map((p) => {
+    const kids = (Array.isArray(p.children) ? p.children : []).map((c) => { const i = at++; return cellHtml(c, env.child(c, `${addr}/${i}`), 'pager'); }).join('');
+    return kids;
+  });
+  const total = pages.length;
+  const label = (p, i) => String(p.label || `Page ${i + 1}`);
+  const slides = pages.map((p, i) => `<section class="tk-page" role="group" aria-roledescription="page" aria-label="${esc(`${i + 1} of ${total}: ${label(p, i)}`)}" data-page="${i}"><div class="tk-page-body tk-stack">${bodies[i]}</div></section>`).join('');
+  const dots = pages.map((p, i) => `<button type="button" class="tk-dot${i === cur ? ' on' : ''}" data-act="tk-page" data-node="${esc(addr)}" data-page="${i}" aria-label="${esc(`${label(p, i)}, page ${i + 1} of ${total}`)}"${i === cur ? ' aria-current="true"' : ''}><span aria-hidden="true"></span></button>`).join('');
+  const cls = sharedClasses(n, true);
+  return `<div class="tk ${cls.join(' ')} tk-pager" data-pager="${esc(addr)}" role="group" aria-roledescription="carousel" aria-label="${esc(pages.map(label).join(', '))}"><div class="tk-pager-track" data-pager-track="${esc(addr)}" data-page-now="${cur}" tabindex="0" aria-label="${esc(`Pages, ${total}. Use the arrow keys to move between them.`)}">${slides}</div><div class="tk-pager-dots">${dots}</div></div>`;
+}
+
 function sectionHtml(n, addr, env) {
   const kids = (Array.isArray(n.children) ? n.children : []).map((c, i) => cellHtml(c, env.child(c, `${addr}/${i}`), 'section')).join('');
   const body = kids || (n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '');
@@ -182,7 +208,9 @@ function sectionHtml(n, addr, env) {
 // A node with `open` (inside a template row) opens that screen for the row when tapped, as list.open does.
 function openWrap(n, html, env) {
   const row = env.rc && env.rc[env.rc.length - 1];
-  if (!html || !n.open || !row) return html;
+  // open: {app: slot} opens the app that fills that table (no row needed), see js/open-app.js.
+  if (html && n.open && typeof n.open === 'object' && !Array.isArray(n.open) && typeof n.open.app === 'string') return `<button type="button" class="tk-open tk-open-app" data-act="open-app" data-slot="${esc(n.open.app)}">${html}</button>`;
+  if (!html || typeof n.open !== 'string' || !row) return html;
   return `<button type="button" class="tk-open" data-act="open-row" data-to="${esc(n.open)}" data-row="${esc(row.id)}">${html}</button>`;
 }
 
@@ -192,6 +220,8 @@ export function toolkitHtml(n, addr, env) {
   let html = '';
   switch (n.type) {
     case 'stack': case 'row': case 'grid': case 'scroller': html = containerHtml(n, addr, env); break;
+    case 'pager': html = pagerHtml(n, addr, env); break;
+    case 'insight': html = insightHtml(n, addr, env); break;
     case 'section': html = sectionHtml(n, addr, env); break;
     case 'text': html = textHtml(n, env); break;
     case 'number': html = numberHtml(n, env); break;

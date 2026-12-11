@@ -299,4 +299,157 @@ function weightGoal(today) {
   return { id: 'tk-weight', spec, tables: [{ name: 'tk_weights', columns: spec.needs[0].columns, rows }], bindings: { weights: 'tk_weights' } };
 }
 
-export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today), habits(today), jobs(today), timetable(), plans(today), trends(today), garden(today), notes(today), weightGoal(today)];
+// ---- PR C (0.16.0): routines (start + copy), a pager of summary cards, an insight, open another app ----
+
+// (l) Routines: each routine card lists its items; "Start" starts a workout and copies the items into it as exercises.
+function routines() {
+  const spec = {
+    name: 'Routines', icon: '🏋️', minVersion: '0.16.0', look: { hue: 150, mood: 'calm', surface: 'cards', shape: 'soft', density: 'roomy' },
+    needs: [
+      { slot: 'routines', label: 'Routines', access: 'write', columns: [col('name', 'text')] },
+      { slot: 'items', label: 'Routine items', access: 'write', columns: [col('routine', 'ref', { to: 'routines' }), col('name', 'text'), col('weight', 'number'), col('reps', 'number', { whole: true })] },
+      { slot: 'workouts', label: 'Workouts', access: 'write', flow: { start: 'started_at', end: 'done_at', screen: 'active' }, columns: [col('started_at', 'datetime'), col('done_at', 'datetime', { optional: true }), col('routine', 'ref', { to: 'routines', optional: true })] },
+      { slot: 'exercises', label: 'Exercises', access: 'write', columns: [col('workout', 'ref', { to: 'workouts' }), col('name', 'text'), col('weight', 'number'), col('reps', 'number', { whole: true }), col('done', 'boolean')] },
+    ],
+    screens: [
+      { id: 'home', title: 'Routines', header: 'compact', blocks: [
+        { type: 'collection', slot: 'routines', gap: 'md', empty: 'No routines yet', template: { type: 'card', title: '$row.name', children: [
+          { type: 'collection', slot: 'items', scope: 'parent', empty: 'No items', template: { type: 'line', title: '$row.name', value: '$row.reps' } },
+          { type: 'action', label: 'Start', op: 'start', target: 'workouts', set: { routine: '$row' }, copy: { from: 'items', to: 'exercises', set: { name: '$src.name', weight: '$src.weight', reps: '$src.reps', done: 0 } }, style: 'primary' },
+          { type: 'action', label: '+ Item', op: 'insert', target: 'items', set: { routine: '$row', name: 'New exercise', weight: 0, reps: 8 }, style: 'secondary' },
+        ] } },
+        { type: 'form', slot: 'routines', submit: 'Add routine', fields: [{ col: 'name' }] },
+      ] },
+      { id: 'active', title: 'Workout', blocks: [
+        { type: 'collection', slot: 'exercises', scope: 'open', empty: 'Nothing to do', template: { type: 'card', title: '$row.name', children: [
+          { type: 'line', children: [{ type: 'stepper', col: 'weight', label: 'kg', step: 2.5, min: 0, max: 999 }, { type: 'stepper', col: 'reps', label: 'reps', step: 1, min: 0, max: 99 }, { type: 'toggle', col: 'done' }] },
+        ] } },
+        { type: 'card', title: 'Add one', layout: 'row', children: [
+          { type: 'action', label: '+ Exercise', op: 'insert', target: 'exercises', set: { workout: '$open', name: 'Extra', weight: 0, reps: 8, done: 0 }, style: 'secondary' },
+        ] },
+        { type: 'action', label: 'Finish workout', op: 'finish', target: 'workouts', style: 'primary' },
+      ] },
+    ],
+  };
+  const routinesRows = [['Push day'], ['Pull day']];
+  const items = [[1, 'Bench press', 60, 8], [1, 'Overhead press', 40, 8], [1, 'Dips', 0, 12], [2, 'Row', 55, 10], [2, 'Pull-ups', 0, 6]];
+  const workouts = [['2026-01-02T10:00', '2026-01-02T11:00', 1]];
+  const exercises = [[1, 'Bench press', 57.5, 8, 1]];
+  return { id: 'tk-routines', spec, tables: [
+    { name: 'tk_routines', columns: spec.needs[0].columns, rows: routinesRows },
+    { name: 'tk_items', columns: spec.needs[1].columns, rows: items },
+    { name: 'tk_workouts', columns: spec.needs[2].columns, rows: workouts },
+    { name: 'tk_exercises', columns: spec.needs[3].columns, rows: exercises },
+  ], bindings: { routines: 'tk_routines', items: 'tk_items', workouts: 'tk_workouts', exercises: 'tk_exercises' } };
+}
+
+// (m) Week at a glance: a pager of three summary cards (sleep, money, moving) over read-only tables.
+function weekPager(today) {
+  const spec = {
+    name: 'Week at a glance', icon: '🗓️', minVersion: '0.16.0', look: { hue: 220, mood: 'calm', surface: 'cards', shape: 'soft', density: 'roomy' },
+    needs: [
+      { slot: 'sleep', access: 'read', columns: [col('day', 'date'), col('hours', 'number')] },
+      { slot: 'spend', access: 'read', columns: [col('day', 'date'), col('amount', 'number', { format: 'currency' })] },
+      { slot: 'moves', access: 'read', columns: [col('day', 'date'), col('minutes', 'number')] },
+    ],
+    screens: [{ id: 'home', title: 'Week at a glance', header: 'compact', blocks: [
+      { type: 'pager', pages: [
+        { label: 'Sleep', children: [{ type: 'stack', surface: 'card', gap: 'md', children: [
+          { type: 'number', label: 'Sleep, this week', unit: 'h', size: 'xl', value: { agg: 'avg', of: 'sleep', col: 'hours', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'avg', of: 'sleep', col: 'hours', period: 'week' } },
+          { type: 'sparkline', of: 'sleep', x: 'day', y: 'hours', agg: 'avg', bucket: 'day' },
+          { type: 'ring', label: 'Last night', unit: 'h', size: 'md', value: { agg: 'latest', of: 'sleep', col: 'hours' }, goal: 8 },
+        ] }] },
+        { label: 'Money', children: [{ type: 'stack', surface: 'card', gap: 'md', children: [
+          { type: 'number', label: 'Spent, this month', size: 'xl', better: 'down', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
+          { type: 'ring', label: 'Of 400', size: 'md', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, goal: 400 },
+        ] }] },
+        { label: 'Moving', children: [{ type: 'stack', surface: 'card', gap: 'md', children: [
+          { type: 'number', label: 'Active minutes, this week', unit: 'min', size: 'xl', value: { agg: 'sum', of: 'moves', col: 'minutes', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'sum', of: 'moves', col: 'minutes', period: 'week' } },
+          { type: 'heatmap', of: 'moves', col: 'day', weeks: 8 },
+        ] }] },
+      ] },
+      { type: 'text', text: 'Swipe, or use the dots, to see the next card.', role: 'caption', tone: 'muted' },
+    ] }],
+  };
+  const sleep = [...Array(28).keys()].map((i) => [ago(today, i), [7.5, 6.5, 8.2, 7, 6.8, 7.4, 8, 6.2, 6.9, 7.1, 6.4, 7.7, 6.6, 7.2][i % 14]]);
+  const spend = [[0, 18.5], [1, 42], [3, 12.75], [5, 60], [8, 25], [11, 33.4], [20, 90], [32, 120]].map(([n, a]) => [ago(today, n), a]);
+  const moves = [[0, 40], [2, 30], [4, 55], [8, 45], [10, 35], [14, 50], [15, 20], [21, 60], [27, 25], [33, 45]].map(([n, m]) => [ago(today, n), m]);
+  return { id: 'tk-pager', spec, tables: [
+    { name: 'pg_sleep', columns: spec.needs[0].columns, rows: sleep },
+    { name: 'pg_spend', columns: spec.needs[1].columns, rows: spend },
+    { name: 'pg_moves', columns: spec.needs[2].columns, rows: moves },
+  ], bindings: { sleep: 'pg_sleep', spend: 'pg_spend', moves: 'pg_moves' } };
+}
+
+// (n) Coffee and sleep: an insight that compares two tables over time (sleep the day after), and one that has too little data.
+function coffeeSleep(today) {
+  const spec = {
+    name: 'Coffee and sleep', icon: '☕', minVersion: '0.16.0', look: { hue: 30, mood: 'calm', surface: 'cards', shape: 'soft', density: 'roomy' },
+    needs: [
+      { slot: 'coffee', label: 'Coffee', access: 'write', columns: [col('day', 'date'), col('cups', 'number', { whole: true })] },
+      { slot: 'sleep', label: 'Sleep', access: 'write', columns: [col('day', 'date'), col('hours', 'number')] },
+      { slot: 'mood', label: 'Mood', access: 'write', columns: [col('day', 'date'), col('score', 'number', { whole: true })] },
+    ],
+    screens: [{ id: 'home', title: 'Coffee and sleep', header: 'compact', blocks: [
+      { type: 'insight', title: 'Coffee and the next night', a: { of: 'coffee', date: 'day', col: 'cups', agg: 'sum', label: 'cups of coffee' }, b: { of: 'sleep', date: 'day', col: 'hours', agg: 'avg', label: 'sleep' }, lag: 1 },
+      { type: 'insight', title: 'Coffee and mood', a: { of: 'coffee', date: 'day', col: 'cups', agg: 'sum', label: 'cups of coffee' }, b: { of: 'mood', date: 'day', col: 'score', agg: 'avg', label: 'mood' } },
+      { type: 'form', slot: 'coffee', submit: 'Log coffee', fields: [{ col: 'day' }, { col: 'cups' }] },
+    ] }],
+  };
+  const cups = [2, 4, 1, 3, 0, 2, 5, 1, 3, 2, 4, 0, 1, 3, 2, 5, 1, 2, 4, 3, 0, 2, 1, 4, 3, 2, 5, 1, 0, 3];
+  const coffee = cups.map((c, i) => [ago(today, 31 - i), c]);
+  const sleep = cups.map((_, i) => [ago(today, 30 - i), Math.round((8.4 - cups[i] * 0.45 + (((i * 7) % 5) - 2) * 0.1) * 10) / 10]);
+  const mood = [[2, 4], [1, 3], [0, 4]].map(([n, v]) => [ago(today, n), v]);
+  return { id: 'tk-insight', spec, tables: [
+    { name: 'tk_coffee', columns: spec.needs[0].columns, rows: coffee },
+    { name: 'tk_csleep', columns: spec.needs[1].columns, rows: sleep },
+    { name: 'tk_mood', columns: spec.needs[2].columns, rows: mood },
+  ], bindings: { coffee: 'tk_coffee', sleep: 'tk_csleep', mood: 'tk_mood' } };
+}
+
+// (o) Move log: the app that fills the moves table (a list and a form), the owner the hub opens.
+function moveLog(today) {
+  const spec = {
+    name: 'Move log', icon: '🏃', minVersion: '0.14.0',
+    needs: [{ slot: 'moves', label: 'Moves', access: 'write', columns: [col('day', 'date'), col('minutes', 'number', { whole: true }), col('what', 'text')] }],
+    screens: [{ id: 'home', title: 'Move log', blocks: [
+      { type: 'form', slot: 'moves', submit: 'Log it', fields: [{ col: 'what' }, { col: 'minutes' }, { col: 'day' }] },
+      { type: 'list', slot: 'moves', title: 'Recent', cols: { title: 'what', subtitle: 'day', value: 'minutes' }, sort: { col: 'day', dir: 'desc' }, limit: 20, edit: true },
+    ] }],
+  };
+  const rows = [[0, 40, 'Run'], [2, 30, 'Yoga'], [4, 55, 'Cycle'], [8, 45, 'Swim']].map(([n, m, w]) => [ago(today, n), m, w]);
+  return { id: 'tk-moves', spec, tables: [{ name: 'tk_moves', columns: spec.needs[0].columns, rows }], bindings: { moves: 'tk_moves' } };
+}
+
+// (p) Home base: tiles over read-only tables that open the app that fills them. The diary tile has no app behind it.
+function hub(today) {
+  const spec = {
+    name: 'Home base', icon: '🏠', minVersion: '0.16.0',
+    needs: [
+      { slot: 'moves', label: 'Moves', access: 'read', columns: [col('day', 'date'), col('minutes', 'number', { whole: true }), col('what', 'text')] },
+      { slot: 'diary', label: 'Diary', access: 'read', columns: [col('day', 'date'), col('line', 'text')] },
+    ],
+    screens: [{ id: 'home', title: 'Home base', header: 'compact', blocks: [
+      { type: 'grid', columns: 2, children: [
+        { type: 'stack', surface: 'card', gap: 'xs', open: { app: 'moves' }, children: [
+          { type: 'text', text: 'Moving', role: 'caption', tone: 'muted' },
+          { type: 'number', value: { agg: 'sum', of: 'moves', col: 'minutes', range: { col: 'day', period: 'week' } }, unit: 'min', size: 'lg' },
+          { type: 'text', text: 'Open the move log', role: 'caption' },
+        ] },
+        { type: 'stack', surface: 'card', gap: 'xs', open: { app: 'diary' }, children: [
+          { type: 'text', text: 'Diary', role: 'caption', tone: 'muted' },
+          { type: 'number', value: { agg: 'count', of: 'diary' }, unit: 'lines', size: 'lg' },
+          { type: 'text', text: 'Open the diary', role: 'caption' },
+        ] },
+      ] },
+    ] }],
+  };
+  const diary = [[1, 'Quiet day'], [3, 'Long walk']].map(([n, l]) => [ago(today, n), l]);
+  return { id: 'tk-hub', after: 'tk-moves', spec, tables: [
+    { name: 'tk_moves', columns: spec.needs[0].columns, rows: [], existing: true },
+    { name: 'tk_diary', columns: spec.needs[1].columns, rows: diary },
+  ], bindings: { moves: 'tk_moves', diary: 'tk_diary' } };
+}
+
+
+export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today), habits(today), jobs(today), timetable(), plans(today), trends(today), garden(today), notes(today), weightGoal(today), routines(), weekPager(today), coffeeSleep(today), moveLog(today), hub(today)];

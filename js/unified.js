@@ -6,7 +6,7 @@
 //   - the unsaved draft that stays pinned at the top of the chat, and the "save first or replace" question,
 //   - turning a saved builder transcript (a New interface draft, or an app's edit chat) into chat items.
 //
-// Models do not change here: chat is Haiku, new apps Sonnet, edits Haiku first with the one-time Sonnet retry (agent.js).
+// Models do not change here: chat is Haiku, new apps and edits Sonnet (agent.js).
 
 export const MODES = ['any', 'build', 'edit'];
 

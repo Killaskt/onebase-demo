@@ -572,24 +572,24 @@ svg.inline { width: 17px; height: 17px; vertical-align: -3px; color: var(--accen
 .date-cap { margin: 0; }
 .flow-live { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; padding-left: 8px; font-size: var(--fs-small); color: var(--ink-2); white-space: nowrap; }
 .iface-head .flow-live { margin: 4px 0 0; padding: 0; }
-/* The drawer seam (0.12.1, "version B"): a soft halo (14 x 52) pooling at the right edge plus a short glowing line
-   (3 x 28), in the agent button's colour (--fab-a / --fab-b, set per screen by js/fab-colors.js). The button itself is
-   an invisible 44 x 64 hit area; the seam is decoration inside it. It slides out once, the first time it is shown. */
+/* The drawer seam (0.12.1, "version B"): a soft halo (22 x 76) pooling at the right edge plus a glowing line
+   (4 x 40), in the agent button's colour (--fab-a / --fab-b, set per screen by js/fab-colors.js). The button itself is
+   an invisible 44 x 88 hit area; the seam is decoration inside it. It slides out once, the first time it is shown. */
 .edge-tab {
   position: absolute; right: 0; top: 40%; transform: translateY(-50%); z-index: 15;
-  width: 44px; height: 64px; padding: 0; background: transparent; touch-action: manipulation;
+  width: 44px; height: 88px; padding: 0; background: transparent; touch-action: manipulation;
 }
 .edge-seam {
-  position: absolute; right: 0; top: 6px; width: 14px; height: 52px; border-radius: 14px 0 0 14px; pointer-events: none;
-  background: radial-gradient(ellipse at 100% 50%, color-mix(in srgb, var(--fab-a) 55%, transparent), color-mix(in srgb, var(--fab-a) 0%, transparent) 70%);
+  position: absolute; right: 0; top: 6px; width: 22px; height: 76px; border-radius: 22px 0 0 22px; pointer-events: none;
+  background: radial-gradient(ellipse at 100% 50%, color-mix(in srgb, var(--fab-a) 65%, transparent), color-mix(in srgb, var(--fab-a) 0%, transparent) 70%);
   transform-origin: right center;
 }
 .edge-seam::after {
-  content: ''; position: absolute; right: 0; top: 12px; width: 3px; height: 28px; border-radius: 2px;
-  background: var(--fab-b); box-shadow: 0 0 8px var(--fab-a);
+  content: ''; position: absolute; right: 0; top: 18px; width: 4px; height: 40px; border-radius: 2px;
+  background: var(--fab-b); box-shadow: 0 0 14px var(--fab-a);
 }
 .edge-tab:active .edge-seam { transform: scaleX(1.4); }
-.edge-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 14px 0 0 14px; }
+.edge-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 22px 0 0 22px; }
 .edge-tab.pulse .edge-seam { animation: seam-out 1.2s ease-in-out 1; }
 @keyframes seam-out { 0%, 100% { transform: translateX(0) scaleX(1); opacity: 1; } 40% { transform: translateX(-5px) scaleX(1.6); opacity: 1; } 70% { opacity: 0.85; } }
 @media (prefers-reduced-motion: reduce) { .edge-tab.pulse .edge-seam, .edge-tab:active .edge-seam { animation: none; transform: none; } }

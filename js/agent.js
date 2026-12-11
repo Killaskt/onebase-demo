@@ -30,10 +30,12 @@ export const getModel = () => {
   try { const m = localStorage.getItem(MODEL_STORE); if (MODELS.some((x) => x.id === m)) return m; } catch { /* private mode */ }
   return MODELS[0].id;
 };
-// Free building (the owner's key, capped per device): new apps are built with Sonnet, edits to an existing app start on Haiku
-// (about 20x cheaper per edit, same quality on the eval in tests/eval/edit-eval.mjs). When Haiku's edit fails the guard in
-// js/edit-guard.js, the same edit is redone once on FREE_FALLBACK. Opus and the free choice need your own key.
-export const FREE_MODELS = { new: 'claude-sonnet-5-5', edit: 'claude-haiku-5-5' };
+// Free building (the owner's key, capped per device): since 0.18.2 new apps AND edits use Sonnet (Haiku could not use the
+// same tools under the 0.18 rules and changed apps in bad ways). A Sonnet edit costs roughly 15-20x a Haiku edit; prompt
+// caching on the server makes back-to-back edits cheaper. Free edits go through the normal run() flow (validate, lint,
+// repair). The Haiku-first path with the guard in js/edit-guard.js and one redo on FREE_FALLBACK only runs when
+// FREE_MODELS.edit is set to something else (the eval scripts do). Opus and the free choice need your own key.
+export const FREE_MODELS = { new: 'claude-sonnet-5-5', edit: 'claude-sonnet-5-5' };
 export const FREE_FALLBACK = 'claude-sonnet-5-5';
 export const freeModelFor = (kind) => FREE_MODELS[kind] || FREE_MODELS.new;
 // 0.18.0: the toolkit tier of a model id (docs/build-instructions.md section 2): the validator refuses pieces outside it
@@ -614,8 +616,8 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
   // Only edits carry the model: it is shown under "What changed".
   const named = (res, model, redone = false) => (res.spec && !isNew ? { ...res, model: labelOf(model), ...(redone ? { redone: true } : {}) } : res);
 
-  if (free && !isNew) {
-    // Free edits start on Haiku with no repair loop of its own: one look at the answer (js/edit-guard.js), and if it is
+  if (free && !isNew && FREE_MODELS.edit !== FREE_FALLBACK) {
+    // Free edits (only when FREE_MODELS.edit is not Sonnet) start on the cheaper model with no repair loop of its own: one look at the answer (js/edit-guard.js), and if it is
     // invalid, adds lint problems or loses something that was not asked for, the same messages go once to Sonnet.
     const model = FREE_MODELS.edit;
     const out = parse(await post(key, messages, effort, signal, streamed, kind, model));

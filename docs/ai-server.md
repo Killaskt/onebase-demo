@@ -197,16 +197,17 @@ update ops_config set
 where id = 1;
 ```
 
-Free building (the owner's key, 30¢ per device per month) picks the model per request in the app
-(`FREE_MODELS` / `freeModelFor(kind)` in `js/agent.js`): `new` (a new app) is Sonnet, `edit` (a change to an installed app)
-is Haiku. If the Haiku edit is invalid, adds lint problems or loses something the request did not ask to lose
-(`guardEdit`, `js/edit-guard.js`), or does not parse, the app sends the same messages once more with `FREE_FALLBACK`
-(Sonnet) and uses that answer, so a bad edit can cost two requests; both count against the device cap at their own
-prices. The server needs no change for this: the system prompt hash covers `SYSTEM` only, and Haiku is already priced in
-`model_prices` (chat uses it). Keep `claude-haiku-5-5` and `claude-sonnet-5-5` in `model_prices`: dropping Haiku makes
-every free edit fail with `model_not_allowed` on the first try. Why Haiku for edits: `tests/eval/edit-eval.mjs` (opt-in,
-`EVAL_SERVER=1`, never in CI) ran the same edits through the free server on both models. Haiku: 22/22 valid, 0 destructive,
-19/22 did what was asked, about 0.2¢ per edit. Sonnet: 13/13 valid, 11/13 did what was asked, about 4.4¢ per edit.
+Free building (the owner's key, capped per device per month) picks the model per request in the app
+(`FREE_MODELS` / `freeModelFor(kind)` in `js/agent.js`). Since 0.18.2 both `new` (a new app) and `edit` (a change to an
+installed app) are Sonnet (owner decision, 2026-12-11: Haiku could not use the same tools under the 0.18 rules and changed
+apps in bad ways). A free edit goes through the normal `run()` flow: validate, lint, requirement errors, up to two repair
+passes, like a Sonnet build, and is labelled Sonnet. The Haiku-first path with `guardEdit` (`js/edit-guard.js`) and one redo
+on `FREE_FALLBACK` only runs when `FREE_MODELS.edit` differs from `FREE_FALLBACK` (the eval scripts set it to Haiku). Cost:
+a Sonnet edit is roughly 15-20x a Haiku edit; prompt caching (`cachedSystem` on the server) makes back-to-back edits
+cheaper. No server change: the Sonnet system prompt hash is already allow-listed and Sonnet is priced in `model_prices`.
+Keep `claude-haiku-5-5` in `model_prices` too: free chat uses it (dropping it makes every chat fail with
+`model_not_allowed`). Earlier eval (`tests/eval/edit-eval.mjs`, opt-in, `EVAL_SERVER=1`, never in CI) on the pre-0.18 rules:
+Haiku 19/22 did what was asked at about 0.2 cents per edit, Sonnet 11/13 at about 4.4 cents.
 With their own key, people pick Sonnet, Opus or Haiku in the picker above the chat box (`MODELS` in `js/agent.js`), it applies
 to everything (no Haiku step, no fallback), and the call goes straight to Anthropic.
 

@@ -164,13 +164,13 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
   const consent = sheet(page).locator('.consent-card');
   await expect(consent.locator('.cc-title')).toHaveText('Change Bowling Log?');
   await expect(consent.locator('.cc-detail')).toHaveText('“add a mood field”');
-  await expect(consent).toContainText('Haiku first');
+  await expect(consent).toContainText('Sonnet makes the change');
   await consent.locator('[data-act="consent-allow"]').click();
 
   // The change is made in this chat: a build card with what changed, Undo and the model note. The chat stays open.
   const card = sheet(page).locator('.build-msg').last();
   await expect(card.locator('.changes')).toBeVisible({ timeout: 15_000 });
-  await expect(card.locator('.turn-sum .turn-text')).toHaveText('Changed with Haiku'); // the model note is on the summary line
+  await expect(card.locator('.turn-sum .turn-text')).toHaveText('Changed with Sonnet'); // the model note is on the summary line
   await expect(card.getByRole('button', { name: 'Undo' })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/b-edit-card.png` });
   const now = await bowling(page);
@@ -182,7 +182,7 @@ test('(b) inside an app, "add a mood field" edits that app through the shared ch
   expect(seen.chat[0].body.model).toBe('claude-haiku-5-5');
   expect(seen.build).toHaveLength(1);
   expect(seen.build[0].kind).toBe('edit');
-  expect(seen.build[0].model).toBe('claude-haiku-5-5');
+  expect(seen.build[0].model).toBe('claude-sonnet-5-5');
   expect(seen.build[0].messages).toHaveLength(1);
   expect(seen.build[0].messages[0].content).toContain('add a mood field');
   expect(seen.build[0].messages[0].content).not.toContain('Done.');

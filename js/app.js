@@ -565,9 +565,9 @@ function pinnedDraft(c) {
     <button class="icon-btn pin-more" type="button" data-act="agent-menu" data-menu="pin" aria-label="More for ${esc(pin.name)}" aria-haspopup="menu" aria-expanded="${menuOpen('pin')}">${ICON.more}</button>${menu}</div>`;
 }
 
-// Which model the next build uses. With your own key: any of MODELS. Free: Sonnet builds new apps, Haiku makes changes,
-// and Sonnet re-checks a change that looks wrong (see askModel in agent.js). The chat itself is always Haiku.
-const FREE_PICKER = 'Free: Sonnet builds new apps; Haiku makes changes (Sonnet re-checks if one looks off). Add your key to pick any model.';
+// Which model the next build uses. With your own key: any of MODELS. Free: Sonnet builds new apps and makes changes
+// (see askModel in agent.js). The chat itself is always Haiku.
+const FREE_PICKER = 'Free: Sonnet builds new apps and makes changes. Add your key to pick any model.';
 
 // The small options row under the message box: the model, Ask first / Allow all, and ⋯ (agent details, interface
 // tools). Then one grey line about privacy, with ⓘ for the full text.
@@ -1223,7 +1223,7 @@ async function agentCall(c, name, input, free = false) {
     const i = r.kind === 'edit' ? all.find((x) => x.id === r.iface) : null;
     flushStream(c);
     const cost = free
-      ? (r.kind === 'edit' ? 'Uses free AI: Haiku first, and Sonnet re-checks the change if it looks off. You review it and can undo.' : 'Uses free AI: Sonnet builds new apps. It counts toward this month\'s free builds.')
+      ? (r.kind === 'edit' ? 'Uses free AI: Sonnet makes the change. You review it and can undo.' : 'Uses free AI: Sonnet builds new apps. It counts toward this month\'s free builds.')
       : (r.kind === 'edit' ? 'Uses Sonnet with your key, about 2 to 9 cents. You review it and can undo.' : 'Uses Sonnet with your key, about 7 to 16 cents.');
     const card = { op: r.kind === 'edit' ? 'edit' : 'build', app: i ? i.spec.name : null, request: r.request, cost, allowLabel: i ? 'Change it' : 'Build it' };
     let plan;
@@ -2813,7 +2813,7 @@ const noteGaps = (out, name) => { if (out && out.gaps && out.gaps.length && isWr
 const extras = (out) => ({ ...(out.brief ? { brief: out.brief } : {}), ...(out.suggestions && out.suggestions.length ? { suggestions: out.suggestions } : {}) });
 
 // A builder run inside the chat: a new app (or a refinement of the draft) or a change to an installed app. The builder
-// pipeline is unchanged (plan, validate, lint, one repair; free edits Haiku first with the Sonnet retry), it gets only the
+// pipeline is unchanged (plan, validate, lint, repair; free edits on Sonnet), it gets only the
 // request and the current draft or spec, and its result lands in the chat as a build card.
 //   kind 'new':  o.fresh starts a new draft (a hand-off); otherwise the open draft is refined.
 //   kind 'edit': o.iface is the app. o.handoff sends the request alone, without the app's earlier edit chat.

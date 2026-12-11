@@ -110,7 +110,7 @@ pieces the tier may use.
 
 The builder has one fixed system prompt per tier (`js/agent.js` `SYSTEMS`, built by `builderSystem(tier)`); `SYSTEM` is the
 Opus one and serves a model with no tier. The request path picks the tier from the model that runs (`post()` with
-`tierOfModel`): the own-key pick, the free new-build model (Sonnet), the free edit model (Haiku) and its Sonnet fallback.
+`tierOfModel`): the own-key pick, the free new-build model (Sonnet), the free edit model (Sonnet since 0.18.2; Haiku only when an eval script sets `FREE_MODELS.edit`) and its Sonnet fallback.
 Each prompt is the same text every time, so it caches and has its own hash; today's date, the schema, the picked examples
 and the current app go in the request.
 

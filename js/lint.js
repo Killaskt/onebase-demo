@@ -1,7 +1,7 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, allNodes, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14, FEATURES_0_15 } from './spec.js';
-import { isContainerType, MIN_VERSION_TOOLKIT, MIN_VERSION_DATA } from './toolkit.js';
+import { screensOf, allBlocks, allNodes, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14, FEATURES_0_15, FEATURES_0_16 } from './spec.js';
+import { isContainerType, kidsOf, MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER } from './toolkit.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -89,13 +89,14 @@ function lintMinVersion(spec, out) {
   }
 }
 
-// The spec with "minVersion" set to the newest version its pieces need ("0.15.0" for time, weekday, matrix, board, calendar,
+// The spec with "minVersion" set to the newest version its pieces need ("0.16.0" for the pager, start with copy, insight and
+// open another app; "0.15.0" for time, weekday, matrix, board, calendar,
 // heatmap or sparkline; "0.14.0" for the earlier Toolkit v2 pieces) when it has none or a lower one. Pure: returns the same
 // object when nothing needs to change, else a copy. Lint offers this fix; the validator never applies it.
 export function addMinVersion(spec) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return spec;
   const uses = (list) => list.some((f) => { try { return f.uses(spec); } catch { return false; } });
-  const need = uses(FEATURES_0_15) ? MIN_VERSION_DATA : uses(FEATURES_0_14) ? MIN_VERSION_TOOLKIT : null;
+  const need = uses(FEATURES_0_16) ? MIN_VERSION_PAGER : uses(FEATURES_0_15) ? MIN_VERSION_DATA : uses(FEATURES_0_14) ? MIN_VERSION_TOOLKIT : null;
   if (!need) return spec;
   const v = spec.minVersion;
   const ok = typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) && compareVersions(v, need) >= 0;
@@ -107,7 +108,7 @@ function tkWalk(node, fn, parent = null) {
   if (!node || typeof node !== 'object' || Array.isArray(node)) return;
   fn(node, parent);
   if (isContainerType(node.type)) {
-    (Array.isArray(node.children) ? node.children : []).forEach((c) => tkWalk(c, fn, node));
+    kidsOf(node).forEach((c) => tkWalk(c, fn, node));
     if (node.type === 'section') tkWalk(node.action, fn, node);
   } else if (node.type === 'collection') {
     tkWalk(node.groupTemplate, fn, node);
@@ -151,6 +152,27 @@ function lintStage2Node(n, at, spec, out) {
   if (n.type === 'backlinks' && n.limit > 10) out.push(`${at}: backlinks shows ${n.limit} rows in every row of the list, which makes the list very long. Use a limit of 10 or fewer.`);
 }
 
+// 0.16.0: pager, insight, start with copy, open another app.
+function lintPieceC(n, at, spec, out, parent) {
+  if (n.type === 'pager') {
+    if (parent && parent.type === 'pager') out.push(`${at}: a pager inside a pager scrolls sideways within a sideways scroll, which is hard to use. Put the inner pages in a scroller, or flatten them.`);
+    (Array.isArray(n.pages) ? n.pages : []).forEach((p, i) => {
+      const k = p && Array.isArray(p.children) ? p.children.length : 0;
+      if (k > 6) out.push(`${at}: pager page ${i + 1} ("${(p && p.label) || ''}") holds ${k} nodes. Keep pages short, 6 or fewer: a long page hides content people cannot see is there.`);
+    });
+  }
+  if (n.type === 'insight' && (n.bucket || 'day') === 'day' && Number.isInteger(n.range) && n.range < 14) out.push(`${at}: the insight looks at only the last ${n.range} days, so it will say "log more days" for a long while. Use 30 days or more (the default is 90).`);
+  if (n.open && typeof n.open === 'object' && typeof n.open.app === 'string') {
+    const need = spec.needs.find((x) => x.slot === n.open.app);
+    if (need && canWrite(need.access)) out.push(`${at}: open {"app": "${n.open.app}"} is on a slot this app writes to, so it opens the other app that fills that table. Use it on a read-only slot, so the tile leads to the app that owns the data.`);
+  }
+  if (n.type === 'action' && n.op === 'start' && n.copy && typeof n.copy === 'object') {
+    const from = spec.needs.find((x) => x.slot === n.copy.from);
+    const filled = from && allNodes(spec).some((y) => (y.node.type === 'form' && y.node.slot === from.slot) || (y.node.type === 'action' && y.node.op === 'insert' && y.node.target === from.slot) || ((y.node.type === 'matrix' || y.node.type === 'calendar') && y.node.slot === from.slot && y.node.add));
+    if (from && canWrite(from.access) && !filled) out.push(`${at}: start with copy copies the rows of "${from.slot}", but nothing in this interface lets the person add them (no form or insert action for it), so the copy would always be empty.`);
+  }
+}
+
 // Toolkit v2 (0.14.0) shape problems that validate but look wrong.
 function lintToolkit(spec, screens, out) {
   screens.forEach((s, si) => {
@@ -159,8 +181,9 @@ function lintToolkit(spec, screens, out) {
     let hasTitleText = false;
     for (const root of roots) {
       const isHero = root === s.hero;
-      tkWalk(root, (n) => {
+      tkWalk(root, (n, parent) => {
         const at = `Screen "${s.id}"`;
+        lintPieceC(n, at, spec, out, parent);
         if (isHero && (n.type === 'number' || n.type === 'ring')) heroes += 1;
         if (n.type === 'text' && (n.role === 'display' || n.role === 'title')) hasTitleText = true;
         if (n.type === 'grid' && Array.isArray(n.children) && n.children.length === 1) out.push(`${at}: a grid has one child. Use a stack, or add the other tiles to the grid.`);

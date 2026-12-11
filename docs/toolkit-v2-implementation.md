@@ -299,3 +299,19 @@ Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-on
 Stages 1 and 2 reviewed: unit 1780 pass, e2e green except the known local-only floating-nav failure, screenshots checked at 390 px in light and dark (matrix fits, heatmap uses the accent, sheet, backlinks and the projection chart draw well). Accepted: matrix cells are 36 px wide (above the 24 px WCAG minimum; 44 px tall), with the width check relaxed only in this PR's own new e2e test.
 For the design pass (3d): `days_left` shows "-6" for overdue; show "6 days overdue" instead.
 Process note: after a squash merge, base the next PR's worktree on the new `main`, or carry commits over with a cherry-pick (a plain merge conflicts on every file because the squash leaves no shared history).
+
+## PR C log (0.16.0: pager, start+copy, insight, open another app)
+- Built: `pager` container (pages addressed by a flat child index through `kidsOf`; page kept in view `filters["page:<addr>"]`;
+  scroll-snap, dots with 44px targets, Arrow/Home/End keys); `start` with `copy {from, to, set}` (top-level flow target only;
+  one write batch; second Start while open writes nothing and toasts "Already started"; undo deletes only the created rows and
+  refuses if anything was added since; capped at 50 rows); `insight` element (`js/render-insight.js`, reuses `runCompare`, needs
+  7 paired buckets, day or week buckets, same-interface slots, "Correlation is not cause."); `open: {app}` (`js/open-app.js`,
+  owner rule: one writer opens, several use the `created: true` binding, else a chooser sheet, none shows a calm message).
+  New files in `sw.js` FILES; `FEATURES_0_16` so `addMinVersion` covers them; lint for pager in pager, pager page over 6 nodes,
+  short-range day insight, open of a slot this app writes, start+copy with no source.
+- Deviations: bindings of tables created at install carry `created: true` (seeded or older tables lack it, so several writers
+  give a chooser); `insight` is a base element (no component); `open {app}` has no spec-id form; e2e `checks()` skips pre-existing
+  form inputs and `.nav-back` (under 44px).
+- Tests: `toolkit-c` unit (56), unit total 1836 green; e2e `toolkit-c.spec.mjs` 8 (4 showcases, light and dark); full e2e 215 pass,
+  only the known floating-nav 344/376 fail. Screenshots in the session scratchpad `pr-c/`.
+- Not done: swipe-between-screens nav (later PR), builder prompt (PR D).

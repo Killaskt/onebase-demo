@@ -62,8 +62,9 @@ What this implies *(inferred, none of it decided)*:
 
 An installable, offline web app (PWA). It uses the on-device storage mode only.
 
-### Status (updated 2026-12-10)
+### Status (updated 2026-12-11)
 
+- **0.16.0 (Toolkit v2 PR C):** Toolkit v2 PR C: pager, start and copy actions, insight, open another app; the builder does not use them yet, PR D. Details in docs/toolkit-v2-implementation.md.
 - **0.15.0 (Toolkit v2 PR B):** matrix, board, calendar, heatmap, sparkline, time/weekday columns, update action, backlinks, sheets, goal/projection charts, derived values, sort by value; the builder does not use them yet (PR D). Details in docs/toolkit-v2-implementation.md.
 - **0.14.0 (Toolkit v2 PR A):** Toolkit v2 PR A (docs/toolkit-v2-spec.md, docs/toolkit-v2-implementation.md). New containers (stack, row, grid, section, scroller) and elements (text, number with trend and `better`, badge, icon, ring, divider, spacer), a value grammar (table aggregates, trend, `$row` tokens, `where has`), screen headers (band, compact, hero, none), tags and long text columns, and design tokens (docs/app-look.md). Lint additions and `addMinVersion`. The builder does not use any of it yet; that is PR D.
 - **Live on main: 0.13.0** (merged 2026-12-10, PR #32; `ai` server v9 deployed first).

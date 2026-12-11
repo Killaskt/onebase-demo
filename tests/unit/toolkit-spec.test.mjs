@@ -38,8 +38,8 @@ describe('vocabulary', () => {
     assert.deepEqual(ALIGNS, ['start', 'center', 'end', 'stretch']);
     assert.deepEqual(JUSTIFY, ['start', 'center', 'end', 'between']);
     assert.deepEqual(HEADERS, ['band', 'compact', 'hero', 'none']);
-    assert.deepEqual(CONTAINER_TYPES, ['stack', 'row', 'grid', 'section', 'scroller']);
-    assert.deepEqual(ELEMENT_TYPES, ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer']);
+    assert.deepEqual(CONTAINER_TYPES, ['stack', 'row', 'grid', 'section', 'scroller', 'pager']);
+    assert.deepEqual(ELEMENT_TYPES, ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer', 'insight']);
     assert.equal(MAX_NODES_PER_SCREEN_V2, 100);
     assert.equal(MAX_NODES_PER_SCREEN, 60);
   });
@@ -226,7 +226,7 @@ describe('containers', () => {
   });
   test('inside a template a container holds only template nodes', () => {
     ok([coll({ type: 'stack', children: [{ type: 'toggle', col: 'done' }, { type: 'line', title: '$row.name' }, { type: 'action', label: 'Log', op: 'insert', target: 'ticks', set: { habit: '$row' } }] })]);
-    one([coll({ type: 'stack', children: [{ type: 'list', slot: 'habits', cols: { title: 'name' } }] })], `${TPL} › child 1: inside a template a stack can hold collection, card, line, toggle, stepper, action, timer, progress, stack, row, grid, section, scroller, text, number, badge, icon, ring, divider, spacer, heatmap, sparkline or backlinks, not "list".`);
+    one([coll({ type: 'stack', children: [{ type: 'list', slot: 'habits', cols: { title: 'name' } }] })], `${TPL} › child 1: inside a template a stack can hold collection, card, line, toggle, stepper, action, timer, progress, stack, row, grid, section, scroller, pager, text, number, badge, icon, ring, divider, spacer, insight, heatmap, sparkline or backlinks, not "list".`);
   });
   test('children counts', () => {
     one([{ type: 'stack' }], `${B1}: a stack needs children: a list of 1 to 12 nodes.`);

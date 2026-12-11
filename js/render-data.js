@@ -111,7 +111,7 @@ export function axisCond(h, slot, axis, i) {
 
 // ---------- board ----------
 function openAround(n, html, row, env) {
-  if (!n.open || !html) return html;
+  if (typeof n.open !== 'string' || !html) return html;
   return `<button type="button" class="tk-open" data-act="open-row" data-to="${esc(n.open)}" data-row="${esc(row.id)}">${html}</button>`;
 }
 export function boardHtml(n, addr, env) {

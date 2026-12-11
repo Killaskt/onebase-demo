@@ -260,7 +260,7 @@ test('edit a row, delete a row, delete a session with its sets, delete from a de
 test('the binding sheet says delete access can add, change and delete (in red)', async ({ page }) => {
   await page.goto('/');
   await page.locator('[data-act="tab"][data-tab="market"]').click();
-  await page.locator('[data-act="get"][data-key="training"]').click();
+  await page.locator('[data-act="get"][data-key="gen-routines"]').click();
   const line = page.locator('.access-line').first();
   await expect(line).toHaveText('Can add, change and delete rows');
   await expect(line).toHaveClass(/danger/);

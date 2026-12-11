@@ -1,4 +1,5 @@
 import { GALLERY } from './gallery.js';
+import { STARTERS } from './starters.js';
 // First-run data and the marketplace catalog. Every interface here is a plain spec.
 import { batch, query } from './db.js';
 import { GAPS_SQL } from './gaps.js';
@@ -24,7 +25,7 @@ const EXPENSES = [
   [10, 9.75, 'Coffee'], [8, 61.3, 'Dining'], [6, 45.0, 'Transport'], [3, 72.15, 'Groceries'], [1, 18.0, 'Bowling'],
 ];
 
-const bowlingScorer = {
+export const bowlingScorer = {
   name: 'Bowling Scorer',
   icon: '🎳',
   color: '#e8590c',
@@ -50,7 +51,7 @@ const bowlingScorer = {
   ],
 };
 
-const sportsStats = {
+export const sportsStats = {
   name: 'Sports Stats',
   icon: '📈',
   color: '#2f6fed',
@@ -74,7 +75,7 @@ const sportsStats = {
   ],
 };
 
-const expenseLog = {
+export const expenseLog = {
   name: 'Expense Log',
   icon: '🧾',
   color: '#2b8a3e',
@@ -240,42 +241,13 @@ export const workoutCards = {
   ],
 };
 
+// The Marketplace list. A fresh install gets the first three (STARTERS, built by the 0.18 builder: js/starters.js);
+// the rest is the 0.18 Sonnet validation apps (GALLERY, js/gallery.js). The hand-written specs above (bowlingScorer,
+// sportsStats, expenseLog, trainingLog, workoutCards) are no longer listed; tests keep using them as fixtures.
 export const CATALOG = [
-  {
-    key: 'bowling', spec: bowlingScorer,
-    chat: [
-      { role: 'user', text: 'I want to log my bowling games: date, score and where I played.' },
-      { role: 'agent', text: 'Built Bowling Scorer. It has a form that adds a row to your games table and a list of your five most recent games. It needs write access to one table with a date, a number and a text column.' },
-    ],
-  },
-  {
-    key: 'stats', spec: sportsStats,
-    chat: [
-      { role: 'user', text: 'Show me how my bowling is going: average, best game, and a trend over time.' },
-      { role: 'agent', text: 'Built Sports Stats. It reads your games table and shows your average, best game and game count, a score trend chart, and a "Best games" list. The ranking rule for that list is yours to edit. It only asks for read access, so it can never change your data.' },
-    ],
-  },
-  {
-    key: 'expenses', spec: expenseLog,
-    chat: [
-      { role: 'user', text: 'A simple expense log. Date, amount, category.' },
-      { role: 'agent', text: 'Built Expense Log. It adds rows to your expenses table and shows the total and your recent entries. It lives in the same database as your bowling games but only touches the expenses table.' },
-    ],
-  },
-  {
-    key: 'training', spec: trainingLog, preinstall: false, // marketplace only: a fresh install keeps just the first three
-    chat: [
-      { role: 'user', text: 'Build me a workout tracker: log sets with exercise, reps and weight, and show my progress.' },
-      { role: 'agent', text: 'Built Training Log. I assumed you train in sessions of several exercises: Start workout opens a live workout screen, each exercise is a card with its sets (weight and reps steppers, a done tick, and + Set that copies your last set), Done finishes an exercise and Finish workout saves the session. You also get history, a page per workout and progress charts. Say if you would rather log single sets.' },
-    ],
-  },
-  {
-    key: 'workout-cards', spec: workoutCards, preinstall: false,
-    chat: [
-      { role: 'user', text: 'Show each exercise in my workout as a card: add sets, change reps and weight, tick sets done, and remove an exercise as a unit.' },
-      { role: 'agent', text: 'Built Workout Cards (a 0.4.0 preview, written by hand while the agent learns the new pieces). Start a workout, add exercises, and each one gets a card with its sets.' },
-    ],
-  },
+  { key: 'bowling', generated: true, spec: STARTERS.bowling.spec, run: STARTERS.bowling.run, chat: STARTERS.bowling.chat },
+  { key: 'stats', generated: true, spec: STARTERS.stats.spec, run: STARTERS.stats.run, chat: STARTERS.stats.chat },
+  { key: 'expenses', generated: true, spec: STARTERS.expenses.spec, run: STARTERS.expenses.run, chat: STARTERS.expenses.chat },
   ...GALLERY,
 ];
 

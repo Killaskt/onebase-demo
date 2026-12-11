@@ -1,0 +1,190 @@
+{
+  "prompt": "A simple expense log. Date, amount, category.",
+  "reply": "Built Spend Log: home shows what you spent this month, a quick add for amount and category, and where the money went. The History tab lists every expense, where you can tap a row to fix or delete it. I assumed one currency and free-text categories that suggest your earlier ones; tell me if you want fixed categories or a budget.",
+  "brief": "Shape: log + dashboard. The user wants a simple expense log with date, amount and category, so there are no budgets or limits. For one person tracking their own spending. One table, expenses (date, amount, category), bound to the existing schema; category stays text, so it can use suggestions. Intents: add an expense in seconds, see this month's total and where it goes, find and fix a past expense. Home: spent this month as a hero (trend, better down), a quick_add (amount, category), top_bars by category this month and the latest entries. Other screens: a History tab with a period filter and an editable list. Defaults: date is today, category suggests earlier ones. Out of scope: budgets, notes, recurring expenses.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A note field, because the table has only date, amount and category",
+    "Recurring expenses"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Spend Log",
+    "icon": "💸",
+    "description": "Log expenses fast and see where the month's money goes.",
+    "look": {
+      "hue": 175,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "expenses",
+        "label": "Expenses",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "date",
+            "kind": "date",
+            "label": "Date"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "category",
+            "kind": "text",
+            "label": "Category"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Month",
+        "icon": "💸"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🧾"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Spend Log",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Spent this month",
+          "format": "currency",
+          "better": "down",
+          "value": {
+            "agg": "sum",
+            "of": "expenses",
+            "col": "amount",
+            "range": {
+              "col": "date",
+              "period": "month"
+            }
+          },
+          "trend": {
+            "calc": "trend",
+            "agg": "sum",
+            "of": "expenses",
+            "col": "amount",
+            "period": "month"
+          }
+        },
+        "blocks": [
+          {
+            "type": "quick_add",
+            "slot": "expenses",
+            "fields": [
+              "amount",
+              "category"
+            ],
+            "submit": "Add expense"
+          },
+          {
+            "type": "top_bars",
+            "slot": "expenses",
+            "group": "category",
+            "agg": "sum",
+            "col": "amount",
+            "title": "Spent by category this month",
+            "range": {
+              "col": "date",
+              "period": "month"
+            }
+          },
+          {
+            "type": "list",
+            "slot": "expenses",
+            "title": "Latest",
+            "cols": {
+              "title": "category",
+              "subtitle": "date",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "date",
+              "dir": "desc"
+            },
+            "limit": 5,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "expenses",
+            "col": "date",
+            "periods": [
+              "month",
+              "last90",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "filter",
+            "slot": "expenses",
+            "col": "category"
+          },
+          {
+            "type": "stats",
+            "slot": "expenses",
+            "items": [
+              {
+                "label": "Total spent",
+                "agg": "sum",
+                "col": "amount"
+              },
+              {
+                "label": "Largest",
+                "agg": "max",
+                "col": "amount"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "expenses",
+            "title": "Every expense",
+            "cols": {
+              "title": "category",
+              "subtitle": "date",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "date",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "rule": true,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

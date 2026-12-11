@@ -36,7 +36,7 @@ async function start(page) {
 }
 async function openEditChat(page) {
   await page.goto('/');
-  await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
+  await page.locator('.tile[data-id]', { hasText: 'Bowling Log' }).click();
   await page.locator('[data-act="drawer"]').click();
   await page.locator('[data-act="agent-open"]').click();
   const sheet = page.locator('.sheet.agent-chat');
@@ -50,12 +50,12 @@ async function sendEdit(sheet, text) {
   await sheet.locator('form[data-form="chat"] .send').click();
 }
 
-// The installed Bowling Scorer's spec, found by name.
+// The installed Bowling Log's spec, found by name.
 const bowling = async (page, wait = true) => {
-  if (wait) await expect(page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' })).toBeVisible();
+  if (wait) await expect(page.locator('.tile[data-id]', { hasText: 'Bowling Log' })).toBeVisible();
   return page.evaluate(async () => {
   const db = await import('/js/db.js');
-  const row = db.query('SELECT spec FROM _ob_interfaces').map((r) => JSON.parse(r.spec)).find((s) => s.name === 'Bowling Scorer');
+  const row = db.query('SELECT spec FROM _ob_interfaces').map((r) => JSON.parse(r.spec)).find((s) => s.name === 'Bowling Log');
   return row;
   });
 };
@@ -65,7 +65,7 @@ test('free edit: Haiku answers well, it is applied, one request on Haiku, the ca
   await page.goto('/');
   const base = await bowling(page);
   const good = clone(base);
-  good.blocks.push({ type: 'note', text: 'Tip: log a game right after you finish it.' });
+  good.screens[0].blocks.push({ type: 'note', text: 'Tip: log a game right after you finish it.' });
   const seen = await mocks(page, () => ({ text: fenced(good, 'Added a tip.') }));
   const sheet = await openEditChat(page);
   await expect(sheet.locator('.model-pick')).toHaveText('Free');
@@ -87,9 +87,9 @@ test('free edit that drops a block: redone once on Sonnet, its result is applied
   await page.goto('/');
   const base = await bowling(page);
   const bad = clone(base);
-  bad.blocks = bad.blocks.filter((b) => b.type !== 'list'); // loses the "Recent games" list nobody asked to lose
+  bad.screens[0].blocks = bad.screens[0].blocks.filter((b) => b.type !== 'list'); // loses the recent games list nobody asked to lose
   const good = clone(base);
-  good.blocks.push({ type: 'note', text: 'Tip: log a game right after you finish it.' });
+  good.screens[0].blocks.push({ type: 'note', text: 'Tip: log a game right after you finish it.' });
   const seen = await mocks(page, (body) => (body.model === 'claude-haiku-5-5'
     ? { text: fenced(bad, 'Added a tip.') }
     : { text: fenced(good, 'Added a tip, kept your list.'), delay: 1200 }));
@@ -104,8 +104,8 @@ test('free edit that drops a block: redone once on Sonnet, its result is applied
   expect(seen.free[1].messages).toEqual(seen.free[0].messages);
   // The applied spec is Sonnet's: it still has the list.
   const now = await bowling(page, false);
-  expect(now.blocks.some((b) => b.type === 'list')).toBe(true);
-  expect(now.blocks.some((b) => b.type === 'note')).toBe(true);
+  expect(now.screens[0].blocks.some((b) => b.type === 'list')).toBe(true);
+  expect(now.screens[0].blocks.some((b) => b.type === 'note')).toBe(true);
   expect(seen.api).toEqual([]);
 });
 

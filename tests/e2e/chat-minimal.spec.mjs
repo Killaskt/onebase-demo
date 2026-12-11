@@ -15,7 +15,7 @@ const SEND = 'form[data-form="chat"] .send';
 const SHOTS = process.env.CHAT_SHOTS && process.env.CHAT_SHOTS !== '1' ? process.env.CHAT_SHOTS : '/tmp/claude-0/-home-user-onebase-demo/df610a77-95ac-5f64-a9a3-f8975904589e/scratchpad/unified-v2';
 
 const GYM = {
-  name: 'Spend Log', icon: '💸', description: 'What I spend', minVersion: '0.7.0',
+  name: 'Money Log', icon: '💸', description: 'What I spend', minVersion: '0.7.0',
   needs: [{ slot: 'spend', access: 'delete', columns: [{ key: 'item', kind: 'text' }, { key: 'amount', kind: 'number' }] }],
   screens: [{ id: 'home', title: 'Spending', blocks: [{ type: 'list', slot: 'spend', title: 'Spending', cols: { title: 'item', value: 'amount' } }] }],
   tools: [
@@ -156,7 +156,7 @@ test('inline permission: Allow collapses to one line and the action runs; Deny c
   const dlg = await open(page);
   await send(page, 'Add a $12 lunch for today');
   const card = dlg.locator('.consent-card');
-  await expect(card.locator('.cc-title')).toHaveText('Add 1 entry to Spend Log?');
+  await expect(card.locator('.cc-title')).toHaveText('Add 1 entry to Money Log?');
   await expect(card.locator('.cc-detail')).toHaveText('item Lunch · amount 12');
   await expect(card.locator('.cc-actions .btn')).toHaveText(['Allow', 'Deny']);
   await expect(card.locator('[data-act="consent-allow"]')).toBeFocused();
@@ -172,17 +172,17 @@ test('inline permission: Allow collapses to one line and the action runs; Deny c
   await expect(dlg.locator('.agent-action').last().getByRole('button', { name: 'Undo' })).toBeVisible();
   await expect(sum.locator('.cc-line')).toBeHidden();
   await sum.locator('summary').click();
-  await expect(sum.locator('.cc-line')).toHaveText('Allowed · add 1 entry to Spend Log');
+  await expect(sum.locator('.cc-line')).toHaveText('Allowed · add 1 entry to Money Log');
 
   await send(page, 'Delete my coffees');
   const del = dlg.locator('.consent-card.danger');
-  await expect(del.locator('.cc-title')).toHaveText('Delete 1 entry from Spend Log?');
+  await expect(del.locator('.cc-title')).toHaveText('Delete 1 entry from Money Log?');
   await del.locator('[data-act="consent-deny"]').click();
   await expect(lastReply(page)).toHaveText('Okay, I left them.');
   expect(await rowCount(page)).toBe(4);
   await expect(dlg.locator('.turn-sum').last().locator('summary')).toHaveText('Denied 1 · Haiku');
   await dlg.locator('.turn-sum').last().locator('summary').click();
-  await expect(dlg.locator('.turn-sum').last().locator('.cc-line')).toHaveText('Denied · delete 1 entry from Spend Log');
+  await expect(dlg.locator('.turn-sum').last().locator('.cc-line')).toHaveText('Denied · delete 1 entry from Money Log');
 });
 
 test('Allow all: no card, everything runs (deletes too), every change has Undo; the mode is kept per chat and for new chats', async ({ page }) => {
@@ -259,7 +259,7 @@ test('Chats: New chat keeps the old one; the panel lists it (and drafts) newest 
 });
 
 test('location dropdown: going into an app moves the app there and scopes the next message; Home goes back', async ({ page }) => {
-  const seen = await setup(page, { chat: [say('Spend Log has 3 entries.'), say('You have 4 apps.')] });
+  const seen = await setup(page, { chat: [say('Money Log has 3 entries.'), say('You have 4 apps.')] });
   const dlg = await open(page);
   const pill = dlg.locator('.loc-pill');
   await pill.click();
@@ -268,20 +268,20 @@ test('location dropdown: going into an app moves the app there and scopes the ne
   const names = await menu.getByRole('menuitemradio').allInnerTexts();
   expect(names[0].trim()).toBe('Home');
   expect(names.at(-1).trim()).toBe('New app');
-  expect(names.map((n) => n.replace(/^\S+\s+/, '').trim())).toContain('Spend Log');
-  await menu.getByRole('menuitemradio', { name: 'Spend Log' }).click();
-  await expect(pill).toHaveText('in Spend Log');
+  expect(names.map((n) => n.replace(/^\S+\s+/, '').trim())).toContain('Money Log');
+  await menu.getByRole('menuitemradio', { name: 'Money Log' }).click();
+  await expect(pill).toHaveText('in Money Log');
   await expect(dlg.locator('.loc-menu')).toHaveCount(0);
   await expect(dlg).toBeVisible(); // the conversation stays open
   // Behind the sheet the app is open (as tapping its tile does).
   expect(await page.evaluate(() => !!document.querySelector('.iface-scroll'))).toBe(true);
-  await expect(dlg.locator('.agent-empty')).toHaveText('Ask about Spend Log or describe a change.');
+  await expect(dlg.locator('.agent-empty')).toHaveText('Ask about Money Log or describe a change.');
   await send(page, 'How many entries?');
-  await expect(lastReply(page)).toHaveText('Spend Log has 3 entries.');
+  await expect(lastReply(page)).toHaveText('Money Log has 3 entries.');
   expect(seen.chat[0].body.summary.find((s) => s.id === 'iexp').onScreen).toBe(true);
   // Suggestions are still there after a reply, fitted to the app.
   await expect(dlg.locator('.composer-wrap .chips .chip').first()).toBeVisible();
-  await expect(dlg.locator('.composer-wrap .chips')).toContainText('Add a chart to Spend Log');
+  await expect(dlg.locator('.composer-wrap .chips')).toContainText('Add a chart to Money Log');
   await pill.click();
   await dlg.locator('.loc-menu').getByRole('menuitemradio', { name: 'Home' }).click();
   await expect(pill).toHaveText('Home');
@@ -352,7 +352,7 @@ test('edit: one line of What changed with Undo; the model note is the summary li
   target.screens[0].title = 'Spend';
   const dlg = await open(page);
   await dlg.locator('.loc-pill').click();
-  await dlg.locator('.loc-menu').getByRole('menuitemradio', { name: 'Spend Log' }).click();
+  await dlg.locator('.loc-menu').getByRole('menuitemradio', { name: 'Money Log' }).click();
   await send(page, 'add a note field');
   await dlg.locator('.consent-card [data-act="consent-allow"]').click();
   const build = dlg.locator('.build-msg').last();
@@ -430,7 +430,7 @@ for (const theme of ['light', 'dark']) {
       let target;
       await setup(page, {
         theme,
-        chat: [use('iexp__total'), say('You spent $24 in Spend Log so far, about $8 an entry.'), use('onebase__build_interface', { request: 'a stock what-if calculator' }), use('onebase__edit_interface', { interface: 'iexp', request: 'add a note field' }), say('Done.')],
+        chat: [use('iexp__total'), say('You spent $24 in Money Log so far, about $8 an entry.'), use('onebase__build_interface', { request: 'a stock what-if calculator' }), use('onebase__edit_interface', { interface: 'iexp', request: 'add a note field' }), say('Done.')],
         build: (body, n) => (n === 1 ? fenced(STOCK) : fenced(target, 'Added a note field.')),
       });
       target = JSON.parse(JSON.stringify(GYM));
@@ -454,7 +454,7 @@ for (const theme of ['light', 'dark']) {
       await shot('6-build-pin-card');
       await dlg.locator('.loc-pill').click();
       await shot('9-location-dropdown');
-      await dlg.locator('.loc-menu').getByRole('menuitemradio', { name: 'Spend Log' }).click();
+      await dlg.locator('.loc-menu').getByRole('menuitemradio', { name: 'Money Log' }).click();
       await send(page, 'add a note field');
       await expect(dlg.locator('.build-msg .changes')).toBeVisible({ timeout: 15_000 });
       await shot('7-edit-what-changed');
@@ -490,6 +490,6 @@ test('idea cards with a key: all six on Home, a tap fills the box in a build cha
   dlg = await open(page);
   await dlg.getByRole('button', { name: 'Chats' }).click();
   await dlg.getByRole('button', { name: /New chat/ }).click();
-  await expect(dlg.locator('.loc-pill')).toHaveText('in Spend Log');
+  await expect(dlg.locator('.loc-pill')).toHaveText('in Money Log');
   await expect(dlg.locator('.starter')).toHaveCount(0);
 });

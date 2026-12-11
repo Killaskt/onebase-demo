@@ -9,8 +9,7 @@ import { renderScreenParts, setNow, submitForm, matrixTap } from '../../js/rende
 import { COMPONENT_TYPES, expandComponents, componentErrors, hasComponents } from '../../js/components.js';
 import { validateSpec, screensOf, blockAt, allNodes, openProblem, FEATURES_0_17 } from '../../js/spec.js';
 import { lintSpec, addMinVersion } from '../../js/lint.js';
-import { CATALOG } from '../../js/seed.js';
-import { GALLERY } from '../../js/gallery.js';
+import { LEGACY } from '../fixtures/legacy-specs.mjs';
 import { showcases } from '../fixtures/toolkit-showcase.mjs';
 
 const NOW = new Date(2026, 5, 17, 10); // Wed 17 Jun 2026
@@ -112,8 +111,8 @@ describe('components: stored form and expansion', () => {
     assert.deepEqual(validateSpec(addMinVersion(spec)), []);
     assert.equal(openProblem(mk([C.kanban])), null);
   });
-  test('gallery, seed and showcase specs have no components and are untouched', () => {
-    for (const s of [...CATALOG.map((c) => c.spec), ...GALLERY.map((g) => g.spec).filter(Boolean), ...showcases(NOW).map((x) => x.spec)]) {
+  test('the legacy gallery and seed specs and the showcase specs have no components and are untouched', () => {
+    for (const s of [...LEGACY.map((l) => l.spec), ...showcases(NOW).map((x) => x.spec)]) {
       assert.equal(hasComponents(s), false, s.name);
       if (Array.isArray(s.screens)) assert.equal(screensOf(s), s.screens, s.name);
     }

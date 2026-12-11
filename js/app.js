@@ -369,8 +369,13 @@ function installPrompt() {
   </div>`;
 }
 
+// One line for the Marketplace: the column kinds of a one-table app, or just how many tables an app with several needs.
 function needsLine(spec) {
-  return spec.needs.map((n) => `${n.access === 'write' ? 'Reads & writes' : 'Reads'} ${n.columns.map((c) => c.kind).join(' + ')}`).join('; ');
+  const word = (n) => (n.access === 'read' ? 'Reads' : 'Reads & writes');
+  if (spec.needs.length <= 1) return spec.needs.map((n) => `${word(n)} ${n.columns.map((c) => c.kind).join(' + ')}`).join('');
+  const writes = spec.needs.filter((n) => n.access !== 'read').length;
+  const reads = spec.needs.length - writes;
+  return [writes ? `Reads & writes ${writes} table${writes > 1 ? 's' : ''}` : '', reads ? `Reads ${reads} table${reads > 1 ? 's' : ''}` : ''].filter(Boolean).join('; ');
 }
 
 function marketScreen() {

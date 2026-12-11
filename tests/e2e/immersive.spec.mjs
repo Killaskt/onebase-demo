@@ -5,7 +5,7 @@ test('immersive interface: edge tab, drawer, agent overlay, back to Home', async
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await page.locator('.tile[data-id]', { hasText: 'Bowling Scorer' }).click();
+  await page.locator('.tile[data-id]', { hasText: 'Bowling Log' }).click();
 
   for (const sel of ['.flip', '.navbar', '.topbar', '.tabbar', '.foot-note']) await expect(page.locator(sel)).toHaveCount(0);
   const tab = page.locator('[data-act="drawer"]');
@@ -42,9 +42,9 @@ test('reload resumes the open interface on the same screen', async ({ page }) =>
   await expect(page.locator('.tile[data-id]').first()).toBeVisible();
 
   await page.locator('[data-act="tab"][data-tab="market"]').click();
-  await page.locator('[data-act="get"][data-key="training"]').click();
+  await page.locator('[data-act="get"][data-key="gen-routines"]').click();
   const sheet = page.locator('.sheet');
-  // Training Log needs two tables (sessions and their sets): create both.
+  // The Training Log from the Marketplace needs several tables: create them all.
   const selects = sheet.locator('select[data-change="bind-table"]');
   for (let i = 0; i < await selects.count(); i++) await selects.nth(i).selectOption('__new__');
   await sheet.locator('[data-act="bind-allow"]').click();

@@ -241,6 +241,8 @@ not finite such as `sqrt(-1)`). The env is a null-prototype object read with `Ob
 - The generated apps from that run replace the Marketplace entries tied to those prompts (`training`,
   `workout-cards`, `gen-reading`); other entries stay. Each shows the prompt and reply that made it, the run
   date and the OneBase version.
+  (0.18.1: the whole gallery was replaced by the 0.18 Sonnet apps; see "0.18.1 marketplace and starters" in
+  docs/toolkit-v2-implementation.md.)
 
 ## F. Tests (Definition of Done)
 

@@ -7,11 +7,13 @@ import { renderScreen, setNow } from '../../../js/render.js';
 import { screensOf } from '../../../js/spec.js';
 import * as seed from '../../../js/seed.js';
 import { GALLERY } from '../../../js/gallery.js';
+import { LEGACY } from '../../fixtures/legacy-specs.mjs';
 
 export const GOLDEN_NOW = new Date(2025, 5, 18, 10, 30, 0); // Wed 18 Jun 2025, 10:30 local
 export const ROWS_PER_TABLE = 3;
 
-// Every spec to cover: CATALOG entries with a spec, GALLERY entries, then named exports of seed.js that have screens.
+// Every spec to cover: the frozen legacy specs (the five hand-written ones and the 0.5.1-era gallery, under their old keys),
+// then the current CATALOG (v18-<key>), the current GALLERY, then named exports of seed.js that have screens.
 export function goldenSpecs() {
   const out = [];
   const seen = new Set();
@@ -22,7 +24,8 @@ export function goldenSpecs() {
     while (out.some((x) => x.key === k)) k = `${key}-${i++}`;
     out.push({ key: k, spec });
   };
-  for (const c of seed.CATALOG) add(c.key, c.spec);
+  for (const l of LEGACY) add(l.key, l.spec);
+  for (const c of seed.CATALOG) add(`v18-${c.key}`, c.spec);
   for (const g of GALLERY) add(g.key, g.spec);
   for (const [name, v] of Object.entries(seed)) if (v && typeof v === 'object' && !Array.isArray(v) && (Array.isArray(v.screens) || Array.isArray(v.blocks))) add(name, v);
   return out;

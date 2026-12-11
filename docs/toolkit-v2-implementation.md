@@ -360,3 +360,6 @@ Unit 1836 pass, e2e green except the two known local-only floating-nav failures,
   new-build request (SYSTEM has none); "the card-style Training Log lints clean" now checks the 0.17 session example
   (answer-first home, same needs and active screen, `minVersion` 0.17.0, lints clean as a build).
 - Not done: real-model eval (pending Shaz's cost OK); allow-listing the new hash, deploy and merge (lead/Shaz).
+
+### 2026-12-11: PR D reviewed by the lead; hash allow-listed
+Unit 1907 pass, e2e green except the known local-only floating-nav failures. Reviewed the three changed `agent.test.mjs` tests (they follow the examples moving from SYSTEM into the request; none weakened) and the seven examples (habit grid, board, hero budget, week calendar, journal with backlinks, pager dashboard, workout session: all different shapes). New builder hash `44220ca4…d9a3` added to `ops_config.allowed_prompt_hashes` before merge (old hashes kept; 10 entries). Design pass 3d is on its own branch, held for Shaz's look approval. Step 5 (after-run eval, four-arm test, gallery rebuild) waits for Shaz's cost OK.

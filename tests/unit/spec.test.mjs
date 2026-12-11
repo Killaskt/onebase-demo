@@ -36,7 +36,7 @@ describe('valid specs', () => {
     assert.deepEqual(validateSpec(s), []);
   });
   test('vocabulary constants', () => {
-    assert.deepEqual(KINDS, ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration']);
+    assert.deepEqual(KINDS, ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration', 'tags', 'longtext']); // tags and longtext: Toolkit v2 (0.14.0)
     assert.deepEqual(AGGS, ['avg', 'max', 'min', 'sum', 'count']);
     assert.deepEqual(BLOCK_TYPES, ['form', 'stats', 'chart', 'list', 'note', 'button', 'filter']);
     assert.deepEqual(BUTTON_STYLES, ['primary', 'secondary', 'link']);

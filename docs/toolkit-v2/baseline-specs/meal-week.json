@@ -1,0 +1,301 @@
+{
+  "prompt": "plan my meals for the week, breakfast lunch and dinner each day, and make my shopping list from it",
+  "reply": "I built a weekly meal plan with a shopping list. Each day you add breakfast, lunch and dinner, open a meal to note its ingredients, and the Shopping tab gathers every ingredient so you can tick things off as you buy them. I assumed you plan by dish name and type ingredients yourself, and you can also add loose shopping items directly on the Shopping tab. Tell me if you want anything changed.",
+  "brief": "Shape: planner + checklist. For someone planning a week of meals and shopping from it. Records: meals (day, breakfast/lunch/dinner, dish), ingredients (child of a meal via ref, name, quantity, bought). Intents: plan a meal on a day, add its ingredients, see the week, shop and tick off. Screens: home (plan), add meal, meal detail, shopping; tabs Plan and Shopping. Defaults: day is today, ingredients tick with one tap, loose items allowed. Out of scope: auto-building the list from dish names, merging duplicates, recipes.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Automatically creating the shopping list from dish names (ingredients must be typed per meal or added on the shopping list)",
+    "Merging duplicate ingredients into one line"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Meal Planner",
+    "icon": "🍽️",
+    "look": {
+      "hue": 50,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "description": "Plan breakfast, lunch and dinner for the week and shop from your ingredients.",
+    "minVersion": "0.5.0",
+    "needs": [
+      {
+        "slot": "meals",
+        "label": "Planned meals",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "slot",
+            "kind": "choice",
+            "label": "Meal",
+            "options": [
+              "Breakfast",
+              "Lunch",
+              "Dinner"
+            ]
+          },
+          {
+            "key": "dish",
+            "kind": "text",
+            "label": "Dish"
+          }
+        ]
+      },
+      {
+        "slot": "ingredients",
+        "label": "Shopping items",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "meal",
+            "kind": "ref",
+            "label": "Meal",
+            "to": "meals"
+          },
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Item"
+          },
+          {
+            "key": "qty",
+            "kind": "text",
+            "label": "Quantity"
+          },
+          {
+            "key": "bought",
+            "kind": "boolean",
+            "label": "Bought",
+            "default": 0
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Plan",
+        "icon": "🍽️"
+      },
+      {
+        "screen": "shopping",
+        "label": "Shopping",
+        "icon": "🛒"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "This week's meals",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "meals",
+            "col": "day",
+            "periods": [
+              "week",
+              "month",
+              "all"
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "meals",
+            "items": [
+              {
+                "label": "Meals planned",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Plan a meal",
+            "to": "add_meal",
+            "style": "primary"
+          },
+          {
+            "type": "list",
+            "slot": "meals",
+            "title": "Plan",
+            "cols": {
+              "title": "dish",
+              "subtitle": "slot",
+              "value": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "asc"
+            },
+            "limit": 100,
+            "open": "meal",
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "add_meal",
+        "title": "Plan a meal",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "meals",
+            "title": "New meal",
+            "submit": "Add to plan",
+            "fields": [
+              {
+                "col": "day",
+                "label": "Day"
+              },
+              {
+                "col": "slot",
+                "label": "Meal"
+              },
+              {
+                "col": "dish",
+                "label": "Dish",
+                "placeholder": "Pasta with tomato sauce",
+                "suggest": true
+              }
+            ],
+            "then": "home"
+          }
+        ]
+      },
+      {
+        "id": "meal",
+        "title": "Meal",
+        "blocks": [
+          {
+            "type": "collection",
+            "slot": "ingredients",
+            "scope": "row",
+            "title": "Ingredients",
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "empty": "No ingredients yet",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "value": "$row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "bought"
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "slot": "ingredients",
+            "scope": "row",
+            "title": "Add an ingredient",
+            "submit": "Add to shopping list",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Item",
+                "placeholder": "Tomatoes",
+                "suggest": true
+              },
+              {
+                "col": "qty",
+                "label": "Quantity",
+                "placeholder": "4",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shopping",
+        "title": "Shopping list",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "ingredients",
+            "items": [
+              {
+                "label": "Items",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "ingredients",
+            "title": "To buy",
+            "sort": {
+              "col": "bought",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "empty": "Nothing to buy yet",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "value": "$row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "bought"
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "slot": "ingredients",
+            "title": "Add an item",
+            "submit": "Add item",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Item",
+                "placeholder": "Milk",
+                "suggest": true
+              },
+              {
+                "col": "qty",
+                "label": "Quantity",
+                "placeholder": "2",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

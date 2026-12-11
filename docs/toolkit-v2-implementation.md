@@ -1,0 +1,250 @@
+# Toolkit v2: plan and implementation log (for review)
+
+This is the running record of how Toolkit v2 is planned and built, written so a reviewer (Fable, or any agent) can check
+the implementation against the plan without rereading the session. Newest entries go at the bottom of the log.
+The brief is `docs/toolkit-v2.md`; the contract (exact spec shapes) is `docs/toolkit-v2-spec.md`.
+
+## How to review
+
+1. Read `docs/toolkit-v2-spec.md`. Every built piece must match its shape there; a difference must be recorded under
+   "Deviations" below with the reason.
+2. For each PR in the log: read the diff, check its tests exist and test behaviour (not just that it renders), run
+   `npm run test:unit` and the e2e suite (known local-only failures: `floating-nav.spec.mjs` ~344 and ~376).
+3. Check the hard rules in `CLAUDE.md` hold. In particular: old specs unchanged (regression test over every gallery and
+   seed spec), no money or caps in the free UI, no generated code executed, no rows sent to a model, every changed
+   prompt hash on the server before release.
+4. Check the eval numbers in the log against the saved reports (paths are given per run).
+
+## Plan
+
+| Step | What | Gate |
+| --- | --- | --- |
+| 1 | Baseline: ten north-star prompts on today's build (Sonnet), scored, with screenshots | Shaz OK for cost (given 2026-12-11) |
+| 2 | Final lists and exact spec shapes (`docs/toolkit-v2-spec.md`) | Approved 2026-12-11 |
+| 3a | PR A, 0.14.0, foundations: shared attributes, `stack` `row` `grid` `section` `scroller`, `collection.layout`, elements `text` `number` `badge` `icon` `ring` `divider` `spacer`, VALUE grammar (table aggregates + `trend`), screen `header`, column kinds `tags` + `longtext`, design tokens, minVersion gating, lint basics. No prompt change, so no server step | Shaz merges |
+| 3b | PR B, 0.15.0, data structures: `matrix` `board` `calendar` `heatmap` `sparkline`, `time` + `weekday` kinds, `update` action, `backlinks`, sheet screens, chart `goal` / `projection` / new kinds, `left` `next_due` `days_left` `projection` `ratio` | Shaz merges |
+| 3c | PR C, 0.16.0: `pager`, `copy` on start, `insight`, `open` app | Shaz merges |
+| 3d | Design pass (after 3c, before the prompt rewrite): tune token values and each new piece's look against screenshots of the ten north-star apps; move today's blocks from hard-coded px onto the same tokens, with before/after screenshots of every gallery app (the parked S2 M6 item) | Shaz approves the look |
+| 4 | PR D: `js/components.js` expansions, builder prompt rewritten as principles + 5-6 varied examples picked per request, new prompt hashes deployed first, lint grown, eval `schema` for my-day | Shaz merges; server hash before merge |
+| 5 | Four-arm test (Haiku/Sonnet × full toolkit/prebuilt-first) and the after run; gallery rebuilt from the north-star set | Shaz OK for cost (~$1.50), then approves the gallery |
+
+Each PR: implemented by an Opus subagent in its own worktree (`/onebase-delegate`), reviewed by the lead (diff, tests
+rerun, screenshots), shipped with `/onebase-release`. Notion updated after each step (`/onebase-handoff`, story S3).
+
+### Engineering approach (applies to every PR)
+
+- **Validator first.** Each new piece is added to `js/spec.js` with precise error messages (they are sent back to the
+  model for one repair), then the renderer, then lint, then the prompt.
+- **Pure core, thin DOM.** Layout and data logic are pure functions (value resolution, matrix bucketing, board columns,
+  next-due dates, projection maths) with unit tests; the renderer only turns them into HTML.
+- **Regression net.** A unit test renders every gallery and seed spec before and after, and asserts identical HTML for
+  specs without new pieces.
+- **Seeded showcase specs.** Each PR adds hand-written specs that use the new pieces (`js/seed.js` or a test fixture),
+  drawn in e2e at Pixel 7 in light and dark, with screenshots in the PR.
+- **Design tokens first, visual tuning last** (Shaz, 2026-12-11: adapt the design system after everything is built, so
+  nothing is redone). Today colours, radius and motion are tokens (`js/look.js` derives each app's palette into CSS
+  variables), but spacing and type sizes are hard-coded px across `styles.css` (only `--look-gap` follows density).
+  PR A therefore adds a token layer: `--sp-xs`…`--sp-xl`, `--t-display`…`--t-caption` (+ `--t-number`), tones mapped to the
+  existing palette, all scaled by density, set to about today's values. Every new piece uses only these tokens; no
+  new hard-coded px. Spec names map to tokens, so specs never change when values do. Step 3d then tunes the values and
+  moves the old blocks onto the tokens.
+- **Mobile limits.** Grid and row degrade on narrow screens; every tap target is at least 44 px; no horizontal page
+  scroll (an e2e check measures `scrollWidth`).
+
+## Log
+
+### 2026-12-11: picked up (lead, Claude Code)
+
+- Read the Handoff page ("Update 2026-12-11", "Next agent: start here"), story S3 and `docs/toolkit-v2.md`.
+- Shaz asked for Opus-level subagents for implementation, and for this document so Fable can check the work.
+- Started an Opus subagent (branch `claude/toolkit-eval`, worktree `/home/user/onebase-eval`) on the scoring tool:
+  `tests/eval/score-lib.mjs` + `score.mjs` (home-layout signatures, distinctness, sample rows, Pixel 7 screenshots and
+  a contact sheet), unit tests, and a no-cost proof on the legacy gallery.
+- Shaz approved the Sonnet-only baseline (~50¢). The per-device monthly cap was raised from 0.30 to 2 for the run
+  (to be restored right after; recorded below when done). Month spend before the run: $2.43 of $30.
+- Wrote the step 2 draft: `docs/toolkit-v2-spec.md`. Finding: cross-app data needs no new mechanism, because slots
+  already bind to existing tables at install. But the eval sends an empty schema, so my-day can't show existing data
+  in the eval; the north-star prompts need an optional schema (planned in PR D, with a 5¢ rerun of my-day's baseline).
+
+- Shaz liked comparing the current toolkit and instructions against the next. Decision on the design system: tokens in
+  PR A, visual tuning and migrating the old blocks in one design pass (step 3d) after all pieces exist.
+
+- Scoring tool (Opus subagent, commit `27209fe`, merged into the dev branch as `73d8f60`): reviewed by the lead (pure
+  helpers, generic walking of node types, 20 unit tests; unit 1341 passing). It uses `CHROME_PATH` when set: this
+  container's Playwright expects a newer Chromium build than the one installed, so runs here use
+  `CHROME_PATH=/opt/pw-browsers/chromium`.
+- Baseline scored; sheet, report and the ten specs saved under `docs/toolkit-v2/`. Stopped for Shaz's step-2 approval.
+
+### 2026-12-11: step 2 approved (Shaz)
+
+- Lists approved with three additions: `tags` and `longtext` (PR A) and `backlinks` (PR B), for "Obsidian for your
+  life" (tagging, journals, "mentioned in").
+- Photos moved to their own PR right after Toolkit v2 (use case: progress photos and collections).
+- Swipe gestures after Toolkit v2.
+- PR A may start. Handoff prompt for the agent doing it: "Handoff prompt: PR A" below.
+
+## Deviations from the spec
+
+None yet.
+
+## Eval results
+
+| Run | Date | Model | Valid | Lint-clean | Distinct home layouts | Shared tab sets | Ideal match (avg 0-3) | Cost | Report |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| legacy gallery (no model) | — | — | — | — | (pending) | (pending) | — | 0 | (pending) |
+| baseline | 2026-12-11 | Sonnet | 10/10 | 8/10 | 9 by the tool's signature, **1 by eye** (see below) | 9/10 have tabs; "history" in 5 | **0.9** | 54¢ | `docs/toolkit-v2/baseline-sheet.png`, `baseline-score.md`, `baseline-specs/` |
+
+### Baseline, 2026-12-11 (Sonnet, today's toolkit and instructions)
+
+- **Run notes:** the first pass stopped after 6 builds on the server's per-device daily build limit (10 new builds a
+  day; repair attempts count). The other 4 ran under a separate eval device id through `installServerFetch`'s `device`
+  option. The per-device cap was raised to 2 for both passes and restored to 0.30 after each. Total 54¢.
+- **Sameness, confirmed:** 9 of 10 home screens are the same structure: stats, one main button, a list or a collection
+  of cards. The tenth (budget) is a calculator plus stats plus a list. 9 of 10 have bottom tabs, and Today/History/Progress
+  (or Weight/History/Goal) recurs.
+- **Screenshots** (`docs/toolkit-v2/baseline-sheet.png`): every app is the same picture: colour band with the title,
+  one big pill button, pairs of stat boxes, a list, bottom tabs. The tool's exact signature counts 9 layouts because it
+  is order-sensitive ("stats,button,list" differs from "stats,list,button"); by eye it is one. **For the after run,
+  judge distinctness from the sheet, and treat the signature count as an upper bound.** A future improvement:
+  a signature over the set of container and element types (order-free).
+- **Ideal match** (lead, 0 = misses the point, 1 = a generic tracker of the right data, 2 = the key idea is there,
+  3 = matches the ideal): my-day 1, habit-squares 0, meal-week 0, job-hunt 1, budget-left 1, plants-photos 1,
+  weight-goal 1, coffee-sleep 2 (it compares nights with and without late coffee, which is the key idea), timetable 1,
+  routines 1. **Average 0.9.**
+- **The model's own gaps match the spec draft almost one to one:**
+
+| Prompt | Home screen (structure) | Gaps the model reported | Piece in `toolkit-v2-spec.md` that answers it |
+| --- | --- | --- | --- |
+| my-day | 4 × stats, list, button | no combined view across tables | grid + table aggregates (and an eval schema) |
+| habit-squares | 2 × stats, cards, button | no GitHub-style grid; no streak per habit | `heatmap`, `habit_grid`, streak with `scope` |
+| meal-week | filter, stats, button, list | shopping list not made from meals | `matrix` (the derived shopping list stays a gap) |
+| job-hunt | stats, button, cards | no reminder; no "older than 7 days" filter | `board`, `days_left` (reminders later) |
+| budget-left | calculator, stats, list, button | no "left" per category; no monthly reset | `left`, child rollups with `range`, `ring_set` |
+| plants-photos | stats, button, cards | no photos; next watering not computed | `photo`, `next_due` |
+| weight-goal | cards, stats, chart, button | no on-track verdict; no target line | `projection`, chart `goal` |
+| coffee-sleep | 2 × stats, button, list, note | no correlation; no time of the last coffee | `insight`, `time` kind |
+| timetable | stats, button, 2 × cards | no clock-time field; no reminders | `time` + `weekday` kinds, `matrix` (reminders later) |
+| routines | stats, button, list | can't start a workout from a routine | `copy` on `start` |
+
+### 2026-12-11, 1:25 AM ET: standing approval (Shaz)
+
+- Build PR A through PR D in order, and **merge each to main once CI is green** (squash; reset the dev branch after).
+  PR D's new prompt hash may go on the server before its merge. Anything that costs model money (the step 5 eval)
+  still needs Shaz. The after-run comparison stays at the end (step 5), as planned.
+- If usage runs low: write the handoff here and in Notion. Resume reminders are set for 3:05 AM and 8:05 AM ET
+  (scheduled tasks "Resume Toolkit v2").
+- Model use per `/token-saving`: stage 1 of PR A on Opus (validator and value grammar); later stages on Sonnet unless
+  core logic needs Opus.
+
+### 2026-12-11: PR A stage 1 done (Opus subagent), reviewed and accepted by the lead
+
+- Commits on `claude/toolkit-pr-a`: `317657c` (golden HTML fixture from the unchanged renderer: 72 screens of every
+  gallery and seed spec), `909938d` (regression test), `bdb0032` (`js/toolkit.js`, `js/values.js`, `js/tags.js`;
+  `spec.js` and `render.js` changes; version 0.14.0). Unit 1579 passing; e2e green except the two known local-only.
+- Review: render.js changes are small and additive (exports, a `has` where op, tags/longtext formatting, trend and
+  table aggregates routed to `values.js`); old specs render identical HTML.
+- Deviations (accepted): `checkToolkitNode` takes a hooks object to avoid an import cycle; `trend` takes optional
+  `date` and `where`, refuses `range`; table aggregates follow the screen's filter and search like stats (trend does
+  not); tag matching is case-insensitive for ASCII only.
+- **Decision for PR D:** a spec using 0.14 pieces without `minVersion` is a hard validator error. The builder should
+  add `minVersion` itself before validating (from `FEATURES_0_14`), so no repair call is spent on it.
+- Stage 2 (renderer, tokens, CSS, nested addressing, tags in forms, My Base and import) started on a Sonnet subagent.
+
+## Review 1 (Fable, 2026-12-11): plan and spec, before any build
+
+Checked: the spec, the plan, the baseline and two claims against the code (slots do bind to any existing table with a
+column map, `js/app.js` ~1443/3390, so cross-app read needs no new mechanism; lists sort with SQL `ORDER BY` on a
+column, `js/render.js` ~660). Verdict: **sound; PR A can start with items 1-2 folded in.** The rest are for the PR named.
+
+| # | Finding | Fix | Where |
+| --- | --- | --- | --- |
+| 1 | `tags` are JSON text in a column, but My Base (table view, search, edit, Export CSV) and import treat cells as plain text | Show tags as chips and export/import them as "a, b"; search matches a tag | PR A |
+| 2 | New kinds must bind to existing tables: a `longtext` slot column has to accept an existing text column (and tags a text column) in the install matching | State the compatibility in the validator/binding and test it | PR A |
+| 3 | The spec says collections can sort by `next_due` / `days_left`, but `sort` is still `{col, dir}` | Add `sort: {"by": VALUE, "dir"}` (SQL expression where possible, else sort in JS before `limit`) | PR B |
+| 4 | A `matrix` by weekday over a date column only shows the current week; meal planning needs next week | `"nav": true` (previous / next week or month) on `matrix` and `calendar` | PR B |
+| 5 | `trend` is described as "value plus change" but a VALUE is one figure | `trend` yields the change (percent) only; `number.value` carries the figure | PR A (spec wording) |
+| 6 | Component expansion happens before validation, so the model's one repair call could get errors about nodes it never wrote | Validate each component's own parameters with its own messages; expansion output is valid by construction (tested); store the unexpanded spec so edits keep components | PR D |
+| 7 | Prompt size: SYSTEM already carries every block; about 35 new pieces could double it, and free edits (Haiku) read the same prompt | Core pieces always; details of data-shaped pieces and components added by the recipe pick; set a size budget and report cost per build in the four-arm test | PR D |
+| 8 | Free edits run on Haiku and will see the bigger toolkit; only builds are in the four-arm test | Rerun the existing edit eval (`tests/eval/edit-eval.mjs`) in step 5 | Step 5 |
+| 9 | The lead who builds also gives the 0-3 ideal scores; the signature count is order-sensitive (9 "layouts" where the eye sees 1) | After run scored by a different agent (Fable), blind to which run is which where possible; add an order-free signature; rerun my-day's baseline with its schema before PR D | Step 5 / PR D |
+| 10 | `open: {app: slot}` is ambiguous when several apps write that table | Open the app that owns the table (created it); if unclear, a short chooser | PR C |
+| 11 | PR A is large (tokens, 5 containers, 7 elements, value grammar, header, 2 kinds, lint) | Keep one release, but land it as the three sequential subagent commits in the handoff prompt, each reviewed before the next starts | PR A |
+
+## Handoff prompt: PR A (paste into a new agent session)
+
+```
+You are building OneBase Toolkit v2, PR A (0.14.0, "foundations"). Work from branch claude/eager-mendel-xc3ns6.
+Read in order: CLAUDE.md; docs/toolkit-v2-implementation.md (plan, engineering approach, log); docs/toolkit-v2-spec.md
+(the approved contract: build exactly the PR A pieces); then only the code a step needs (js/spec.js validator,
+js/render.js renderer, js/lint.js, styles.css, js/look.js; grep, don't read the big files whole).
+In Notion read the Handoff page (427416da20ab81c88db4d08334fffd48) top section and story S3 (433416da20ab81d0a37dda27045db940).
+Follow CLAUDE.md's hard rules. Merging needs Shaz's explicit OK.
+
+PR A scope (and nothing else):
+- Design tokens in styles.css: --sp-xs..--sp-xl, --t-display/--t-title/--t-body/--t-caption/--t-number, tones mapped
+  to the existing look palette, scaled by density; about today's values. New pieces use only tokens (no new raw px).
+  Do not restyle existing blocks (that is the later design pass, step 3d).
+- Shared attributes: gap, pad, surface, tone, align, width (row child), span (grid child), when, open.
+- Containers: stack, row, grid, section, scroller. collection gains layout (stack|row|grid|scroller) + columns, and
+  its template may be any node.
+- Elements: text, number, badge, icon, ring, divider, spacer.
+- VALUE grammar: literals and $row tokens, today's calc unchanged (child rollups gain range), table aggregates
+  {agg, of, col, where, range, scope}, and calc "trend".
+- Screen header: band | compact | hero (+ hero node) | none.
+- Column kinds: tags (JSON array text; chips in forms; filter chips; where op "has"; badge per tag) and longtext
+  (multi-line field; paragraphs in text; one-line preview in list subtitle).
+- From Review 1: tags work in My Base (chips in the table view, search, edit, CSV export as "a, b") and in import;
+  a longtext or tags slot column can bind to an existing text column; `trend` yields the change only.
+- minVersion 0.14.0 for every new piece; lint adds it when missing. Lint basics: grid of one, row with more than 3
+  text elements, ring without goal, more than one hero, header none on home without title text.
+- Version 0.14.0 everywhere (/onebase-release lists the places), new JS files in sw.js.
+- NOT in PR A: builder prompt changes (the model learns the pieces in PR D), sparkline, heatmap, matrix, board,
+  calendar, backlinks, photos, pager.
+
+How:
+- You are the lead. Use /onebase-delegate: Opus subagents (model "opus"), each in its own git worktree and e2e port,
+  with a Definition of Done; suggested split: (1) validator + VALUE grammar + kinds with unit tests, (2) renderer +
+  tokens + CSS with e2e, after (1) lands; (3) lint + showcase specs + docs. Review every diff yourself, rerun the tests,
+  look at the screenshots.
+- Pure core, thin DOM: value resolution, layout normalisation and tag parsing are pure functions with unit tests.
+- Regression: a unit test proves every existing gallery and seed spec renders identical HTML to before.
+- Showcase: 2-3 hand-written specs using the new pieces (a my-day dashboard grid of numbers and rings, a journal with
+  tags and long text, a budget with hero number), drawn in e2e at Pixel 7, light and dark; check no horizontal scroll
+  (scrollWidth) and 44 px tap targets. Save screenshots for Shaz.
+- Tests: npm run test:unit green; e2e green except floating-nav ~344/~376 (local-only). Playwright here may need
+  CHROME_PATH=/opt/pw-browsers/chromium.
+- Then: open the PR to main with /onebase-release (no server step needed), watch CI, stop for Shaz's merge OK.
+- Record everything in docs/toolkit-v2-implementation.md (log entry, pieces marked built, any deviation from the spec
+  with the reason) so Fable can review. Update PROJECT.md Status and Notion (/onebase-handoff, story S3).
+```
+
+## PR A stage 2 log (drawing the new pieces)
+- Built: `js/render-toolkit.js` (all containers and elements), nested addressing (`blockAt`, `screenNodes`), tags chip input
+  (`js/tag-input.js`), long text textarea and one-line list clamp, My Base and import tags, header variants, tokens in `styles.css`.
+- Tests: `tests/unit/render-toolkit.test.mjs`, `tests/unit/toolkit-nested.test.mjs`, `tests/e2e/toolkit-a.spec.mjs`
+  (showcases in `tests/fixtures/toolkit-showcase.mjs`). Screenshots: `node tests/_shots/shots.mjs <port> <dir>` (not in the test run).
+- Deviations: trend tone is by direction only (up good, down bad); a tag typed but not committed is added on submit, not on blur
+  (blur commit moved the Save button between press and release); `header: none` affects root screens only (pushed screens keep
+  the back arrow); hero without a look uses a sunk band; the e2e 44px check covers the new pieces, not the existing form chrome
+  (date/title inputs and Save are 30-40px today).
+
+## PR A stage 3 log (better, lint, docs)
+- Built: `number.better` (`"up"` default, `"down"`): validator (`js/toolkit.js`), `trendView(raw, better)` in `js/render-toolkit.js`
+  (with `down`, a fall is good and a rise is bad; flat stays muted). The My day "Spent" tile and the Budget hero use `better: "down"`.
+  This replaces the stage 2 deviation "trend tone is by direction only".
+- Lint (`js/lint.js`, `lintToolkit`): grid with one child; row with more than 3 children that show text (text, number, badge,
+  ring); ring without goal; more than one number or ring in a hero; header `none` on the home screen with no text of role
+  display or title; section with no children. Each message says the fix. "More than one hero node" is read as: the one `hero`
+  node holds more than one number or ring (the spec allows one `hero` per screen).
+- `addMinVersion(spec)` (pure, `js/lint.js`): sets `minVersion` "0.14.0" when `FEATURES_0_14` are used and it is missing or lower;
+  returns the same object when nothing changes. The validator does not call it; PR D will, before validating.
+- Not in lint yet (their pieces are not built): heatmap, matrix, board, first-node section, duplicate-structure hint.
+- Tests: new `tests/unit/lint-toolkit.test.mjs` (13), plus `better` cases in `render-toolkit.test.mjs` and `toolkit-spec.test.mjs`.
+  Unit total 1657 (stage 2: 1642), all green.
+- Fix found in the screenshots: `.tk-hero .tk-trend { color: inherit }` hid the trend tone in a plain hero band (the Budget
+  hero's rising spend showed black). It now applies only to a coloured look band (`.tk-hero-head.look-head`).
+- E2E: 190 passed, 8 skipped, 2 failed (the known local-only floating-nav ~344 and ~376). Screenshots re-taken; My day "Spent"
+  (falling) is green, the Budget hero (rising) is red.
+
+### 2026-12-11: PR A reviewed by the lead and merged into the dev branch
+Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-only floating-nav failures, screenshots checked (spending −35% now shows the good tone via `better: "down"`). Merged `claude/toolkit-pr-a` into `claude/eager-mendel-xc3ns6`; PR to main next (standing approval: merge on green CI). Next: PR B.

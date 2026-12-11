@@ -1,6 +1,8 @@
 .DS_Store
 node_modules/
-.claude/
+.claude/*
+!.claude/skills/
 test-results/
 playwright-report/
 tests/eval/out/
+node_modules

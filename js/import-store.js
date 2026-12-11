@@ -13,6 +13,7 @@ import { query, batch, qi, validIdent, columns } from './db.js';
 import { canWrite } from './spec.js';
 import { installedInterfaces, deleteImpact, deleteRows } from './rows.js';
 import { interfaceSummary } from './tools.js';
+import { tagColumns } from './base-data.js';
 import { validateMapping, prepareRows, rowHash, headerSignature, columnsSignature } from './import.js';
 
 export const IMPORT_MAPPINGS_SQL = 'CREATE TABLE IF NOT EXISTS _ob_import_mappings (id TEXT PRIMARY KEY, sig TEXT UNIQUE, cols_sig TEXT, target_iface TEXT, target_table TEXT, mapping TEXT, confirmed_at TEXT)';
@@ -42,7 +43,8 @@ export function importTargets(interfaces = installedInterfaces()) {
       if (!canWrite(t.access) || seen.has(t.table) || !validIdent(t.table)) continue;
       seen.add(t.table);
       let cols = [];
-      try { cols = columns(t.table).filter((c) => validIdent(c.name)).map((c) => ({ name: c.name, kind: c.kind })); } catch { cols = []; }
+      // A column an app binds as tags (0.14.0) imports "a, b" or a JSON list as its stored list of labels.
+      try { const tags = tagColumns(t.table, interfaces); cols = columns(t.table).filter((c) => validIdent(c.name)).map((c) => ({ name: c.name, kind: tags.has(c.name) ? 'tags' : c.kind })); } catch { cols = []; }
       if (!cols.length) continue;
       out.push({ interfaceId: i.id, name: sum.name, about: sum.about, table: t.table, rows: t.rows, columns: cols });
     }

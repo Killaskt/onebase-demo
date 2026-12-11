@@ -1,6 +1,7 @@
 // Soft quality checks on a spec that already validates. Returns plain-English
 // problems; an empty list means nothing to improve. Used for the one repair pass.
-import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7 } from './spec.js';
+import { screensOf, allBlocks, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14 } from './spec.js';
+import { isContainerType, MIN_VERSION_TOOLKIT } from './toolkit.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -69,6 +70,7 @@ export function lintSpec(spec, { shapes = null } = {}) {
   }
   lintCards(spec, screens, nodes, out);
   lintMinVersion(spec, out);
+  lintToolkit(spec, screens, out);
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
   return out;
@@ -85,6 +87,57 @@ function lintMinVersion(spec, out) {
     const have = typeof spec.minVersion === 'string' ? compareVersions(spec.minVersion, version) : null;
     if (have === null || have < 0) out.push(`This interface uses ${used.join(', ')}, which need OneBase ${version}. Add "minVersion": "${version}" to the spec.`);
   }
+}
+
+// The spec with "minVersion": "0.14.0" added when it uses a 0.14 piece and has no minVersion or a lower one. Pure: returns
+// the same object when nothing needs to change, else a copy. Lint offers this fix; the validator never applies it.
+export function addMinVersion(spec) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return spec;
+  const used = FEATURES_0_14.some((f) => { try { return f.uses(spec); } catch { return false; } });
+  if (!used) return spec;
+  const v = spec.minVersion;
+  const ok = typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v) && compareVersions(v, MIN_VERSION_TOOLKIT) >= 0;
+  return ok ? spec : { ...spec, minVersion: MIN_VERSION_TOOLKIT };
+}
+
+// Every toolkit node of a node tree (containers' children, a section's action, a collection's templates), with its parent.
+function tkWalk(node, fn, parent = null) {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+  fn(node, parent);
+  if (isContainerType(node.type)) {
+    (Array.isArray(node.children) ? node.children : []).forEach((c) => tkWalk(c, fn, node));
+    if (node.type === 'section') tkWalk(node.action, fn, node);
+  } else if (node.type === 'collection') {
+    tkWalk(node.groupTemplate, fn, node);
+    tkWalk(node.template, fn, node);
+  } else if (node.type === 'card' || node.type === 'line') {
+    (Array.isArray(node.children) ? node.children : []).forEach((c) => tkWalk(c, fn, node));
+  }
+}
+const SHOWS_TEXT = ['text', 'number', 'badge', 'ring'];
+
+// Toolkit v2 (0.14.0) shape problems that validate but look wrong.
+function lintToolkit(spec, screens, out) {
+  screens.forEach((s, si) => {
+    const roots = [...(s.blocks || []), ...(s.hero ? [s.hero] : [])];
+    let heroes = 0;
+    let hasTitleText = false;
+    for (const root of roots) {
+      const isHero = root === s.hero;
+      tkWalk(root, (n) => {
+        const at = `Screen "${s.id}"`;
+        if (isHero && (n.type === 'number' || n.type === 'ring')) heroes += 1;
+        if (n.type === 'text' && (n.role === 'display' || n.role === 'title')) hasTitleText = true;
+        if (n.type === 'grid' && Array.isArray(n.children) && n.children.length === 1) out.push(`${at}: a grid has one child. Use a stack, or add the other tiles to the grid.`);
+        if (n.type === 'row' && Array.isArray(n.children) && n.children.filter((c) => c && SHOWS_TEXT.includes(c.type)).length > 3) out.push(`${at}: a row has more than 3 children that show text, which gets cramped on a phone. Use a grid (2 or 3 columns), or split the row into two rows.`);
+        if (n.type === 'ring' && n.goal == null) out.push(`${at}: a ring has no goal, so it cannot show progress. Add "goal", or use a number instead.`);
+        if (n.type === 'section' && !(Array.isArray(n.children) && n.children.length)) out.push(`${at}: section "${n.title || ''}" has no children (only its action). Put the content inside the section, or remove it.`);
+      });
+    }
+    // A hero is one big figure; a container with several numbers or rings there is a dashboard, not a hero.
+    if (heroes > 1) out.push(`Screen "${s.id}" has more than one hero node (${heroes} numbers or rings in the hero). Keep one big number as the hero, and put the rest in the screen's blocks.`);
+    if (si === 0 && s.header === 'none' && !hasTitleText) out.push(`The home screen "${s.id}" has header "none" but no text with role "display" or "title", so it has no title. Add a text with role "title", or use another header.`);
+  });
 }
 
 const isHistoryList = (b) => b.type === 'list' && !b.scope && (b.rule || (b.limit || 0) >= 20);

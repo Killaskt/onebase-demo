@@ -1,0 +1,250 @@
+{
+  "prompt": "habit tracker with those squares like github, tap to tick off today and show my streaks",
+  "reply": "I built Habits: each habit is a card with a one-tap \"Done today\" button, and the top shows your overall streak and days since your last check-in. I assumed you want several habits ticked on separate cards, and the history and progress tabs show how consistent you've been. The square grid itself can't be drawn yet, so a monthly bar chart stands in for it. Tell me what to change.",
+  "brief": "Shape: log + checklist (tap to tick a habit each day, look back at consistency). For someone building daily habits. Records: habits (name) and checkins (habit ref, day). Intents: tick off today in one tap, see streaks, add a habit, review history. Screens: home with habit cards, add habit, history, progress; tabs. Defaults: Done today stamps today's date on that habit. Out of scope: the GitHub-style square grid (no grid block exists), per-habit streaks, reminders.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A GitHub-style grid of squares per day (no grid or heatmap block)",
+    "A separate streak for each habit (streaks only count across all check-ins)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Habits",
+    "icon": "✅",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "description": "Tick off your habits each day and watch your streak grow.",
+    "minVersion": "0.5.0",
+    "needs": [
+      {
+        "slot": "habits",
+        "label": "Habits",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Habit"
+          }
+        ]
+      },
+      {
+        "slot": "checkins",
+        "label": "Check-ins",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "habit",
+            "kind": "ref",
+            "to": "habits",
+            "label": "Habit"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "✅"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      },
+      {
+        "screen": "progress",
+        "label": "Progress",
+        "icon": "📈"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Today",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "checkins",
+            "title": "Streak",
+            "items": [
+              {
+                "label": "Day streak",
+                "calc": "streak",
+                "of": "checkins",
+                "col": "day"
+              },
+              {
+                "label": "Days since last",
+                "calc": "days_since",
+                "of": "checkins",
+                "col": "day"
+              }
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "checkins",
+            "title": "This week",
+            "range": {
+              "col": "day",
+              "period": "week"
+            },
+            "items": [
+              {
+                "label": "Check-ins",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "habits",
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "empty": "No habits yet. Add your first one.",
+            "template": {
+              "type": "card",
+              "title": "$row.name",
+              "value": {
+                "calc": "count",
+                "of": "checkins",
+                "label": "total"
+              },
+              "subtitle": {
+                "calc": "latest",
+                "of": "checkins",
+                "col": "day",
+                "label": "last"
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Done today",
+                  "op": "insert",
+                  "target": "checkins",
+                  "style": "secondary",
+                  "set": {
+                    "habit": "$parent",
+                    "day": "$now"
+                  }
+                },
+                {
+                  "type": "action",
+                  "label": "Remove habit",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link",
+                  "confirm": "Remove this habit and its check-ins?"
+                }
+              ]
+            }
+          },
+          {
+            "type": "button",
+            "label": "New habit",
+            "to": "add_habit",
+            "style": "primary"
+          }
+        ]
+      },
+      {
+        "id": "add_habit",
+        "title": "New habit",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "habits",
+            "title": "Add a habit",
+            "submit": "Add habit",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Habit",
+                "placeholder": "Read 10 pages",
+                "suggest": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "checkins",
+            "col": "day",
+            "periods": [
+              "week",
+              "month",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "checkins",
+            "title": "Check-ins",
+            "cols": {
+              "title": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "rule": true,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "progress",
+        "title": "Progress",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "checkins",
+            "col": "day",
+            "periods": [
+              "year",
+              "last90",
+              "all"
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "checkins",
+            "title": "Check-ins by month",
+            "kind": "bar",
+            "x": "day",
+            "groupBy": "month",
+            "agg": "count"
+          }
+        ]
+      }
+    ]
+  }
+}

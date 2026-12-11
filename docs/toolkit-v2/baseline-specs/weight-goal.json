@@ -1,0 +1,274 @@
+{
+  "prompt": "I want to go from 92kg to 85kg by June. show me if I am on track",
+  "reply": "Built Weight Trend: log a weigh-in in a few taps and watch your trend chart and recent averages fall toward your goal. I assumed you weigh in every few days in kg and that you enter your 92 kg start, 85 kg target and June date once on the Goal tab. Tell me if you want anything different.",
+  "brief": "Shape: log (weigh-ins over time, with a goal to compare against). For someone losing weight, from the user's words: 92 kg to 85 kg by June, \"am I on track\". Records: weigh_ins (date, weight in kg) and goals (start, target, target date, entered once so no personal numbers are baked in). Intents: log a weigh-in fast, see the trend, set or change the goal. Screens: home (goal card, stats, trend chart, Add), add, history, goal; tabs. Defaults: weight stepper in 0.1 steps, date is now. Out of scope: automatic on-track verdict, a goal line on the chart.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "An automatic \"on track / behind\" verdict, because there is no block that works out the expected weight for today from the start, target and date",
+    "A target line drawn on the weight chart"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Weight Trend",
+    "icon": "⚖️",
+    "look": {
+      "hue": 160,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "description": "Log weigh-ins and watch your trend toward your goal weight.",
+    "minVersion": "0.5.0",
+    "needs": [
+      {
+        "slot": "weigh_ins",
+        "label": "Weigh-ins",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "at",
+            "kind": "datetime",
+            "label": "When"
+          },
+          {
+            "key": "weight_kg",
+            "kind": "number",
+            "label": "Weight (kg)"
+          }
+        ]
+      },
+      {
+        "slot": "goals",
+        "label": "Goals",
+        "access": "write",
+        "columns": [
+          {
+            "key": "start_kg",
+            "kind": "number",
+            "label": "Start weight (kg)"
+          },
+          {
+            "key": "target_kg",
+            "kind": "number",
+            "label": "Target weight (kg)"
+          },
+          {
+            "key": "target_date",
+            "kind": "date",
+            "label": "Target date"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Weight",
+        "icon": "⚖️"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      },
+      {
+        "screen": "goal",
+        "label": "Goal",
+        "icon": "🎯"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Weight",
+        "blocks": [
+          {
+            "type": "collection",
+            "slot": "goals",
+            "sort": {
+              "col": "target_date",
+              "dir": "desc"
+            },
+            "limit": 1,
+            "empty": "Set your goal on the Goal tab",
+            "template": {
+              "type": "card",
+              "title": "Goal",
+              "subtitle": "$row.target_date",
+              "value": "$row.target_kg",
+              "layout": "row",
+              "children": [
+                {
+                  "type": "line",
+                  "title": "Started at",
+                  "value": "$row.start_kg"
+                }
+              ]
+            }
+          },
+          {
+            "type": "stats",
+            "slot": "weigh_ins",
+            "title": "Last 30 days",
+            "range": {
+              "col": "at",
+              "period": "last30"
+            },
+            "items": [
+              {
+                "label": "Average kg",
+                "agg": "avg",
+                "col": "weight_kg"
+              },
+              {
+                "label": "Lowest kg",
+                "agg": "min",
+                "col": "weight_kg"
+              },
+              {
+                "label": "Weigh-ins",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "weigh_ins",
+            "title": "Weight trend",
+            "kind": "line",
+            "x": "at",
+            "y": "weight_kg",
+            "range": {
+              "col": "at",
+              "period": "last90"
+            }
+          },
+          {
+            "type": "button",
+            "label": "Log weigh-in",
+            "to": "add",
+            "style": "primary"
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Log weigh-in",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "weigh_ins",
+            "title": "Today's weight",
+            "submit": "Save",
+            "then": "home",
+            "fields": [
+              {
+                "col": "weight_kg",
+                "label": "Weight (kg)",
+                "control": "stepper",
+                "step": 0.1,
+                "min": 30,
+                "max": 250
+              },
+              {
+                "col": "at",
+                "label": "When"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "weigh_ins",
+            "col": "at",
+            "periods": [
+              "month",
+              "last90",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "weigh_ins",
+            "title": "All weigh-ins",
+            "cols": {
+              "title": "at",
+              "value": "weight_kg"
+            },
+            "sort": {
+              "col": "at",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "rule": true,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "goal",
+        "title": "Goal",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "goals",
+            "title": "Set your goal",
+            "submit": "Save goal",
+            "then": "home",
+            "fields": [
+              {
+                "col": "start_kg",
+                "label": "Start weight (kg)",
+                "control": "stepper",
+                "step": 0.1,
+                "min": 30,
+                "max": 250
+              },
+              {
+                "col": "target_kg",
+                "label": "Target weight (kg)",
+                "control": "stepper",
+                "step": 0.1,
+                "min": 30,
+                "max": 250
+              },
+              {
+                "col": "target_date",
+                "label": "Target date"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "goals",
+            "title": "Your goals",
+            "cols": {
+              "title": "target_kg",
+              "subtitle": "target_date",
+              "value": "start_kg"
+            },
+            "sort": {
+              "col": "target_date",
+              "dir": "desc"
+            },
+            "limit": 10,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

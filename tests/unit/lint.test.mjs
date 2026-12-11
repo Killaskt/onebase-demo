@@ -224,8 +224,8 @@ describe('eval harness (mocked fetch)', () => {
     const rows = await runEval({ outDir: dir, log: (l) => lines.push(l) });
     assert.equal(rows.length, PROMPTS.length);
     assert.ok(rows.every((r) => r.valid && r.flow && r.ref && r.lint === 0 && r.screens === 5));
-    assert.ok(existsSync(path.join(dir, 'workout.json')));
-    assert.equal(JSON.parse(readFileSync(path.join(dir, 'workout.json'), 'utf8')).brief, 'b');
+    assert.ok(existsSync(path.join(dir, `${PROMPTS[0].slug}.json`)));
+    assert.equal(JSON.parse(readFileSync(path.join(dir, `${PROMPTS[0].slug}.json`), 'utf8')).brief, 'b');
     assert.match(lines.join('\n'), new RegExp(`${PROMPTS.length}/${PROMPTS.length} valid`));
   });
   test('a failing call is reported, not thrown', async () => {

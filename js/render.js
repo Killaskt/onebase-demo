@@ -8,7 +8,7 @@ import { tagsFieldHtml } from './tag-input.js';
 import { parseTime, fmtTime, parseWeekday, weekdayName, WEEKDAY_NAMES } from './times.js';
 import { resolveValue, trendValue } from './values.js';
 import { dayNumber, dayString, project } from './derived.js';
-import { isAggValue, isDerivedValue, isToolkitType, kidsOf, COPY_MAX_ROWS, COLLECTION_LAYOUTS } from './toolkit.js';
+import { isAggValue, isDerivedValue, textTokens, isToolkitType, kidsOf, COPY_MAX_ROWS, COLLECTION_LAYOUTS } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
 import { matrixCell, axisCond } from './render-data.js';
 
@@ -962,6 +962,13 @@ function nodeText(v, h, rc, ctx, cache, badge = false) {
     const unit = v.unit ? ` <span class="calc-unit">${esc(v.unit)}</span>` : '';
     if (!v.label) return r.live || unit ? new Raw(num + unit) : r.text;
     return new Raw(`<span class="calc-wrap"><span class="calc-num">${num}${unit}</span><small class="calc-cap">${esc(v.label)}</small></span>`);
+  }
+  // 0.18.0: text with tokens inside ("$row.reps reps") is filled in; with every token empty there is nothing to show.
+  const inner = typeof v === 'string' ? textTokens(v) : [];
+  if (inner.length && !(inner.length === 1 && inner[0].token === v)) {
+    let any = false;
+    const out = v.replace(/\$(?:row\.[A-Za-z_][A-Za-z0-9_]*|now\b|group\b)/g, (t) => { const r = String(nodeText(t, h, rc, ctx, cache)); if (r) any = true; return r; });
+    return any ? out : '';
   }
   if (!isTokenLike(v)) return String(v);
   if (v === '$now') return fmtDateTime(nowStamp());
@@ -1979,6 +1986,12 @@ export function submitForm(iface, ref, formData, ctx = {}) {
     vals.push(v);
   }
   if (scope && scope.ref) { cols.push(h.C(b.slot, scope.ref)); vals.push(scope.id); }
+  // 0.18.0 stamp: date or datetime columns left out of the fields are filled with now (a quick_add's only date column).
+  for (const k of Array.isArray(b.stamp) ? b.stamp : []) {
+    const m = h.meta(b.slot, k);
+    if (!m || b.fields.some((f) => f.col === k) || cols.includes(h.C(b.slot, k))) continue;
+    cols.push(h.C(b.slot, k)); vals.push(m.kind === 'date' ? ymdNow() : nowStamp());
+  }
   // A form on a child flow starts the child (section 9): the start column is stamped now, unless the form asks for it.
   const need = needOf(iface.spec, b.slot);
   if (scope && scope.mode === 'open' && isChildFlow(need) && !b.fields.some((f) => f.col === need.flow.start)) { cols.push(h.C(b.slot, need.flow.start)); vals.push(nowStamp()); }

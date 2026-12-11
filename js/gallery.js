@@ -2074,19 +2074,26 @@ export const GALLERY = [
          "agg": "count"
         },
         {
-         "label": "Coming",
-         "agg": "sum",
-         "col": "party",
-         "where": [
-          {
-           "col": "status",
-           "op": "eq",
-           "value": "Yes"
-          }
-         ]
-        },
-        {
          "label": "Invited people",
+         "agg": "sum",
+         "col": "party"
+        }
+       ]
+      },
+      {
+       "type": "stats",
+       "slot": "guests",
+       "title": "Confirmed",
+       "where": [
+        {
+         "col": "status",
+         "op": "eq",
+         "value": "Yes"
+        }
+       ],
+       "items": [
+        {
+         "label": "Coming",
          "agg": "sum",
          "col": "party"
         }

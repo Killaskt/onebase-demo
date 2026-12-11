@@ -82,17 +82,30 @@ function textHtml(n, env) {
   return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-text tk-role-${role}">${body}</div>`;
 }
 
+// "1 days" -> "1 day": a plural unit word drops its s for exactly one. Only plain count words, so "kg" or "min" stay as they are.
+const SINGULAR_UNITS = { days: 'day', weeks: 'week', hours: 'hour', months: 'month', years: 'year', reps: 'rep', sets: 'set', cups: 'cup', items: 'item', times: 'time', steps: 'step', meals: 'meal', glasses: 'glass', pages: 'page', books: 'book', plants: 'plant' };
+export const unitFor = (unit, raw) => {
+  if (typeof unit !== 'string') return unit;
+  const n = Math.abs(Number(raw));
+  return n === 1 && SINGULAR_UNITS[unit.trim().toLowerCase()] ? unit.replace(/^(\s*)(\S+)/, (m, sp, w) => sp + (w[0] === w[0].toUpperCase() && w[0] !== w[0].toLowerCase() ? SINGULAR_UNITS[w.toLowerCase()][0].toUpperCase() + SINGULAR_UNITS[w.toLowerCase()].slice(1) : SINGULAR_UNITS[w.toLowerCase()])) : unit;
+};
+
 function numberHtml(n, env) {
   const res = valueOf(n.value, env);
   const size = pick(n.size, NUMBER_SIZES, 'md');
-  const text = figureText(res, n.format);
-  const unitText = res.meta && res.meta.phrase && !n.format ? '' : n.unit; // "6 days overdue" already says its unit
-  const unit = unitText ? `<span class="tk-number-unit">${esc(unitText)}</span>` : '';
+  const phrase = !!(res.meta && res.meta.phrase && !n.format);
+  // A phrase ("12" + "days overdue", "due today", "3 days ago") draws its words at caption size next to the number (0.18.0).
+  const text = phrase ? res.meta.big : figureText(res, n.format);
+  const unitText = phrase ? res.meta.cap : unitFor(n.unit, res.raw);
+  const unit = unitText ? `<span class="tk-number-unit${phrase ? ' tk-number-cap' : ''}">${esc(unitText)}</span>` : '';
   const trend = n.trend != null ? trendView(valueOf(n.trend, env).raw, n.better) : null;
   const trendHtml = trend ? `<span class="tk-trend tk-trend-${trend.tone}" aria-label="${esc(`${trend.dir === 'up' ? 'Up' : trend.dir === 'down' ? 'Down' : 'Unchanged'} ${trend.text}`)}"><span aria-hidden="true">${trend.arrow}</span> ${esc(trend.text)}</span>` : '';
   const label = n.label ? `<span class="tk-number-label">${esc(n.label)}</span>` : '';
-  const aria = `${n.label ? `${n.label}: ` : ''}${text || 'no value'}${unitText ? ` ${unitText}` : ''}`;
-  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-number tk-size-${size}${unitText !== n.unit ? ` tk-phrase${Number(res.raw) < 0 ? ' tk-phrase-late' : ''}` : ''}" role="group" aria-label="${esc(aria)}">${label}<span class="tk-number-main"><span class="tk-number-value">${esc(text || '—')}</span>${unit}</span>${trendHtml}</div>`;
+  const aria = `${n.label ? `${n.label}: ` : ''}${phrase ? res.text : `${text || 'no value'}${unitText ? ` ${unitText}` : ''}`}`;
+  // A figure of 5 or more characters tells its tile how many it holds (--tk-chars on the number), so a grid tile can scale it (styles.css).
+  const chars = [...String(text || '')].length;
+  const value = phrase && !text ? '' : `<span class="tk-number-value">${esc(text || '—')}</span>`;
+  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-number tk-size-${size}${phrase ? ` tk-phrase${res.meta.late ? ' tk-phrase-late' : ''}` : ''}" role="group" aria-label="${esc(aria)}"${chars >= 5 ? ` style="--tk-chars:${chars}"` : ''}>${label}<span class="tk-number-main">${value}${unit}</span>${trendHtml}</div>`;
 }
 
 // One chip, or (a tags column) one chip per tag.
@@ -120,17 +133,19 @@ function ringHtml(n, env) {
   const g = ringGeometry(vr.raw, gr.raw);
   const size = pick(n.size, RING_SIZES, 'md');
   const vText = isBlank(vr.raw) ? '0' : vr.text;
+  const cr = n.center != null ? valueOf(n.center, env) : null; // 0.18.0: the middle can show another figure (what is left)
+  const cText = cr ? (isBlank(cr.raw) ? '0' : cr.text) : vText;
   const gText = g.goal > 0 ? (gr.text || String(cleanNum(g.goal))) : '';
   const pct = Math.round(g.pct);
   const state = g.over ? 'over' : g.met ? 'met' : 'part';
   const aria = g.goal > 0
-    ? `${n.label ? `${n.label}: ` : ''}${vText} of ${gText}${n.unit ? ` ${n.unit}` : ''}, ${g.over ? 'over the goal' : `${pct}%`}`
+    ? `${n.label ? `${n.label}: ` : ''}${cr ? `${cText}${n.unit ? ` ${n.unit}` : ''} (${vText} of ${gText})` : `${vText} of ${gText}${n.unit ? ` ${n.unit}` : ''}`}, ${g.over ? 'over the goal' : `${pct}%`}`
     : `${n.label ? `${n.label}: ` : ''}${vText}, no goal set`;
   const label = n.label ? `<span class="tk-ring-label">${esc(n.label)}</span>` : '';
   const unit = n.unit ? `<small class="tk-ring-unit">${esc(n.unit)}</small>` : '';
   // r = 15.9155 makes the circumference 100, so the dash length is the percent.
   const svg = `<svg class="tk-ring-svg" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><circle class="tk-ring-track" cx="18" cy="18" r="15.9155" fill="none" stroke-width="3.2"/><circle class="tk-ring-arc" cx="18" cy="18" r="15.9155" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${cleanNum(g.pct)} 100" transform="rotate(-90 18 18)"/></svg>`;
-  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-ring tk-ring-${size} tk-ring-${state}${[...vText].length > 5 ? ' tk-ring-long' : ''}" role="img" aria-label="${esc(aria)}"><span class="tk-ring-dial">${svg}<span class="tk-ring-center"><span class="tk-ring-value">${esc(vText)}</span>${unit}</span></span>${label}</div>`;
+  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-ring tk-ring-${size} tk-ring-${state}${[...cText].length > 5 ? ' tk-ring-long' : ''}" role="img" aria-label="${esc(aria)}"><span class="tk-ring-dial">${svg}<span class="tk-ring-center"><span class="tk-ring-value">${esc(cText)}</span>${unit}</span></span>${label}</div>`;
 }
 
 function dividerHtml(n) { return `<hr class="tk ${sharedClasses(n, false).join(' ')} tk-divider">`; }
@@ -140,7 +155,7 @@ function spacerHtml(n) { return `<div class="tk ${sharedClasses(n, false).join('
 // A child of a row or grid with width / span is wrapped in a cell that carries the placement.
 function cellHtml(c, html, parent) {
   if (!html || !c || typeof c !== 'object') return html;
-  if (parent === 'row' && c.width != null) return `<div class="tk-cell tk-w-${c.width === 'fit' ? 'fit' : Math.min(4, Math.max(1, Number(c.width) || 1))}">${html}</div>`;
+  if (parent === 'row' && c.width != null) return `<div class="tk-cell tk-w-${c.width === 'fit' ? 'fit' : Math.min(4, Math.max(1, Number(c.width) || 1))}${c.type === 'stack' && c.width !== 'fit' ? ' tk-cell-stack' : ''}">${html}</div>`;
   if (parent === 'grid' && c.span != null && Number(c.span) > 1) return `<div class="tk-cell tk-span-${Math.min(4, Math.max(1, Number(c.span)))}">${html}</div>`;
   return html;
 }

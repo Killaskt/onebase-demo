@@ -11,7 +11,7 @@ import { scopeOf, nodeAt } from './spec.js';
 import { parseTime, WEEKDAY_NAMES } from './times.js';
 import { sharedClasses } from './render-toolkit.js';
 import {
-  matrixAxis, axisFill, axisName, placeRows, boardColumns, neighbours, monthGrid, weekGrid, rowsByDay, heatLevel,
+  matrixAxis, visiblePositions, axisFill, axisName, placeRows, boardColumns, neighbours, monthGrid, weekGrid, rowsByDay, heatLevel,
   heatmapGrid, bucketKeys, sparkSeries, sparkPath, ymd, parseDay, weekTitle, MONTH_NAMES,
   HEATMAP_DEFAULT_WEEKS, SPARK_BUCKETS,
 } from './data-shapes.js';
@@ -66,7 +66,14 @@ export function matrixHtml(n, addr, env) {
   if (env.prep) env.prep(n.cell, rows, n.slot);
   const cells = placeRows(rows, xa, ya);
   const hi = (a, i) => (n.today === true && a.today === i ? ' tk-mx-now' : '');
-  const colH = xa.labels.map((l, i) => `<div class="tk-mx-colh${hi(xa, i)}" role="columnheader"><span>${esc(l)}</span>${xa.subs[i] ? `<small>${esc(xa.subs[i])}</small>` : ''}</div>`).join('');
+  // 0.18.0: empty weekend columns and unused hours are not drawn; a toggle grid (habit ticks) keeps every day so past days can be filled in.
+  const usedX = new Set(), usedY = new Set();
+  for (const k of cells.keys()) { const [a, b] = k.split(',').map(Number); usedX.add(a); usedY.add(b); }
+  const vo = { keepAll: n.add === 'toggle', canAdd: n.add === true };
+  const xs = visiblePositions(xa, usedX, vo);
+  const ys = visiblePositions(ya, usedY, vo);
+  const todayShown = xa.today >= 0 || ya.today >= 0;
+  const colH = xs.map((i) => `<div class="tk-mx-colh${hi(xa, i)}" role="columnheader"><span>${esc(xa.labels[i])}</span>${xa.subs[i] ? `<small>${esc(xa.subs[i])}</small>` : ''}</div>`).join('');
   const cellHtml = (xi, yi) => {
     const rs = cells.get(`${xi},${yi}`) || [];
     const name = `${axisName(xa, xi)}, ${axisName(ya, yi)}`;
@@ -74,17 +81,22 @@ export function matrixHtml(n, addr, env) {
     const inner = rs.map((r) => env.row(n.cell, `${addr}/c`, { slot: n.slot, id: r.id, values: r.values })).join('');
     const at = `data-node="${esc(addr)}" data-x="${xi}" data-y="${yi}"`;
     if (!rs.length) {
-      if (n.add === true) return `<button type="button" class="tk-mx-cell tk-mx-empty tk-mx-tap${now}" role="gridcell" data-act="matrix-add" ${at} aria-label="Add: ${esc(name)}"><span aria-hidden="true">+</span></button>`;
+      // A "+" only on today's column or row; elsewhere the cell is still a tap target but draws nothing (very faint when no day is today).
+      if (n.add === true) {
+        const isToday = xa.today === xi || ya.today === yi;
+        const plus = isToday ? '+' : todayShown ? '' : '+';
+        return `<button type="button" class="tk-mx-cell tk-mx-empty tk-mx-tap${now}${isToday ? '' : ' tk-mx-quiet'}" role="gridcell" data-act="matrix-add" ${at} aria-label="Add: ${esc(name)}"><span aria-hidden="true">${plus}</span></button>`;
+      }
       if (n.add === 'toggle') return `<button type="button" class="tk-mx-cell tk-mx-empty tk-mx-tap${now}" role="gridcell" data-act="matrix-tap" ${at} aria-pressed="false" aria-label="${esc(name)}: not done"><span aria-hidden="true"></span></button>`;
       return `<div class="tk-mx-cell tk-mx-empty${now}" role="gridcell" aria-label="${esc(name)}"></div>`;
     }
     if (n.add === 'toggle') return `<button type="button" class="tk-mx-cell tk-mx-on tk-mx-tap${now}" role="gridcell" data-act="matrix-tap" ${at} aria-pressed="true" aria-label="${esc(name)}: done. Tap to remove">${inner}</button>`;
     return `<div class="tk-mx-cell tk-mx-on${now}" role="gridcell" aria-label="${esc(name)}">${inner}</div>`;
   };
-  const body = ya.keys.map((_, yi) => `<div class="tk-mx-rowh${hi(ya, yi)}" role="rowheader"><span>${esc(ya.labels[yi])}</span>${ya.subs[yi] ? `<small>${esc(ya.subs[yi])}</small>` : ''}</div>${xa.keys.map((_, xi) => cellHtml(xi, yi)).join('')}`).join('');
+  const body = ys.map((yi) => `<div class="tk-mx-rowh${hi(ya, yi)}" role="rowheader"><span>${esc(ya.labels[yi])}</span>${ya.subs[yi] ? `<small>${esc(ya.subs[yi])}</small>` : ''}</div>${xs.map((xi) => cellHtml(xi, yi)).join('')}`).join('');
   const nav = n.nav === true && dated ? navBar(addr, weekTitle(dated.keys), 'week', navOffset(ctx, addr) !== 0) : '';
   const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '';
-  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-matrix">${nav}<div class="tk-mx-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><div class="tk-mx-grid" role="grid" style="--mx-cols:${xa.keys.length}"><div class="tk-mx-corner" role="presentation"></div>${colH}${body}</div></div>${empty}</div>`;
+  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-matrix">${nav}<div class="tk-mx-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><div class="tk-mx-grid" role="grid" style="--mx-cols:${xs.length}${xs.length <= 5 ? ";--mx-rowh:4.5rem" : ""}"><div class="tk-mx-corner" role="presentation"></div>${colH}${body}</div></div>${empty}</div>`;
 }
 
 // What a tap on a matrix cell stands for: the slot, the column values it fixes, a readable name and the rows already there.

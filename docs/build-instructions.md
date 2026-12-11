@@ -61,7 +61,7 @@ From the builder's own "couldn't do" notes and the review of real builds. Genera
 | Ability | Before the native app? | Size |
 |---|---|---|
 | Lists the person can grow inside the app (new categories, new items to track) | Yes | Small |
-| Time-since values ("N days ago") and filters on comparisons | Yes | Small |
+| Time-since values ("N days ago") and filters on comparisons | Yes | Small ("N days ago" built in 0.18.0 stage 1: `days_since`) |
 | Repeating entries (made when the app opens and one is due) | Yes | Small–medium |
 | Lists made from other data (one table built from another) | Yes | Medium |
 | Logging into another app's data from a summary screen | Yes | Medium |

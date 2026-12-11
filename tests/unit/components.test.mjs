@@ -219,11 +219,15 @@ describe('components: expansions', () => {
   test('ring_set: a grid collection of rings against $row limits with what is left this month', () => {
     const c = x({ ...C.ring_set, rowOpen: 'home' });
     assert.deepEqual([c.type, c.layout, c.columns], ['collection', 'grid', 2]);
-    const [ring, name, left] = c.template.children;
+    const [ring, name] = c.template.children;
     assert.equal(ring.goal, '$row.cap');
     assert.deepEqual(ring.value, { calc: 'sum', of: 'spends', col: 'amount', range: { col: 'day', period: 'month' } });
     assert.equal(name.text, '$row.name');
-    assert.deepEqual([left.value.calc, left.format], ['left', 'currency']);
+    // 0.18.0: the middle of the ring shows what is left (the same figure the old "Left" line showed), least left first.
+    assert.deepEqual([ring.center.calc, ring.unit], ['left', 'left']);
+    assert.deepEqual(ring.center.used, ring.value);
+    assert.deepEqual([c.sort.by.calc, c.sort.dir], ['left', 'asc']);
+    assert.equal(c.template.children.length, 2);
     assert.equal(c.template.open, 'home');
   });
   test('week_planner, month_calendar, kanban', () => {

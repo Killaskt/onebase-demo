@@ -6,7 +6,7 @@
 // cached per render in `cache` (the Map the renderer passes down, the same one calcs use).
 import { evalCalc, calcFmt, fmt, fmtDate, calcFormat, extraConds, scopeCond, whereCond, currentNow, cq, andWhere, periodBounds, fmtDateTime, nowIso } from './render.js';
 import { isAggValue, isTrendValue, isDerivedValue, trendDateCol } from './toolkit.js';
-import { ratio as ratioOf, left as leftOf, nextDue, daysLeft, project, dayNumber } from './derived.js';
+import { ratio as ratioOf, left as leftOf, nextDue, daysLeft, daysSince, project, dayNumber } from './derived.js';
 import { ymd } from './data-shapes.js';
 
 export { checkValue, isAggValue, isTrendValue, isDerivedValue, isToolkitValue, textTokens } from './toolkit.js';
@@ -139,9 +139,17 @@ export function derivedValue(v, h, rc, ctx, cache = new Map()) {
     const to = sub(v.to);
     const n = daysLeft(to.raw, todayOf(ctx));
     if (n === null) return { raw: null, text: '', meta: { kind: 'number' } };
-    // Design pass 3d: overdue and today read as words ("6 days overdue", "due today"); raw stays the signed number (sorting, tone).
-    if (n <= 0) return { raw: n, text: n === 0 ? 'due today' : `${calcFmt(-n, null)} ${n === -1 ? 'day' : 'days'} overdue`, meta: { kind: 'number', phrase: true } };
+    // Overdue and today read as words, drawn small beside the number (js/render-toolkit.js numberHtml): "12" + "days overdue".
+    // `text` is the whole phrase for plain text (a badge, a subtitle); raw stays the signed number (sorting, tone).
+    if (n <= 0) return { raw: n, text: n === 0 ? 'due today' : `${calcFmt(-n, null)} ${n === -1 ? 'day' : 'days'} overdue`, meta: { kind: 'number', phrase: true, late: n < 0, big: n === 0 ? '' : calcFmt(-n, null), cap: n === 0 ? 'due today' : n === -1 ? 'day overdue' : 'days overdue' } };
     return { raw: n, text: calcFmt(n, null), meta: { kind: 'number' } };
+  }
+  if (v.calc === 'days_since' || v.calc === 'ago') {
+    const n = daysSince(sub(v.from).raw, todayOf(ctx));
+    if (n === null) return { raw: null, text: '', meta: { kind: 'number' } };
+    if (n === 0) return { raw: 0, text: 'today', meta: { kind: 'number', phrase: true, big: '', cap: 'today' } };
+    if (n < 0) return { raw: n, text: `in ${calcFmt(-n, null)} ${n === -1 ? 'day' : 'days'}`, meta: { kind: 'number', phrase: true, big: calcFmt(-n, null), cap: n === -1 ? 'day to go' : 'days to go' } };
+    return { raw: n, text: `${calcFmt(n, null)} ${n === 1 ? 'day' : 'days'} ago`, meta: { kind: 'number', phrase: true, big: calcFmt(n, null), cap: n === 1 ? 'day ago' : 'days ago' } };
   }
   // projection
   const meta = (v.y && h.meta(v.of, v.y)) || { kind: 'number' };

@@ -486,3 +486,56 @@ sample app `app-*`, 40 each), a before | after (light) | before | after (dark) s
 - **Not done.** `.btn.small` (34 px) and the look chips (36 px) keep their size; tap-size for them is a later call. Timetable
   cell words still truncate at 390 px (mobile limit). Old mono block titles (`RECENT`) and toolkit section titles are two
   heading voices by design; Shaz to say if they should merge.
+
+### 0.18.0 stage 1 log
+
+Stage 1 of PR 0.18.0: the renderer, validator and builder-plumbing bugs the 0.17 review found (`docs/toolkit-v2/after-review.md`
+"Ranked fixes" 1, 4, 5, 6, 7, 8, 9). Fixes 2, 3, 10, 11 and 12 are other stages. No version bump. Branch `claude/v18-fixes`.
+
+- **Fix 1 (date in the request).** `todayLine(now)` in `js/agent.js` ("Today is Fri 11 Dec 2026 (2026-12-11). Use it for any
+  date: ...") leads the context of every new-build and edit request, in the user message after nothing else, never in SYSTEM,
+  so the cached system prompt is unchanged by it. `askModel` takes an optional `now` for tests.
+- **Fix 4 (layout).** `styles.css`: `.tk-row` aligns items to the centre (no stretched button); `.tk-row > .tk-w-fit` is
+  `flex: 0 1 auto; max-width: 45%` (it may shrink); a text stack in a row (`.tk-cell-stack`, or a stack that is a direct child)
+  keeps at least 96 px; the 3-column grid drops to 2 under 300 px (was 359 px), so three stat tiles share a row on a 390 px
+  phone. A number tile in a grid scales a long figure ("$3,200.00", 5 or more characters) to its width with a container query
+  (`--tk-chars`), because three currency tiles do not fit at 28 px. Number units are singular for exactly one
+  (`unitFor`: "1 day", "1 rep", ...).
+- **Fix 5 (words beside the number).** `days_left` overdue and today are drawn as a number plus a caption-size phrase:
+  "12" + "days overdue" (red), or just "due today"; `text` stays the whole phrase for plain-text uses (badge, subtitle). New
+  row value `{"calc":"days_since","from":VALUE}` (short name `"ago"`): "12 days ago", "1 day ago", "today", a future date reads
+  "N days to go". The older stats calc `{"calc":"days_since","of","col"}` (days since the newest row) is unchanged: it has no
+  `from`. Validated in `js/toolkit.js` (`from` must be a date or date column). **The reference line for `days_since` is in the
+  builder SYSTEM prompt (`js/agent.js`, VALUE list), so the SYSTEM hash changes** (see below).
+- **Fix 6 (validator).** `js/spec.js`: a stats item takes only `label, agg, col` (or the day-calc keys); card, line, toggle,
+  stepper, action, timer, progress and collection nodes take only their own keys plus the shared attributes, and the error
+  names the key and lists the allowed ones ("a stats item has no "where" (where, range and scope go on the stats block...)").
+  Components already rejected unknown keys, items included. `quick_add` leaves out the slot's only date or datetime column:
+  the expansion adds `stamp: [col]` to the form, and `submitForm` writes now (`YYYY-MM-DD` for a date, the minute stamp for a
+  datetime). `stamp` is a new form key, validated (date or datetime column, not already a field).
+- **Fix 7 (text with a token; repairs).** A text with a token inside ("$row.reps reps", "Day $row.day") validates (each token
+  is checked on its own) and draws with the value filled in (nothing when every token is empty). The repair loop in
+  `askModel` is bounded by `MAX_REPAIRS = 2`: the first repair runs for hard errors or quality problems, the second only while
+  a hard error remains. Free edits keep Haiku, then Sonnet with the same two repairs (4 requests at most).
+- **Fix 8 (matrix).** Cell text wraps to 2 lines at 10 px before it is cut (`-webkit-line-clamp: 2`); an empty `add: true`
+  cell draws "+" only in today's column or row (elsewhere it is still a tap target, drawn quiet; with no today column, every
+  "+" stays, quiet); a seven-day axis drops Saturday and Sunday when no row sits there (not on a `toggle` grid, so past habit
+  days can still be ticked); an hour axis shrinks to the hours that hold rows, plus one spare hour when cells can be added
+  (`visiblePositions` in `js/data-shapes.js`). With five or fewer columns the row header gets 4.5 rem ("Breakfast" in full).
+- **Fix 9 (rings).** `ring` takes `center`, a figure drawn in the middle instead of its value. `ring_set` expands to a ring
+  with `center` = the `left` calc and `unit: "left"`, and no second "Left" line under it (said once); the arc still fills with
+  what is spent. The collection sorts by `left` ascending, least left first.
+- **Spec bug fixed in the gallery.** `gen-wedding-guests` had a `where` inside a stats item (the "Coming" figure counted
+  everyone). It is now its own stats block with the `where`. The golden render fixture changed for that one screen only
+  (`gen-wedding-guests/home`).
+- **Review specs (docs/toolkit-v2/after-specs, baseline-specs) and `js/examples.js`.** All validate except
+  `after-specs/meal-week.json` (its stats item `where`; that is the bug itself). The failed `routines.json` build now passes.
+- **Builder prompt hash.** SYSTEM changed by one reference line (`days_since`), so the hash is now
+  `5f5496924ae263b535790c0c58dc1052097b9bb1d806d42d6b6684260a1a0310` (was `44220ca4...`). It must be added to
+  `ops_config.allowed_prompt_hashes` before 0.18.0 ships; keep the old hash.
+- **Tests.** `tests/unit/v18-stage1.test.mjs` (30 tests: today line, repair bound, token text, days_since and phrases, unknown
+  keys over every review spec and example, quick_add stamp, matrix visibility and "+", ring centre and order);
+  `tests/e2e/v18-stage1.spec.mjs` (390 px, light and dark: Job Hunt follow-up row text and 3 tiles on one row, days ago caption,
+  budget rings, meal matrix). Unit 1938 pass (was 1908, +30); e2e 225 pass, only the known local-only floating-nav 344 and 376 fail. Updated for the new behaviour: the toolkit-b garden e2e (reads the number and its caption together), two repair-count tests in `tests/unit/agent.test.mjs`, the ring_set
+  expansion test in `tests/unit/components.test.mjs`, the golden render fixture.
+- **Not done here.** The "add sections closed by default" part of fix 9 (budget example, fix 3's area). Fixes 2, 3, 10 to 12.

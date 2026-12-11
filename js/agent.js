@@ -112,7 +112,7 @@ Toolkit (compose these with the blocks: containers hold any node, also inside te
 - shared on any toolkit node: gap and pad "none|xs|sm|md|lg|xl", surface "plain|card|sunk|accent", tone "default|muted|accent|good|warn|bad", align "start|center|end|stretch", width (child of a row: "fit" or 1-4), span (child of a grid: 1-4), when, open (a screenId, opened for the enclosing row; or {"app":slot} on a read slot: opens the installed app that fills that table), empty (text when a container or collection has nothing)
 - containers (nest 4 deep, a template counts as a level): {"type":"stack","children":[1-12]}; {"type":"row","justify"?:"start|center|end|between","wrap"?,"children":[1-4]}; {"type":"grid","columns":2-4,"aspect"?:"square|wide|tall|auto","children":[2-12]}; {"type":"section","title","subtitle"?,"action"?:button|action,"collapsible"?:true,"children":[...]}; {"type":"scroller","children":[...]} (one sideways row); {"type":"pager","pages":[2-6 {"label","children":[...]}]} (swipeable cards with dots)
 - elements: {"type":"text","text","role"?:"display|title|body|caption"}; {"type":"number","value":VALUE,"label"?,"unit"?,"format"?:"number|currency|percent|whole|duration","size"?:"md|lg|xl","trend"?:VALUE,"better"?:"up|down"} (better down: a fall is good, for spending or weight loss); {"type":"badge","text"|"value"}; {"type":"icon","emoji","size"?:"sm|md|lg"}; {"type":"ring","value":VALUE,"goal":VALUE,"label"?,"unit"?,"size"?}; {"type":"divider"}; {"type":"spacer","size"?:"sm|md|lg"}; {"type":"sparkline","of":slot,"x":dateCol,"y"?:numberCol,"agg"?,"bucket"?:"day|week|month","range"?,"where"?,"scope"?}; {"type":"heatmap","of":slot,"col":dateCol,"weeks"?:4-26,"value"?:{"agg","col"},"where"?,"scope"?} (a square per day; scope "parent" inside a template); {"type":"backlinks","of":slot,"ref":refCol,"template"?,"limit"?,"empty"?} (inside a template: the rows of "of" that point at the enclosing row, "mentioned in"); {"type":"insight","title"?,"a":{"of","date","col"?,"agg"?,"label"?},"b":{...},"lag"?:0|1,"bucket"?:"day|week"} (compares two figures over time on the device and says how they move together, or how many more days to log; lag 1: b the day after a)
-- VALUE: a number, a "$row.col" token, a calc, or a table aggregate {"agg":"count|sum|avg|min|max|latest","of":slot,"col"?,"where"?,"range"?}; {"calc":"trend","agg","of","col"?,"period":"week|month"} (the change against the last period, for a number's trend); {"calc":"ratio","a":VALUE,"b":VALUE}; {"calc":"left","limit":VALUE,"used":VALUE}; {"calc":"next_due","from":dateCol,"every":numberCol} (a date); {"calc":"days_left","to":VALUE} (negative: overdue); {"calc":"projection","of","x","y","goal","by"} (where the trend lands by a date)
+- VALUE: a number, a "$row.col" token, a calc, or a table aggregate {"agg":"count|sum|avg|min|max|latest","of":slot,"col"?,"where"?,"range"?}; {"calc":"trend","agg","of","col"?,"period":"week|month"} (the change against the last period, for a number's trend); {"calc":"ratio","a":VALUE,"b":VALUE}; {"calc":"left","limit":VALUE,"used":VALUE}; {"calc":"next_due","from":dateCol,"every":numberCol} (a date); {"calc":"days_left","to":VALUE} (negative: overdue); {"calc":"days_since","from":VALUE} (a date: drawn "N days ago", "today"); {"calc":"projection","of","x","y","goal","by"} (where the trend lands by a date)
 - data-shaped containers (on a screen, not in a template): {"type":"matrix","slot","x":{"col","by":"options|weekday|hour","from"?,"to"?},"y":{...},"cell":node,"add"?:true|"toggle","today"?:true,"nav"?:true} rows by columns from data: days by meals, weekday by hour (by weekday: a date, datetime or weekday column; by hour: a time column, from-to up to 12 hours; options: a choice column); add true opens a form with the cell filled in, "toggle" ticks or unticks in one tap; nav (over a date column) moves by week. {"type":"board","slot","col":choiceCol,"template":node,"move"?:true} a column per option, cards move between them. {"type":"calendar","slot","col":dateCol,"view":"month|week","mark"?:"dot|count|heat","template"?,"add"?:true}
 - components, shortcuts that expand into the pieces above (screen level, not in templates): {"type":"stat_tiles","items":[2-6 {"label","value":VALUE,"unit"?,"trend"?,"format"?,"better"?}]} a grid of big numbers; "hero":{"type":"hero_number","value","label"?,"unit"?,"trend"?,"format"?,"better"?} a screen's hero; {"type":"quick_add","slot","fields":[1-3 columns],"submit"?,"scope"?} a short add form; {"type":"habit_grid","slot","habit":choiceCol,"col":dateCol,"weeks"?} a week of one-tap ticks, then a streak and heatmap per habit; {"type":"ring_set","slot":categories,"name"?,"limit":numberCol,"of":spends with a ref to slot,"col","date"?,"period"?:"month|week","rowOpen"?:screenId} a ring per category against its own limit, with what is left; {"type":"week_planner","slot","day":dateOrWeekdayCol,"slotCol":choiceCol,"show"?:col} days by options, tap a cell to fill it; {"type":"month_calendar","slot","col","show"?,"mark"?}; {"type":"kanban","slot","col":choiceCol,"title":col,"subtitle"?:col}; {"type":"goal_chart","slot","x":dateCol,"y":numberCol,"goal":VALUE,"by":"YYYY-MM-DD","unit"?} now, where the trend lands, goal line and projection; {"type":"detail_header","slot","title":col,"subtitle"?,"badges"?:[cols]} top of a screen opened for a row; {"type":"timeline","slot","col":dateCol,"title":col,"subtitle"?,"limit"?,"rowOpen"?} newest first beside their dates; {"type":"top_bars","slot","group":col,"agg","col"?,"title","range"?} biggest groups first
 
@@ -139,6 +139,8 @@ Saved routines to start a workout from
 // 21,492 characters and the largest new-build prompt (SYSTEM plus checklist and recipes, schema not counted) 25,220.
 // Neither may grow by more than 25%: SYSTEM is also what every edit (Haiku on the free path) reads, and the new-build
 // context adds worked examples only while it stays under `build`. tests/unit/prompt.test.mjs enforces both.
+// At most this many repair requests follow a build (0.18.0: 2; the second only for hard errors).
+export const MAX_REPAIRS = 2;
 export const PROMPT_BUDGET = { system: Math.floor(21492 * 1.25), build: Math.floor(25220 * 1.25) };
 
 // What a NEW interface request carries after the schema: the checklist, the domain notes and 1 or 2 worked examples
@@ -155,6 +157,16 @@ export function buildContext(userText) {
     shown.push(e.id);
   }
   return out;
+}
+
+// 0.18.0: today's date and weekday ("Today is Fri 11 Dec 2026") go in the request message, never in SYSTEM, so the cached
+// system prompt and its hash stay as they are. Without it the builder guessed dates ("by June" came out in the past).
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function todayLine(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `Today is ${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} (${iso}). Use it for any date: deadlines and goal dates ("by June") must be in the future.`;
 }
 
 // The brief is the model's private planning section; the user never sees it.
@@ -381,11 +393,11 @@ async function post(key, messages, effort = 'low', signal = null, onText = null,
 // onProgress(stage): thinking, planning, writing, building, checking, fixing, rechecking (Sonnet redoing a free edit).
 // A result with a spec also carries `model` ("Haiku"...) and, when Sonnet redid a free edit, `redone: true`.
 // New interfaces get a thinking step (the brief), domain recipes and effort 'medium'.
-export async function askModel({ chat, schema, currentSpec, signal, onProgress }) {
+export async function askModel({ chat, schema, currentSpec, signal, onProgress, now }) {
   const key = getKey();
   const isNew = !currentSpec;
   const userText = chat.filter((m) => m.role === 'user').map((m) => m.text).join('\n');
-  const context = `The user's database schema (names and kinds only; you cannot see rows):\n${JSON.stringify(schema)}\n\n` +
+  const context = `${todayLine(now)}\n\nThe user's database schema (names and kinds only; you cannot see rows):\n${JSON.stringify(schema)}\n\n` +
     (currentSpec
       ? `The interface being edited, current spec:\n${JSON.stringify(currentSpec)}`
       : buildContext(userText));
@@ -428,33 +440,38 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress }
   const labelOf = (model) => modelLabel(model || (free ? freeModelFor(kind) : getModel()));
   progress('thinking');
 
-  // The normal flow: ask, validate and lint, and one repair attempt that shows the model what the validator found.
+  // The normal flow: ask, validate and lint, then repair passes that show the model what the validator found. A first
+  // repair fixes hard errors or quality problems; a second one (MAX_REPAIRS) runs for hard errors only, so a build the
+  // validator still rejects gets another go (0.18.0) while a quality nag never costs more than one extra request.
   const run = async (model) => {
     const raw = await post(key, messages, effort, signal, streamed, kind, model);
     progress('checking');
     let out = parse(raw);
     let { hard, soft } = check(out);
+    const first = out;
+    const firstHard = hard;
+    let pass = 0;
     // Hints (js/lint.js HINT) go along with a repair but never cause one.
-    if (hard.length || soft.some((m) => !isHint(m))) {
+    while (pass < MAX_REPAIRS && (hard.length || (pass === 0 && soft.some((m) => !isHint(m))))) {
       const note = [hard.length ? `That spec was rejected by the validator:\n- ${hard.join('\n- ')}` : '',
         soft.length ? `Quality problems to fix:\n- ${soft.join('\n- ')}` : ''].filter(Boolean).join('\n');
       const retry = [...messages,
         { role: 'assistant', content: hard.length ? '(previous attempt contained an invalid spec)' : '(previous attempt had quality problems)' },
         { role: 'user', content: `${note}\nSend a corrected reply with the complete spec.` }];
-      const first = out;
-      const firstHard = hard;
       progress('fixing');
+      pass += 1;
+      const prev = out;
       out = parse(await post(key, retry, effort, signal, null, kind, model));
       progress('checking');
       ({ hard, soft } = check(out));
-      if (hard.length) {
-        // A spec that only had soft problems is still better than a failed repair.
-        if (!firstHard.length && first.spec) return done(first);
-        return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [], errors: hard, failedSpec: out.spec || null };
-      }
-      if (!out.brief && first.brief) out.brief = first.brief;
-      if (!out.next && first.next) out.next = first.next;
-      if (!out.gaps && first.gaps) out.gaps = first.gaps;
+      if (!out.brief && prev.brief) out.brief = prev.brief;
+      if (!out.next && prev.next) out.next = prev.next;
+      if (!out.gaps && prev.gaps) out.gaps = prev.gaps;
+    }
+    if (hard.length) {
+      // A spec that only had soft problems is still better than a failed repair.
+      if (!firstHard.length && first.spec) return done(first);
+      return { reply: `I couldn't produce a valid interface for that (${hard[0]}). Try rephrasing.`, spec: null, gaps: out.gaps || first.gaps || [], errors: hard, failedSpec: out.spec || null };
     }
     return done(out);
   };

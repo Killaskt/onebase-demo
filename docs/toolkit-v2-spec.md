@@ -133,7 +133,8 @@ A VALUE is one of:
 | `ratio` | `{"calc":"ratio","a":VALUE,"b":VALUE}` | a ÷ b (shown as a percent with `format`) |
 | `left` | `{"calc":"left","limit":VALUE,"used":VALUE}` | limit − used (budgets) |
 | `next_due` | `{"calc":"next_due","from":dateCol,"every":numberCol}` | last date plus the interval in days (plants, chores) |
-| `days_left` | `{"calc":"days_left","to":VALUE}` | whole days until a date; negative means overdue |
+| `days_left` | `{"calc":"days_left","to":VALUE}` | whole days until a date; negative means overdue (drawn as the number and a small "days overdue", or "due today") |
+| `days_since` (or `ago`) | `{"calc":"days_since","from":VALUE}` | whole days since a date (0.18.0): "12 days ago", "1 day ago", "today" |
 | `projection` | `{"calc":"projection","of":slot,"x":dateCol,"y":col,"goal":VALUE,"by":VALUE}` | where the trend lands by the date, and the gap to the goal |
 
 `days_left` and `next_due` give dates or day counts that `sort` can use, so "thirstiest first" is a collection sorted

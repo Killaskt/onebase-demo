@@ -98,8 +98,10 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 export const isAggValue = (v) => isObj(v) && v.calc === undefined && v.agg !== undefined;
 export const isTrendValue = (v) => isObj(v) && v.calc === 'trend';
 // 0.15.0 derived values: {calc: ratio | left | next_due | days_left | projection, ...} (js/derived.js does the maths).
-export const DERIVED_CALCS = ['ratio', 'left', 'next_due', 'days_left', 'projection'];
-export const isDerivedValue = (v) => isObj(v) && DERIVED_CALCS.includes(v.calc);
+export const DERIVED_CALCS = ['ratio', 'left', 'next_due', 'days_left', 'ago', 'projection'];
+// 0.18.0 "N days ago" for a row: {calc:"days_since","from":DATE} (or its short name "ago"). The older stats calc
+// {calc:"days_since","of":slot,"col":dateCol} (days since the newest row of a table) keeps working: it has no "from".
+export const isDerivedValue = (v) => isObj(v) && (DERIVED_CALCS.includes(v.calc) || (v.calc === 'days_since' && v.from !== undefined));
 export const isToolkitValue = (v) => isAggValue(v) || isTrendValue(v) || isDerivedValue(v);
 
 // The tokens inside a text ("Hello $row.name, it is $now"): $row.<col>, $now and $group. Anything else is plain text.
@@ -191,6 +193,8 @@ const DERIVED_KEYS = {
   left: ['calc', 'limit', 'used', 'label', 'unit'],
   next_due: ['calc', 'from', 'every', 'label', 'unit'],
   days_left: ['calc', 'to', 'label', 'unit'],
+  days_since: ['calc', 'from', 'label', 'unit'],
+  ago: ['calc', 'from', 'label', 'unit'], // 0.18.0: "ago" is another name for days_since
   projection: ['calc', 'of', 'x', 'y', 'goal', 'by', 'where', 'label', 'unit'],
 };
 const DATE_TEXT = /^\d{4}-\d{2}-\d{2}/;
@@ -236,6 +240,8 @@ function checkDerived(v, env, tk, at, what, o) {
     }
   } else if (v.calc === 'days_left') {
     errs.push(...checkDateValue(v.to, env, tk, at, `${what} days_left to`));
+  } else if (v.calc === 'days_since' || v.calc === 'ago') {
+    errs.push(...checkDateValue(v.from, env, tk, at, `${what} ${v.calc} from`)); // "N days ago": from is a date, "$row.applied_on" for example
   } else {
     const os = typeof v.of === 'string' ? tk.slots[v.of] : null;
     if (!os) errs.push(`${w}: "of" must name a slot of this interface (got "${v.of}").`);
@@ -297,7 +303,7 @@ const TYPE_KEYS = {
   number: ['value', 'label', 'unit', 'format', 'size', 'trend', 'better'],
   badge: ['text', 'value'],
   icon: ['emoji', 'size'],
-  ring: ['value', 'goal', 'label', 'unit', 'size'],
+  ring: ['value', 'goal', 'label', 'unit', 'size', 'center'],
   divider: [],
   spacer: ['size'],
   matrix: ['slot', 'x', 'y', 'cell', 'add', 'today', 'nav', 'where', 'empty'],
@@ -423,6 +429,8 @@ export function checkToolkitNode(n, at, env, tk) {
       if (typeof n.goal === 'number') { if (!(Number.isFinite(n.goal) && n.goal > 0)) errs.push(`${at}: ring goal must be a number above 0.`); }
       else errs.push(...checkValue(n.goal, env, tk, at, 'goal', { numeric: true }));
     }
+    // 0.18.0: center, a figure shown in the middle instead of the value (a ring set shows what is left there).
+    if (n.center != null) errs.push(...checkValue(n.center, env, tk, at, 'center', { numeric: true }));
     optText(errs, at, 'label', n.label, LABEL_MAX);
     optText(errs, at, 'unit', n.unit, UNIT_MAX);
     oneOf(errs, at, 'size', n.size, RING_SIZES);
@@ -495,7 +503,7 @@ function checkInsight(n, at, tk) {
 }
 
 // The VALUE objects a node holds in its own keys (not its children): calcs, aggregates and trends.
-const VALUE_KEYS = ['title', 'subtitle', 'value', 'badge', 'goal', 'trend'];
+const VALUE_KEYS = ['title', 'subtitle', 'value', 'badge', 'goal', 'trend', 'center'];
 export const nodeValues = (n) => (isObj(n) && n.type !== 'heatmap' ? VALUE_KEYS.map((k) => n[k]).filter(isObj) : []);
 
 

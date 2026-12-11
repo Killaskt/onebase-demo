@@ -257,10 +257,10 @@ describe('response parsing', () => {
     assert.match(last.content, /type must be one of/);
     assert.deepEqual(out, { reply: 'Fixed.', spec: SPEC, gaps: [] });
   });
-  test('broken JSON twice gives up with a readable message and no spec', async () => {
+  test('broken JSON on every try gives up after the first answer and two repairs, with a readable message and no spec', async () => {
     mockFetch(textReply('Oops\n```json\n{not json\n```'));
     const out = await ask();
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3, 'one build and at most 2 repair passes (0.18.0)');
     assert.equal(out.spec, null);
     assert.match(out.reply, /couldn't produce a valid interface for that \(The JSON did not parse/);
   });
@@ -689,11 +689,11 @@ describe('free AI through the OneBase server', () => {
       assert.equal(out.model, 'Haiku');
     });
 
-    test('when Sonnet fails too, the failure is the same as today (Sonnet gets its usual repair)', async () => {
-      mockFetch(() => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced({ name: 'Bad' })));
+    test('when Sonnet fails too, it gets its usual repairs (at most 2) and then the failure is reported', async () => {
+      mockFetch(() => sseOf(fenced({ name: 'Bad' })));
       const out = await edit('Add a notes field');
-      assert.equal(calls.length, 3);
-      assert.deepEqual(calls.map((c) => c.body.model), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      assert.equal(calls.length, 4);
+      assert.deepEqual(calls.map((c) => c.body.model), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5']);
       assert.equal(out.spec, null);
       assert.match(out.reply, /couldn't produce a valid interface/);
     });

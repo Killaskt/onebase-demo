@@ -5,7 +5,7 @@ import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
 import { validateLook } from './look.js';
 import { MIN_VERSION_COMPONENTS, hasComponents, componentErrors, expandComponents, expandedList, COMPONENT_TYPES } from './components.js';
-import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER, kidsOf, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue } from './toolkit.js';
+import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER, kidsOf, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue, textTokens, SHARED_ATTRS } from './toolkit.js';
 
 // The column kinds before Toolkit v2 (tool params keep exactly these).
 const MATRIX_LIKE = ['matrix', 'board', 'calendar']; // data-shaped containers: whole-table pieces, never inside a template
@@ -814,6 +814,9 @@ function validateBase(spec) {
     if (isCalcObj(v)) { checkCalc(v, what, at, env); return; }
     if (typeof v !== 'string') { errs.push(`${at}: ${what} must be text or a token.`); return; }
     if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
+    // 0.18.0: text with a token inside ("$row.reps reps", "Day $row.day") is interpolation: each token is checked on its own.
+    const inner = textTokens(v);
+    if (inner.length && !(inner.length === 1 && inner[0].token === v)) { for (const t of inner) checkText(t.token, what, at, env); return; }
     if (!isTokenLike(v)) return;
     if (v === '$now') return;
     if (v === '$group') { if (!env.group) errs.push(`${at}: ${what} "$group" only works inside a groupTemplate.`); return; }
@@ -979,6 +982,11 @@ function validateBase(spec) {
     if (isToolkitType(t)) { errs.push(...checkToolkitNode(n, at, env, tk)); return; }
     if (env.parent) env = { ...env, parent: null }; // width / span belong to this node, not to its children
     checkWhen(n.when, at, env);
+    // 0.18.0: a template node takes only its own keys (a "where" on a card is ignored when drawn: it belongs on the collection).
+    if (NODE_KEYS[t]) {
+      const extra = Object.keys(n).filter((k) => k !== 'type' && !NODE_KEYS[t].includes(k) && !SHARED_ATTRS.includes(k));
+      if (extra.length) errs.push(`${at}: a ${t} has no ${extra.map((k) => `"${k}"`).join(', ')}${extra.includes('where') && t !== 'collection' ? ' (where goes on the collection, not on its template)' : ''}; it takes ${NODE_KEYS[t].join(', ')}.`);
+    }
     if (t !== 'collection' && (n.groupBy != null || n.groupTemplate != null)) errs.push(`${at}: groupBy and groupTemplate only apply to a collection.`);
     if (t === 'collection') {
       const s = slots[n.slot];
@@ -1391,6 +1399,14 @@ function validateBase(spec) {
       if (!canWrite(s.need.access)) errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
       if (!Array.isArray(b.fields) || !b.fields.length) { errs.push(`${at}: form needs fields.`); return; }
+      // 0.18.0: columns written with now when the row is saved (a quick_add leaves out the slot's only date column this way).
+      if (b.stamp != null) {
+        if (!Array.isArray(b.stamp) || b.stamp.length > 3) errs.push(`${at}: stamp must be a list of 1 to 3 date or datetime columns.`);
+        else for (const k of b.stamp) {
+          const sc = col(k, DATE_KINDS, 'stamp column');
+          if (sc && b.fields.some((f) => f && f.col === k)) errs.push(`${at}: stamp column "${k}" is already a field of this form.`);
+        }
+      }
       for (const f of b.fields) {
         if (!f) { errs.push(`${at}: empty field.`); continue; }
         const fc = col(f.col, null, 'field');
@@ -1415,6 +1431,12 @@ function validateBase(spec) {
     if (b.type === 'stats') {
       if (!Array.isArray(b.items) || !b.items.length) { errs.push(`${at}: stats needs items.`); return; }
       for (const it of b.items) {
+        // 0.18.0: an item takes only its own keys. A "where" or "range" on one item was silently ignored (they belong on the block).
+        if (isPlainObj(it) && (it.calc === undefined || DAY_CALCS.includes(it.calc))) {
+          const allowed = it.calc !== undefined ? STATS_CALC_ITEM_KEYS : STATS_AGG_ITEM_KEYS;
+          const extra = Object.keys(it).filter((k) => !allowed.includes(k));
+          if (extra.length) errs.push(`${at}: a stats item has no ${extra.map((k) => `"${k}"`).join(', ')}${['where', 'range', 'scope'].some((k) => extra.includes(k)) ? ' (where, range and scope go on the stats block, not on one item; for a second filter make another stats block)' : ''}; it takes ${allowed.join(', ')}.`);
+        }
         if (it && it.calc !== undefined) {
           if (it.agg != null) errs.push(`${at}: a stats item has either agg or calc, not both.`);
           checkCalc(it, 'item', at, { rows: [] }, { stats: true });
@@ -1592,6 +1614,21 @@ export const TOOL_ROWS_MAX = 25;
 export const TOOL_RETURNS_MAX = 6;
 export const TOOL_PARAMS_MAX = 8;
 export const TOOL_TEXT_MAX = 200; // longest text a tool param accepts (maxLength in the derived schema)
+// The keys of the older template nodes (0.18.0): anything else is rejected with the allowed list (shared toolkit attributes
+// such as when, open and width are always fine).
+const NODE_KEYS = {
+  collection: ['slot', 'scope', 'sort', 'where', 'range', 'limit', 'empty', 'layout', 'columns', 'groupBy', 'groupTemplate', 'template', 'title', 'reorder'],
+  card: ['title', 'subtitle', 'value', 'badge', 'layout', 'children'],
+  line: ['title', 'subtitle', 'value', 'children'],
+  toggle: ['col', 'label'],
+  stepper: ['col', 'step', 'min', 'max', 'label'],
+  action: ['label', 'op', 'target', 'set', 'cols', 'copy', 'style', 'confirm'],
+  timer: ['from', 'seconds', 'label', 'slot'],
+  progress: ['label', 'value', 'goal', 'slot'],
+};
+// The keys of one stats item (0.18.0): an aggregate {label, agg, col} or a day calc {label, calc, of, col, where, unit}.
+const STATS_AGG_ITEM_KEYS = ['label', 'agg', 'col'];
+const STATS_CALC_ITEM_KEYS = ['label', 'calc', 'of', 'col', 'where', 'unit'];
 const TOOL_KEYS = ['name', 'description', 'op', 'slot', 'scope', 'params', 'where', 'returns', 'sort', 'limit', 'rows', 'agg', 'col', 'range', 'set', 'screen'];
 const TOOL_PARAM_KEYS = ['kind', 'options', 'min', 'max', 'whole', 'optional', 'label'];
 const TOOL_PARAM_KINDS = KINDS_0_13.filter((k) => k !== 'ref'); // a ref is never a param: scope fills it

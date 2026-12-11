@@ -1,0 +1,367 @@
+{
+  "prompt": "my class timetable for the week and what homework is due",
+  "reply": "I built Class Week. Home puts your homework first, soonest due at the top with a tick to mark it done, and your weekly timetable sits below it. Tap an empty cell to add a class, and it repeats every week. I assumed your classes fall between 8:00 and 18:00 on the same weekday each week, and that homework only needs a task, a subject and a due date; tell me if your school day or subjects work differently.",
+  "brief": "Shape: planner (a weekly timetable that repeats, plus homework with due dates). It is for a student who wants to see the school week and what to hand in next. Records: classes (subject, weekday, time, room), entered once and repeated every week; homework (task, subject, due date, done tick, notes). The two are not linked, so a subject can be typed freely. Intents: see what homework is due soonest; tick it off; check this week's classes; add homework fast. Home answers with homework still to do and due this week, then a due-first list with ticks, then the weekday-by-hour timetable (tap a cell to add a class). Main action: Add homework in a sheet. Tabs: Homework (to do and done, to fix or delete) and Classes (fix or delete). Out of scope: reminders and grades.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A reminder the evening before homework is due",
+    "Linking homework to a class in the timetable"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Class Week",
+    "icon": "🎒",
+    "description": "Your weekly timetable and the homework due next.",
+    "look": {
+      "hue": 230,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "classes",
+        "label": "Classes",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "dow",
+            "kind": "weekday",
+            "label": "Day"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "label": "Time"
+          },
+          {
+            "key": "room",
+            "kind": "text",
+            "label": "Room"
+          }
+        ]
+      },
+      {
+        "slot": "homework",
+        "label": "Homework",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "task",
+            "kind": "text",
+            "label": "Task"
+          },
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "due",
+            "kind": "date",
+            "label": "Due"
+          },
+          {
+            "key": "done",
+            "kind": "boolean",
+            "label": "Done",
+            "default": 0
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Week",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "hw",
+        "label": "Homework",
+        "icon": "📝"
+      },
+      {
+        "screen": "classes",
+        "label": "Classes",
+        "icon": "🏫"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Class Week",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add homework",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Due this week",
+                "unit": "tasks",
+                "value": {
+                  "agg": "count",
+                  "of": "homework",
+                  "where": [
+                    {
+                      "col": "done",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ],
+                  "range": {
+                    "col": "due",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Still to do",
+                "unit": "tasks",
+                "value": {
+                  "agg": "count",
+                  "of": "homework",
+                  "where": [
+                    {
+                      "col": "done",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "homework",
+            "title": "Due next",
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": "$row.due"
+              },
+              "dir": "asc"
+            },
+            "limit": 6,
+            "empty": "No homework to do. Tap Add homework when you get some.",
+            "template": {
+              "type": "line",
+              "title": "$row.task",
+              "subtitle": "$row.subject",
+              "value": {
+                "calc": "days_left",
+                "to": "$row.due"
+              },
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "done"
+                }
+              ]
+            }
+          },
+          {
+            "type": "section",
+            "title": "Timetable",
+            "subtitle": "Tap an empty cell to add a class",
+            "children": [
+              {
+                "type": "matrix",
+                "slot": "classes",
+                "x": {
+                  "col": "dow",
+                  "by": "weekday"
+                },
+                "y": {
+                  "col": "at",
+                  "by": "hour",
+                  "from": 8,
+                  "to": 18
+                },
+                "today": true,
+                "add": true,
+                "empty": "No classes yet. Tap a cell to add one.",
+                "cell": {
+                  "type": "stack",
+                  "gap": "none",
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "$row.subject",
+                      "role": "caption"
+                    },
+                    {
+                      "type": "text",
+                      "text": "$row.room",
+                      "role": "caption",
+                      "tone": "muted"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Add homework",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "homework",
+            "submit": "Add homework",
+            "then": "back",
+            "fields": [
+              {
+                "col": "task",
+                "label": "Task",
+                "placeholder": "e.g. Read chapter 4"
+              },
+              {
+                "col": "subject",
+                "label": "Subject",
+                "suggest": true
+              },
+              {
+                "col": "due",
+                "label": "Due"
+              },
+              {
+                "col": "notes",
+                "label": "Notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "hw",
+        "title": "Homework",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "homework",
+            "cols": [
+              "task",
+              "subject",
+              "notes"
+            ],
+            "placeholder": "Search homework"
+          },
+          {
+            "type": "list",
+            "slot": "homework",
+            "title": "To do",
+            "cols": {
+              "title": "task",
+              "subtitle": "subject",
+              "value": "due"
+            },
+            "sort": {
+              "col": "due",
+              "dir": "asc"
+            },
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "limit": 100,
+            "edit": true
+          },
+          {
+            "type": "list",
+            "slot": "homework",
+            "title": "Done",
+            "cols": {
+              "title": "task",
+              "subtitle": "subject",
+              "value": "due"
+            },
+            "sort": {
+              "col": "due",
+              "dir": "desc"
+            },
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 1
+              }
+            ],
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "classes",
+        "title": "Classes",
+        "blocks": [
+          {
+            "type": "note",
+            "text": "Add classes by tapping a cell in the timetable on the Week tab. Tap a class here to change or delete it."
+          },
+          {
+            "type": "filter",
+            "slot": "classes",
+            "col": "subject"
+          },
+          {
+            "type": "list",
+            "slot": "classes",
+            "title": "Every week",
+            "cols": {
+              "title": "subject",
+              "subtitle": "room",
+              "value": "at"
+            },
+            "sort": {
+              "col": "dow",
+              "dir": "asc"
+            },
+            "limit": 60,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

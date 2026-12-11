@@ -1,0 +1,569 @@
+{
+ "label": "baseline",
+ "model": null,
+ "date": "2026-12-11T16:45:35.900Z",
+ "today": "2026-12-11",
+ "withShots": true,
+ "rows": [
+  {
+   "slug": "my-day",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/my-day/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Add to my day\" opens the \"add\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "4 written tables, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "3 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"Nothing matches this rule.\"",
+     "shot": "shots/my-day/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "4 forms, the row's date starts as today"
+    },
+    "8": {
+     "status": "pass",
+     "detail": "5 screens: no sideways scroll, cut-off text or small control"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "8 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: A single combined chart or total across sleep, spending, workouts and habits (each block reads one table) / Reminders to check in on habits"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.12 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "habit-squares",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/habit-squares/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"New habit\" opens the \"add_habit\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "fail",
+     "detail": "habits: no way to edit"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "3 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "pass",
+     "detail": "1 of 1 empty texts say what to do (\"No habits yet. Add your first one.\")",
+     "shot": "shots/habit-squares/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "1 form, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "25 controls under 44px (\"Week\" 82.5x34, \"Month\" 82.5x34)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "3 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: A GitHub-style grid of squares per day (no grid or heatmap block) / A separate streak for each habit (streaks only count across all check-ins)"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.49 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "meal-week",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/meal-week/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Plan a meal\" opens the \"add_meal\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "2 written tables, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "2 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"Nothing matches this rule.\"",
+     "shot": "shots/meal-week/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "3 forms, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "6 controls under 44px (\"Week\" 110.7x34 x2, \"Month\" 110.7x34 x2)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "2 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: Automatically creating the shopping list from dish names (ingredients must be typed per meal or added on the shopping list) / Merging duplicate ingredients into one line"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.7 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "job-hunt",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/job-hunt/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Add application\" opens the \"add\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "1 written table, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "2 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "pass",
+     "detail": "1 of 1 empty texts say what to do (\"Nothing waiting. Add an application.\")",
+     "shot": "shots/job-hunt/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "1 form, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "5 controls under 44px (\"All\" 45.2x32.9, \"Applied\" 78.9x32.9)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "2 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: A real reminder or notification after a week (the app cannot send notifications or compute a due date) / Showing only applications older than 7 days (no relative date filter)"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.12 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "budget-left",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/budget-left/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Add category\" opens the \"add_category\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "2 written tables, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "one destination, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"Nothing here yet.\"",
+     "shot": "shots/budget-left/empty-home.png"
+    },
+    "7": {
+     "status": "fail",
+     "detail": "expenses.at is not in the \"Add expense\" form, so rows are saved with no datetime"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "4 controls under 44px (\"input\" 102.8x40.3 x4)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "2 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: A \"left\" number per category (budget minus spent); it shows as a spent-versus-budget bar instead / Spending that resets automatically each month"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.31 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "plants-photos",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/plants-photos/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Add plant\" opens the \"add\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "1 written table, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "2 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"No plants yet\"",
+     "shot": "shots/plants-photos/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "1 form, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "6 controls under 44px (\"All\" 45.2x32.9, \"Bathroom\" 93.1x32.9)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "2 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: Photos of each plant (no image column or block exists) / Next watering date calculated automatically from the last watering plus an interval"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.42 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "weight-goal",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/weight-goal/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Log weigh-in\" opens the \"add\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "fail",
+     "detail": "goals: delete is offered but access is \"write\""
+    },
+    "4": {
+     "status": "pass",
+     "detail": "3 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "pass",
+     "detail": "1 of 2 empty texts say what to do (\"Set your goal on the Goal tab\")",
+     "shot": "shots/weight-goal/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "2 forms, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "4 controls under 44px (\"Month\" 82.5x34, \"90 days\" 82.5x34)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "3 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: An automatic \"on track / behind\" verdict, because there is no block that works out the expected weight for today from the start, target and date / A target line drawn on the weight chart"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "coffee-sleep",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/coffee-sleep/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Log last night\" opens the \"log\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "1 written table, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "3 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"Nothing here yet.\"",
+     "shot": "shots/coffee-sleep/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "1 form, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "8 controls under 44px (\"30 days\" 82.5x34 x2, \"90 days\" 82.5x34 x2)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "6 figures, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: A true correlation figure between coffee and sleep (the app compares averages instead) / Recording the exact time of the last coffee and comparing by time"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "timetable",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/timetable/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Add homework\" opens the \"add_homework\" entry screen; at 96px"
+    },
+    "3": {
+     "status": "pass",
+     "detail": "2 written tables, each with add, edit and delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "3 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"Nothing due. Enjoy!\", \"No classes yet\"",
+     "shot": "shots/timetable/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "2 forms, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "12 controls under 44px (\"All\" 110.7x34 x2, \"Week\" 110.7x34 x2)"
+    },
+    "9": {
+     "status": "pass",
+     "detail": "1 figure, each with a unit and a period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 2 gaps: Reminders or notifications before homework is due / A real clock-time field for classes (start times are plain text)"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1.8 screens tall"
+    }
+   }
+  },
+  {
+   "slug": "routines",
+   "status": "ok",
+   "valid": true,
+   "reqs": {
+    "1": {
+     "status": "judge",
+     "detail": "does home answer the prompt? shots/routines/00-home.png"
+    },
+    "2": {
+     "status": "pass",
+     "detail": "primary \"Start workout\" acts in one tap; at 96px"
+    },
+    "3": {
+     "status": "fail",
+     "detail": "sets: no way to delete"
+    },
+    "4": {
+     "status": "pass",
+     "detail": "3 tabs, every screen reachable"
+    },
+    "5": {
+     "status": "judge",
+     "detail": "renderer confirms and undoes; read the toast and undo on a delete or an edit"
+    },
+    "6": {
+     "status": "fail",
+     "detail": "empty text says nothing to do: \"Nothing here yet.\"",
+     "shot": "shots/routines/empty-home.png"
+    },
+    "7": {
+     "status": "pass",
+     "detail": "3 forms, the row's date starts as today"
+    },
+    "8": {
+     "status": "fail",
+     "detail": "7 controls under 44px (\"Dec 9, 6:00 PM\" 342x42, \"Dec 7, 6:00 PM\" 342x42)"
+    },
+    "9": {
+     "status": "fail",
+     "detail": "3 of 6 figures: home: \"Best weight\" has no unit; active: \"Top weight\" has no unit and no period; workout_detail: \"Top weight\" has no unit and no period"
+    },
+    "10": {
+     "status": "judge",
+     "detail": "builder reported 1 gap: Starting a workout with a whole routine's exercises added in one tap; for now each exercise is added with its own Add button"
+    },
+    "11": {
+     "status": "pass",
+     "detail": "no repeated figure, one way in per table"
+    },
+    "12": {
+     "status": "pass",
+     "detail": "home is 1 screens tall"
+    }
+   }
+  }
+ ]
+}

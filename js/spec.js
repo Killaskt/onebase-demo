@@ -5,7 +5,7 @@ import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
 import { validateLook } from './look.js';
 import { MIN_VERSION_COMPONENTS, hasComponents, componentErrors, expandComponents, expandedList, COMPONENT_TYPES } from './components.js';
-import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER, kidsOf, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue } from './toolkit.js';
+import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER, kidsOf, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue, textTokens, SHARED_ATTRS } from './toolkit.js';
 
 // The column kinds before Toolkit v2 (tool params keep exactly these).
 const MATRIX_LIKE = ['matrix', 'board', 'calendar']; // data-shaped containers: whole-table pieces, never inside a template
@@ -562,7 +562,56 @@ export function kindsFit(want, have) {
 // 0.17.0: a spec with prebuilt components is checked in two steps: the components' own parameters (with their own
 // messages, js/components.js), then the expanded spec. A problem the expansion still has is reported where the component
 // sits, so a repair never asks about nodes the model did not write.
-export function validateSpec(spec) {
+// 0.18.0: toolkit tiers by model (docs/build-instructions.md section 2). A fresh build or edit from a model is validated
+// with its tier; out-of-tier pieces are an error with a repair hint naming the allowed ones. Without a tier (saved apps,
+// the renderer, imports, own-key Opus) every piece stays allowed. Original blocks and the older card pieces (collection,
+// card, line, toggle, stepper, action, timer, progress, search, calculator) and the prebuilt components are in every tier.
+export const TIERS = ['haiku', 'sonnet', 'opus'];
+export const SIMPLE_PIECES = ['stack', 'row', 'grid', 'section', 'scroller', 'text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer'];
+export const ADVANCED_PIECES = ['pager', 'insight', 'matrix', 'board', 'calendar', 'heatmap', 'sparkline', 'backlinks'];
+const TIER_LABEL = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
+// The piece types a tier may not use.
+export const tierRefuses = (tier) => (tier === 'haiku' ? [...SIMPLE_PIECES, ...ADVANCED_PIECES] : tier === 'sonnet' ? ADVANCED_PIECES : []);
+// Every node type in a spec as written (components NOT expanded: a habit_grid is a component, not the matrix it draws).
+export function pieceTypes(spec) {
+  const out = new Map(); // type -> first place
+  const go = (n, at, depth) => {
+    if (!n || typeof n !== 'object' || depth > 24) return;
+    if (Array.isArray(n)) { n.forEach((x, i) => go(x, at, depth + 1)); return; }
+    if (typeof n.type === 'string' && !out.has(n.type)) out.set(n.type, at);
+    for (const k of ['children', 'template', 'groupTemplate', 'cell']) go(n[k], at, depth + 1);
+    if (n.action && typeof n.action === 'object') go(n.action, at, depth + 1);
+    if (Array.isArray(n.pages)) n.pages.forEach((p) => go(p && p.children, at, depth + 1));
+  };
+  const screens = spec && Array.isArray(spec.screens) ? spec.screens : spec && Array.isArray(spec.blocks) ? [{ id: null, blocks: spec.blocks }] : [];
+  for (const sc of screens) {
+    if (!sc || typeof sc !== 'object') continue;
+    const label = sc.id ? `Screen "${sc.id}"` : 'Block';
+    if (sc.hero) go(sc.hero, `${label}, hero`, 0);
+    (Array.isArray(sc.blocks) ? sc.blocks : []).forEach((b, i) => go(b, sc.id ? `${label}, block ${i + 1}` : `Block ${i + 1}`, 0));
+  }
+  return out;
+}
+// Out-of-tier pieces as repair messages. `keep`: types an edit may keep because the app already had them.
+export function tierErrors(spec, tier, keep = []) {
+  const refused = tierRefuses(tier);
+  if (!refused.length) return [];
+  const kept = new Set(keep instanceof Set ? [...keep] : keep);
+  const allowed = [`the original blocks (${[...BLOCK_TYPES, 'search', 'calculator'].join(', ')})`, `collection, card, line, toggle, stepper, action, timer, progress`,
+    `the prebuilt components (${COMPONENT_TYPES.join(', ')})`, ...(tier === 'sonnet' ? [`the simple pieces (${SIMPLE_PIECES.join(', ')})`] : [])];
+  const errs = [];
+  for (const [type, at] of pieceTypes(spec)) {
+    if (!refused.includes(type) || kept.has(type)) continue;
+    errs.push(`${at}: "${type}" is not in the toolkit for ${TIER_LABEL[tier]}. Use only ${allowed.join('; ')}.${tier === 'haiku' && SIMPLE_PIECES.includes(type) ? ' For one big figure use hero_number; for tiles stat_tiles; for a short add form quick_add.' : ''}`);
+  }
+  return errs;
+}
+
+export function validateSpec(spec, { tier = null, keep = [] } = {}) {
+  const errs = validateSpecAll(spec);
+  return tier && TIERS.includes(tier) ? [...errs, ...tierErrors(spec, tier, keep)] : errs;
+}
+function validateSpecAll(spec) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec) || !hasComponents(spec)) return validateBase(spec);
   const errs = componentErrors(spec);
   if (!isComponentSpec(spec)) errs.push(`This interface uses components, which need OneBase ${MIN_VERSION_COMPONENTS}. Add "minVersion": "${MIN_VERSION_COMPONENTS}" to the spec.`);
@@ -814,6 +863,9 @@ function validateBase(spec) {
     if (isCalcObj(v)) { checkCalc(v, what, at, env); return; }
     if (typeof v !== 'string') { errs.push(`${at}: ${what} must be text or a token.`); return; }
     if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
+    // 0.18.0: text with a token inside ("$row.reps reps", "Day $row.day") is interpolation: each token is checked on its own.
+    const inner = textTokens(v);
+    if (inner.length && !(inner.length === 1 && inner[0].token === v)) { for (const t of inner) checkText(t.token, what, at, env); return; }
     if (!isTokenLike(v)) return;
     if (v === '$now') return;
     if (v === '$group') { if (!env.group) errs.push(`${at}: ${what} "$group" only works inside a groupTemplate.`); return; }
@@ -979,6 +1031,11 @@ function validateBase(spec) {
     if (isToolkitType(t)) { errs.push(...checkToolkitNode(n, at, env, tk)); return; }
     if (env.parent) env = { ...env, parent: null }; // width / span belong to this node, not to its children
     checkWhen(n.when, at, env);
+    // 0.18.0: a template node takes only its own keys (a "where" on a card is ignored when drawn: it belongs on the collection).
+    if (NODE_KEYS[t]) {
+      const extra = Object.keys(n).filter((k) => k !== 'type' && !NODE_KEYS[t].includes(k) && !SHARED_ATTRS.includes(k));
+      if (extra.length) errs.push(`${at}: a ${t} has no ${extra.map((k) => `"${k}"`).join(', ')}${extra.includes('where') && t !== 'collection' ? ' (where goes on the collection, not on its template)' : ''}; it takes ${NODE_KEYS[t].join(', ')}.`);
+    }
     if (t !== 'collection' && (n.groupBy != null || n.groupTemplate != null)) errs.push(`${at}: groupBy and groupTemplate only apply to a collection.`);
     if (t === 'collection') {
       const s = slots[n.slot];
@@ -1391,6 +1448,14 @@ function validateBase(spec) {
       if (!canWrite(s.need.access)) errs.push(`${at}: a form needs write access on slot "${b.slot}".`);
       if (b.then != null) target(at, 'form "then"', b.then);
       if (!Array.isArray(b.fields) || !b.fields.length) { errs.push(`${at}: form needs fields.`); return; }
+      // 0.18.0: columns written with now when the row is saved (a quick_add leaves out the slot's only date column this way).
+      if (b.stamp != null) {
+        if (!Array.isArray(b.stamp) || b.stamp.length > 3) errs.push(`${at}: stamp must be a list of 1 to 3 date or datetime columns.`);
+        else for (const k of b.stamp) {
+          const sc = col(k, DATE_KINDS, 'stamp column');
+          if (sc && b.fields.some((f) => f && f.col === k)) errs.push(`${at}: stamp column "${k}" is already a field of this form.`);
+        }
+      }
       for (const f of b.fields) {
         if (!f) { errs.push(`${at}: empty field.`); continue; }
         const fc = col(f.col, null, 'field');
@@ -1415,6 +1480,12 @@ function validateBase(spec) {
     if (b.type === 'stats') {
       if (!Array.isArray(b.items) || !b.items.length) { errs.push(`${at}: stats needs items.`); return; }
       for (const it of b.items) {
+        // 0.18.0: an item takes only its own keys. A "where" or "range" on one item was silently ignored (they belong on the block).
+        if (isPlainObj(it) && (it.calc === undefined || DAY_CALCS.includes(it.calc))) {
+          const allowed = it.calc !== undefined ? STATS_CALC_ITEM_KEYS : STATS_AGG_ITEM_KEYS;
+          const extra = Object.keys(it).filter((k) => !allowed.includes(k));
+          if (extra.length) errs.push(`${at}: a stats item has no ${extra.map((k) => `"${k}"`).join(', ')}${['where', 'range', 'scope'].some((k) => extra.includes(k)) ? ' (where, range and scope go on the stats block, not on one item; for a second filter make another stats block)' : ''}; it takes ${allowed.join(', ')}.`);
+        }
         if (it && it.calc !== undefined) {
           if (it.agg != null) errs.push(`${at}: a stats item has either agg or calc, not both.`);
           checkCalc(it, 'item', at, { rows: [] }, { stats: true });
@@ -1592,6 +1663,21 @@ export const TOOL_ROWS_MAX = 25;
 export const TOOL_RETURNS_MAX = 6;
 export const TOOL_PARAMS_MAX = 8;
 export const TOOL_TEXT_MAX = 200; // longest text a tool param accepts (maxLength in the derived schema)
+// The keys of the older template nodes (0.18.0): anything else is rejected with the allowed list (shared toolkit attributes
+// such as when, open and width are always fine).
+const NODE_KEYS = {
+  collection: ['slot', 'scope', 'sort', 'where', 'range', 'limit', 'empty', 'layout', 'columns', 'groupBy', 'groupTemplate', 'template', 'title', 'reorder'],
+  card: ['title', 'subtitle', 'value', 'badge', 'layout', 'children'],
+  line: ['title', 'subtitle', 'value', 'children'],
+  toggle: ['col', 'label'],
+  stepper: ['col', 'step', 'min', 'max', 'label'],
+  action: ['label', 'op', 'target', 'set', 'cols', 'copy', 'style', 'confirm'],
+  timer: ['from', 'seconds', 'label', 'slot'],
+  progress: ['label', 'value', 'goal', 'slot'],
+};
+// The keys of one stats item (0.18.0): an aggregate {label, agg, col} or a day calc {label, calc, of, col, where, unit}.
+const STATS_AGG_ITEM_KEYS = ['label', 'agg', 'col'];
+const STATS_CALC_ITEM_KEYS = ['label', 'calc', 'of', 'col', 'where', 'unit'];
 const TOOL_KEYS = ['name', 'description', 'op', 'slot', 'scope', 'params', 'where', 'returns', 'sort', 'limit', 'rows', 'agg', 'col', 'range', 'set', 'screen'];
 const TOOL_PARAM_KEYS = ['kind', 'options', 'min', 'max', 'whole', 'optional', 'label'];
 const TOOL_PARAM_KINDS = KINDS_0_13.filter((k) => k !== 'ref'); // a ref is never a param: scope fills it

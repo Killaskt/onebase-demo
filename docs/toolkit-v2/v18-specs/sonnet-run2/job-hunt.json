@@ -1,0 +1,265 @@
+{
+  "prompt": "track my job applications: applied, interview, offer, rejected. remind me to follow up after a week",
+  "reply": "Built Job Hunt: a board of applications by stage (Applied, Interview, Offer, Rejected), plus a \"Follow up\" list on home showing applications still at Applied that you haven't followed up on, oldest first, with how many days ago you applied. I assumed you want one entry per application and will tap \"Followed up\" once you've chased one. It can't send a notification yet, so the reminder is that list. Tell me if you want different stages or fields.",
+  "brief": "Shape: queue + planner of applications moving through stages. Records: applications (company, role, stage, applied_on, followed_up, notes). Intents: add an application, move it between stages, see who to follow up, fix or delete entries. Home: New application button, tiles for applied, interviews and offers, follow-up list sorted by days since applied, kanban by stage. Other screens: add sheet, All applications tab with stage filter and an edit list. Defaults: stage Applied, date today. Out of scope: real reminders, a relative 7-day filter.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A real notification a week after applying (the follow-up list shows applied-and-not-chased ones instead)",
+    "Hiding applications until a full 7 days have passed"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Job Hunt",
+    "icon": "💼",
+    "description": "Applications by stage, with who to follow up.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 300,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "applications",
+        "label": "Applications",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "company",
+            "kind": "text",
+            "label": "Company"
+          },
+          {
+            "key": "role",
+            "kind": "text",
+            "label": "Role"
+          },
+          {
+            "key": "stage",
+            "kind": "choice",
+            "label": "Stage",
+            "options": [
+              "Applied",
+              "Interview",
+              "Offer",
+              "Rejected"
+            ],
+            "default": "Applied"
+          },
+          {
+            "key": "applied_on",
+            "kind": "date",
+            "label": "Applied on"
+          },
+          {
+            "key": "followed_up",
+            "kind": "boolean",
+            "label": "Followed up",
+            "default": 0
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Board",
+        "icon": "🗂️"
+      },
+      {
+        "screen": "all",
+        "label": "All",
+        "icon": "📋"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Job Hunt",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "New application",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Applied",
+                "unit": "apps",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Applied"
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Interviews",
+                "unit": "apps",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Interview"
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Offers",
+                "unit": "apps",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Offer"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "applications",
+            "title": "Follow up",
+            "limit": 5,
+            "where": [
+              {
+                "col": "stage",
+                "op": "eq",
+                "value": "Applied"
+              },
+              {
+                "col": "followed_up",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "sort": {
+              "col": "applied_on",
+              "dir": "asc"
+            },
+            "empty": "Nothing to chase. Applications you have not followed up on show here.",
+            "template": {
+              "type": "line",
+              "title": "$row.company",
+              "subtitle": "$row.role",
+              "value": {
+                "calc": "days_since",
+                "from": "$row.applied_on"
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Followed up",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "followed_up": 1
+                  },
+                  "style": "secondary"
+                }
+              ]
+            }
+          },
+          {
+            "type": "kanban",
+            "slot": "applications",
+            "col": "stage",
+            "title": "company",
+            "subtitle": "role",
+            "empty": "No applications yet. Tap New application to add one."
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "New application",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "applications",
+            "submit": "Add application",
+            "then": "back",
+            "fields": [
+              {
+                "col": "company",
+                "suggest": true
+              },
+              {
+                "col": "role"
+              },
+              {
+                "col": "stage"
+              },
+              {
+                "col": "applied_on"
+              },
+              {
+                "col": "notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "All applications",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "applications",
+            "col": "stage"
+          },
+          {
+            "type": "list",
+            "slot": "applications",
+            "title": "Applications",
+            "cols": {
+              "title": "company",
+              "subtitle": "role",
+              "value": "stage"
+            },
+            "sort": {
+              "col": "applied_on",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1920,7 +1920,7 @@ function editSheet(s) {
       <div class="sheet-actions"><button class="btn" data-act="cancel-delete">Keep it</button><button class="btn danger" data-act="confirm-delete-row" ${plan && plan.blockedBy ? 'disabled' : ''}>Delete${plan && plan.total ? ` ${plan.total + 1} rows` : ''}</button></div>`;
   }
   const fieldRow = (f) => editFieldRow(f, s.values && f.key in s.values ? String(s.values[f.key]) : f.value);
-  return `<div class="sheet-head"><div><h2>Edit ${esc(m.label)}</h2><p>Saved to <b>${esc(m.table)}</b>. Leave a field empty to clear it.</p></div></div>
+  return `<div class="sheet-head"><div><h2>Edit ${esc(m.label)}</h2><p>Leave a field empty to clear it.</p></div></div>
     <form class="card form" id="edit-row-form" data-form="edit-row">${m.fields.map(fieldRow).join('')}</form>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" type="submit" form="edit-row-form">Save</button></div>
@@ -1947,7 +1947,7 @@ function addSheet(s) {
   const m = iface ? addRowFields(iface, s.slot, s.fixed) : null;
   if (!m) return `<div class="sheet-head"><div><h2>Can't add here</h2><p>This app is no longer open.</p></div></div><div class="sheet-actions"><button class="btn" data-act="close-sheet">Close</button></div>`;
   const fieldRow = (f) => editFieldRow(f, s.values && f.key in s.values ? String(s.values[f.key]) : f.value);
-  return `<div class="sheet-head"><div><h2>Add to ${esc(m.label)}</h2><p>${esc(s.label)}. Saved to <b>${esc(m.table)}</b>.</p></div></div>
+  return `<div class="sheet-head"><div><h2>Add to ${esc(m.label)}</h2><p>${esc(s.label)}.</p></div></div>
     <form class="card form" id="add-row-form" data-form="add-row">${m.fields.map(fieldRow).join('')}</form>
     ${s.error ? `<p class="error">${esc(s.error)}</p>` : ''}
     <div class="sheet-actions"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn primary" type="submit" form="add-row-form">Add</button></div>`;

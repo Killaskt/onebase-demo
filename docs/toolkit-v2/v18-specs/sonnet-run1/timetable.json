@@ -1,0 +1,262 @@
+{
+  "prompt": "my class timetable for the week and what homework is due",
+  "reply": "Built School Week: a timetable grid with days across and periods down, plus a homework list sorted by what is due first. I assumed a school day has up to six periods, and that you tick homework off when it is done. Tap a timetable cell to add a class, and say if you want different periods or times.",
+  "brief": "Shape: planner + checklist (timetable on days, homework with due dates). For a student. Records: classes (subject, weekday, period), homework (subject, task, due, done). Intents: see the week's classes, add homework, tick it off, see what is due soonest. Home: hero count of homework left, Add homework button, due-soon lines sorted by days left with a tick, then the week_planner. Tabs: Week, Homework (full list to fix or delete), Classes (list to fix or delete). Defaults: done starts unticked, due date starts today. Out of scope: reminders, class times.",
+  "errors": [],
+  "lint": [
+    "Screen \"cls\", block 1: the history list has no filter. Add a \"filter\" block for slot \"classes\" (a text column for chips, or a date column with periods)."
+  ],
+  "gaps": [
+    "Reminders before homework is due",
+    "Exact start and end times per class (periods are used instead)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "School Week",
+    "icon": "🎒",
+    "description": "Your class timetable for the week and the homework due.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 290,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "classes",
+        "label": "Classes",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "dow",
+            "kind": "weekday",
+            "label": "Day"
+          },
+          {
+            "key": "period",
+            "kind": "choice",
+            "label": "Period",
+            "options": [
+              "P1",
+              "P2",
+              "P3",
+              "P4",
+              "P5",
+              "P6"
+            ]
+          },
+          {
+            "key": "room",
+            "kind": "text",
+            "label": "Room"
+          }
+        ]
+      },
+      {
+        "slot": "homework",
+        "label": "Homework",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "task",
+            "kind": "text",
+            "label": "Task"
+          },
+          {
+            "key": "due",
+            "kind": "date",
+            "label": "Due"
+          },
+          {
+            "key": "done",
+            "kind": "boolean",
+            "label": "Done",
+            "default": 0
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Week",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "hw",
+        "label": "Homework",
+        "icon": "📚"
+      },
+      {
+        "screen": "cls",
+        "label": "Classes",
+        "icon": "🏫"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "School Week",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "value": {
+            "agg": "count",
+            "of": "homework",
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 0
+              }
+            ]
+          },
+          "label": "Homework to do",
+          "unit": "tasks"
+        },
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add homework",
+            "to": "add_hw",
+            "style": "primary"
+          },
+          {
+            "type": "collection",
+            "slot": "homework",
+            "title": "Due soon",
+            "limit": 5,
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": "$row.due"
+              },
+              "dir": "asc"
+            },
+            "empty": "No homework due. Tap Add homework to add some.",
+            "template": {
+              "type": "line",
+              "title": "$row.task",
+              "subtitle": "$row.subject",
+              "value": {
+                "calc": "days_left",
+                "to": "$row.due"
+              },
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "done"
+                }
+              ]
+            }
+          },
+          {
+            "type": "week_planner",
+            "slot": "classes",
+            "day": "dow",
+            "slotCol": "period",
+            "show": "subject"
+          }
+        ]
+      },
+      {
+        "id": "add_hw",
+        "title": "Add homework",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "homework",
+            "submit": "Add homework",
+            "then": "back",
+            "fields": [
+              {
+                "col": "subject",
+                "suggest": true
+              },
+              {
+                "col": "task"
+              },
+              {
+                "col": "due"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "hw",
+        "title": "Homework",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "homework",
+            "col": "subject"
+          },
+          {
+            "type": "list",
+            "slot": "homework",
+            "title": "All homework",
+            "cols": {
+              "title": "task",
+              "subtitle": "subject",
+              "value": "due"
+            },
+            "sort": {
+              "col": "due",
+              "dir": "asc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "cls",
+        "title": "Classes",
+        "blocks": [
+          {
+            "type": "list",
+            "slot": "classes",
+            "title": "Every week",
+            "cols": {
+              "title": "subject",
+              "subtitle": "period",
+              "value": "room"
+            },
+            "sort": {
+              "col": "dow",
+              "dir": "asc"
+            },
+            "limit": 60,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

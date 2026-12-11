@@ -486,3 +486,240 @@ sample app `app-*`, 40 each), a before | after (light) | before | after (dark) s
 - **Not done.** `.btn.small` (34 px) and the look chips (36 px) keep their size; tap-size for them is a later call. Timetable
   cell words still truncate at 390 px (mobile limit). Old mono block titles (`RECENT`) and toolkit section titles are two
   heading voices by design; Shaz to say if they should merge.
+
+### 0.18.0 stage 1 log
+
+Stage 1 of PR 0.18.0: the renderer, validator and builder-plumbing bugs the 0.17 review found (`docs/toolkit-v2/after-review.md`
+"Ranked fixes" 1, 4, 5, 6, 7, 8, 9). Fixes 2, 3, 10, 11 and 12 are other stages. No version bump. Branch `claude/v18-fixes`.
+
+- **Fix 1 (date in the request).** `todayLine(now)` in `js/agent.js` ("Today is Fri 11 Dec 2026 (2026-12-11). Use it for any
+  date: ...") leads the context of every new-build and edit request, in the user message after nothing else, never in SYSTEM,
+  so the cached system prompt is unchanged by it. `askModel` takes an optional `now` for tests.
+- **Fix 4 (layout).** `styles.css`: `.tk-row` aligns items to the centre (no stretched button); `.tk-row > .tk-w-fit` is
+  `flex: 0 1 auto; max-width: 45%` (it may shrink); a text stack in a row (`.tk-cell-stack`, or a stack that is a direct child)
+  keeps at least 96 px; the 3-column grid drops to 2 under 300 px (was 359 px), so three stat tiles share a row on a 390 px
+  phone. A number tile in a grid scales a long figure ("$3,200.00", 5 or more characters) to its width with a container query
+  (`--tk-chars`), because three currency tiles do not fit at 28 px. Number units are singular for exactly one
+  (`unitFor`: "1 day", "1 rep", ...).
+- **Fix 5 (words beside the number).** `days_left` overdue and today are drawn as a number plus a caption-size phrase:
+  "12" + "days overdue" (red), or just "due today"; `text` stays the whole phrase for plain-text uses (badge, subtitle). New
+  row value `{"calc":"days_since","from":VALUE}` (short name `"ago"`): "12 days ago", "1 day ago", "today", a future date reads
+  "N days to go". The older stats calc `{"calc":"days_since","of","col"}` (days since the newest row) is unchanged: it has no
+  `from`. Validated in `js/toolkit.js` (`from` must be a date or date column). **The reference line for `days_since` is in the
+  builder SYSTEM prompt (`js/agent.js`, VALUE list), so the SYSTEM hash changes** (see below).
+- **Fix 6 (validator).** `js/spec.js`: a stats item takes only `label, agg, col` (or the day-calc keys); card, line, toggle,
+  stepper, action, timer, progress and collection nodes take only their own keys plus the shared attributes, and the error
+  names the key and lists the allowed ones ("a stats item has no "where" (where, range and scope go on the stats block...)").
+  Components already rejected unknown keys, items included. `quick_add` leaves out the slot's only date or datetime column:
+  the expansion adds `stamp: [col]` to the form, and `submitForm` writes now (`YYYY-MM-DD` for a date, the minute stamp for a
+  datetime). `stamp` is a new form key, validated (date or datetime column, not already a field).
+- **Fix 7 (text with a token; repairs).** A text with a token inside ("$row.reps reps", "Day $row.day") validates (each token
+  is checked on its own) and draws with the value filled in (nothing when every token is empty). The repair loop in
+  `askModel` is bounded by `MAX_REPAIRS = 2`: the first repair runs for hard errors or quality problems, the second only while
+  a hard error remains. Free edits keep Haiku, then Sonnet with the same two repairs (4 requests at most).
+- **Fix 8 (matrix).** Cell text wraps to 2 lines at 10 px before it is cut (`-webkit-line-clamp: 2`); an empty `add: true`
+  cell draws "+" only in today's column or row (elsewhere it is still a tap target, drawn quiet; with no today column, every
+  "+" stays, quiet); a seven-day axis drops Saturday and Sunday when no row sits there (not on a `toggle` grid, so past habit
+  days can still be ticked); an hour axis shrinks to the hours that hold rows, plus one spare hour when cells can be added
+  (`visiblePositions` in `js/data-shapes.js`). With five or fewer columns the row header gets 4.5 rem ("Breakfast" in full).
+- **Fix 9 (rings).** `ring` takes `center`, a figure drawn in the middle instead of its value. `ring_set` expands to a ring
+  with `center` = the `left` calc and `unit: "left"`, and no second "Left" line under it (said once); the arc still fills with
+  what is spent. The collection sorts by `left` ascending, least left first.
+- **Spec bug fixed in the gallery.** `gen-wedding-guests` had a `where` inside a stats item (the "Coming" figure counted
+  everyone). It is now its own stats block with the `where`. The golden render fixture changed for that one screen only
+  (`gen-wedding-guests/home`).
+- **Review specs (docs/toolkit-v2/after-specs, baseline-specs) and `js/examples.js`.** All validate except
+  `after-specs/meal-week.json` (its stats item `where`; that is the bug itself). The failed `routines.json` build now passes.
+- **Builder prompt hash.** SYSTEM changed by one reference line (`days_since`), so the hash is now
+  `5f5496924ae263b535790c0c58dc1052097b9bb1d806d42d6b6684260a1a0310` (was `44220ca4...`). It must be added to
+  `ops_config.allowed_prompt_hashes` before 0.18.0 ships; keep the old hash.
+- **Tests.** `tests/unit/v18-stage1.test.mjs` (30 tests: today line, repair bound, token text, days_since and phrases, unknown
+  keys over every review spec and example, quick_add stamp, matrix visibility and "+", ring centre and order);
+  `tests/e2e/v18-stage1.spec.mjs` (390 px, light and dark: Job Hunt follow-up row text and 3 tiles on one row, days ago caption,
+  budget rings, meal matrix). Unit 1938 pass (was 1908, +30); e2e 225 pass, only the known local-only floating-nav 344 and 376 fail. Updated for the new behaviour: the toolkit-b garden e2e (reads the number and its caption together), two repair-count tests in `tests/unit/agent.test.mjs`, the ring_set
+  expansion test in `tests/unit/components.test.mjs`, the golden render fixture.
+- **Not done here.** The "add sections closed by default" part of fix 9 (budget example, fix 3's area). Fixes 2, 3, 10 to 12.
+
+### 0.18.0 stage 2 log
+
+Stage 2 of PR 0.18.0: lint for the "every app must" requirements and the validator's toolkit tier by model (scope 2 and
+3 above). No version bump; no change to the builder SYSTEM prompt or `js/examples.js` (stage 3). Branch `claude/v18-fixes`.
+
+- **Requirement checks.** `lintRequirements(spec)` in `js/lint.js`: 2, 3, 4, 6, 7, 9, 11 and 12, for every app shape, with an
+  id, a severity and a repair hint each (table and limits: `docs/build-instructions.md` "Requirement checks").
+  `requirementErrors(spec)` gives the error messages; `requirementReport(spec)` the per-requirement pass/fail/na list for the
+  eval (shape documented there). `lintSpec` itself is unchanged, so its callers and tests see what they saw before.
+- **Severities, tuned on the saved specs** so no good app gets an error: over baseline-specs (10), js/examples.js (7), the
+  gallery, scripted sessions and the Training Log (43 more) there are 0 errors. The after-specs (9 with a spec) get 2, the
+  two the review found: Budget's income is never listed (`req3_seen`) and Weight shows the current weight twice
+  (`req11_same_figure`). Warnings over baseline / after / examples: `req3_delete` 2 / 11 / 8, `req3_edit` 1 / 4 / 4,
+  `req9_period` 3 / 3 / 0, `req9_unit` 0 / 0 / 1 (dashboard's water ring), `req6_empty` 0 / 1 / 1 (Gigs board),
+  `req7_no_date` 1 / 0 / 0 (old budget's expense form), `req12_long` 0 / 1 / 0 (habit squares, ~3.1 screens),
+  `req11_add_paths_grid` 0 / 1 / 0 (timetable).
+- **Why `req3_delete` and `req3_edit` are warnings for now:** every example but the session uses `"access": "write"`, which
+  can't delete, and the budget, week and journal examples have tables with no edit path. Stage 3 rewrites the examples;
+  then `req3_delete` and `req3_edit` can become errors. The hint names the fix and the access levels (read shows, write adds
+  and edits, delete also deletes).
+- **Repair loop.** `askModel` adds the requirement errors to the lint problems (the first repair, `MAX_REPAIRS` unchanged);
+  an edit is only held to errors it adds. The free Haiku edit guard (`js/edit-guard.js guardEdit`) also falls back to Sonnet
+  on a new requirement error or a new out-of-tier piece.
+- **Tiers.** `validateSpec(spec, { tier, keep })`; `tierOfModel` in `js/agent.js` maps the model that builds (the free
+  model, the pinned Sonnet fallback or the own-key pick). Haiku: original blocks, search, calculator, the card pieces and
+  prebuilt components; Sonnet: + simple base pieces; Opus: everything. Without a tier nothing changes.
+- **Known effect until stage 3:** the SYSTEM prompt and examples still teach every piece to every model, and free new
+  builds run on Sonnet. A Sonnet build that uses matrix, board, calendar, heatmap, sparkline, pager, insight or backlinks
+  now gets a validation error and a repair. Stage 3's per-tier instructions remove the cause; ship stages 2 and 3 together.
+- **Tests.** `tests/unit/v18-stage2.test.mjs` (53: pass and fail cases per check, the report shape, no errors over the saved
+  good apps, the tier gate per tier, keep, the builder repairs for a tier error and a requirement error, warnings never
+  repaired, the edit guard). Fixtures in `tests/unit/agent.test.mjs` and `v18-stage1.test.mjs` that were "clean" specs got a
+  list with edit (Mileage) and a figure on home (the multi-screen Mileage), so they still meet every requirement; no
+  assertion was loosened. Unit 1991 pass (was 1938).
+- **SYSTEM hash** unchanged: `5f5496924ae263b535790c0c58dc1052097b9bb1d806d42d6b6684260a1a0310`.
+
+### 0.18.0 stage 3 log
+
+Stage 3 of PR 0.18.0: the builder's instructions and examples rewritten so every model builds apps that meet the 12
+requirements, with a prompt per toolkit tier. The look stays the builder's choice (no fixed frame). No version bump.
+Branch `claude/v18-fixes`.
+
+- **Instructions** (`js/agent.js` `builderSystem(tier)`, `SYSTEMS`, `systemFor`; `SYSTEM` = the Opus one). The 12
+  requirements open every tier's prompt as plain rules ("what the person gets, not how it looks"). Removed: "Vary the rest:
+  header compact for tools, hero for one figure, none for a dashboard", "one screen is often right", "Home's one primary
+  button sits in the coloured header" (the contradiction), "with 3 or more destinations use tabs ... link buttons on home"
+  (now requirement 4: two or more places besides home get tabs), "one screen is fine", "nothing else needed", "no tabs",
+  and lines the validator or lint enforce and the model doesn't need first time (`minVersion`, which `addMinVersion` adds;
+  one primary per screen; every list sorted; 2 filters per screen; 2 big calculator outputs). Headers are described as
+  choices (band with the date, title and primary button; hero; compact; none for Sonnet and Opus). Added: grids only when
+  rows sit on days, times or options and never the whole home; `"delete"` access with an edit list for tables the person
+  manages (requirement 3); `days_since` for "N days ago" in the VALUE line; form `stamp`; kanban `empty`.
+- **Per tier, one source.** Base piece lines (`PIECE_DOCS`) and the "structure the data has" hints (`STRUCTURES`) are left
+  out of a tier's prompt exactly when `js/spec.js` `tierRefuses(tier)` refuses the piece. Haiku: original blocks, card
+  pieces, components; no header `none`; a line to keep an edited app's pieces. Sonnet: + simple pieces. Opus: everything.
+  `post()` picks the prompt from the model that runs (`tierOfModel`): own-key pick, free new build (Sonnet), free edit
+  (Haiku) and the Sonnet fallback. `buildContext(text, tier)` and `formatRecipes(recipes, tier)` follow the same tier; the
+  stock-home lint hint names only the tier's pieces (`lintSpec(spec, { tier })`).
+- **Sizes and hashes** (chars, ~tokens = chars/4; old single SYSTEM 22,641):
+
+  | Tier | Chars | ~Tokens | Hash |
+  |---|---|---|---|
+  | Haiku | 19,968 | 4,992 | `ca2f40f47d7ac3f1750b67b7ae3b707c306a0bd532c1292e3d35138b196c90a2` |
+  | Sonnet | 21,373 | 5,343 | `84e5eabf01f9f551abc90106bc5a06424b2154b89a80cd67e1e91feb1b5602e7` |
+  | Opus | 22,888 | 5,722 | `6887ed3e6f21801baac26849ca33ebe41269099baa12c9c78335e2e2047c0839` |
+
+  Builder kinds `new` and `edit` use the same prompt per tier. All three hashes must be added to
+  `ops_config.allowed_prompt_hashes` before the app ships (keep the old ones). Chat, map and photo prompts unchanged
+  (`3ee63000…`, `0c56ba3d…`, `c447da37…`). `tests/eval/prompt-hash.mjs` prints all three (`--tier <t>` for one).
+- **Examples** (`js/examples.js`): habits, board, budget, weight (new), calculator (new), week, journal, dashboard,
+  session; week, journal, dashboard and session have lite versions (week_planner instead of matrix, a people list instead
+  of backlinks, a grid of tiles instead of a pager, recent workouts instead of a heatmap). Each meets every requirement
+  (`requirementReport` has no finding), uses `"delete"` or `"read"`, validates in every tier it is shown to (`tier` = the
+  lowest that accepts it; `examplesFor(tier)` gives each tier the most capable version), and is labelled an illustration.
+  Looks: band x5 (one with New job in it, one with Write), hero x2, compact x1 (calculator), none x1 (Opus dashboard); tabs
+  on 7; single screens for the calculator and dashboard; main actions in the header, an inline quick_add, a grid tap, a ring
+  tap and Start. Two per request as before; if the best example only fits the budget beside one domain note, the second
+  note is dropped, and a picked example that doesn't fit is replaced by the next best (Opus workout requests now get the
+  session example; before, only one example fitted there too).
+- **Severity.** `req3_edit` is now an error. `req3_delete` stays a warning: as an error it would flag 10 of 16 gallery apps
+  and 3 of 10 baseline specs (`"access": "write"`). With `req3_edit` as an error the saved apps show one real miss
+  (baseline habit-squares: habits can't be fixed) and 4 more after-spec errors (budget income and categories, meal-week
+  meals, timetable classes). The scripted Mileage demo's All trips list got `edit: true`.
+- **Tests.** New `tests/unit/v18-stage3.test.mjs` (35: one prompt per tier, sizes, hashes, the 12 requirements in order
+  near the top, no forbidden phrases, no MUST/NEVER, each tier names only its pieces, no date in any prompt, examples meet
+  every requirement and pass their tiers' gates, varied looks, recipes per tier, stock-home hint per tier, severities,
+  kanban `empty`, the request path per model). Updated to the new intent: `prompt.test.mjs` (budgets and examples per tier,
+  the 13 example ids, labelled illustrations), `agent.test.mjs` (tabs per requirement 4; `minVersion` no longer taught),
+  `v18-stage2.test.mjs` (req3_edit errors on habit-squares and the after-specs; the budget example has tabs now),
+  `components.test.mjs` (kanban takes `empty`). Unit 2028 pass (was 1993 at the start of this stage); e2e 225 pass, only the
+  known local-only floating-nav 344 and 376 fail.
+- **Not done.** Real-model eval of the new prompts (needs Shaz's cost OK); allow-listing the three hashes; the Notion
+  handoff (the lead). Haiku's prompt is 13% shorter than Opus's; it keeps the full card-piece reference because Haiku
+  makes the free edits of apps that use them.
+
+### 0.18.0 stage 4 log (eval: realistic data, scored per requirement)
+
+Tooling only: no app code under `js/` changed, no version bump, no model called. Branch `claude/v18-eval`.
+
+- **Realistic seeds** (`tests/eval/seeds.mjs`). Ported from the review's `seeds.mjs`: rows for each of the ten north-star
+  prompts, with dates relative to a fixed "today" (default 2026-12-11; `--today` changes it) so a re-run gives the same
+  shots. Each seed is written against logical tables (a sleep log has a night, hours and a quality) and mapped onto the
+  columns the build actually has: first by name (`night`, `slept_on`, `day`), then by label, then by part of the name,
+  then, for dates, numbers and yes/no values, by kind. A column the seed does not know stays empty (unticked boxes 0); a
+  seed field with no column is dropped; a table the seed does not know gets the old generic sample rows (`source:
+  generic`). Refs resolve by label (a spend in "Groceries") or by row. Budget spends stay inside the month of "today".
+  The page clock is fixed with `page.clock.setFixedTime`, so "this week" and "days left" read the same on every run.
+- **Every screen** (`tests/eval/shots.mjs`). Per app, at 390 x 844: home, the screens one tap from home, every tab and
+  the screens one tap from each tab (pushed screens and the sheets the main action opens), the first row's detail, the
+  first empty matrix cell, the first row's edit sheet; then home again with no rows. Each frame is also measured in the
+  page (sideways scroll, cut-off, squeezed and spilling text, controls under 44 px, where the main action sits, how tall
+  home is, the empty texts, the tab bar). One contact sheet per app (JPG) and one overview (first open | with rows for
+  every app) are composed in a Playwright page, so no Python or image library is added. The server is checked before each
+  app and restarted once if it died (a run lost seven shots to a dead server before this).
+- **Per-requirement scoring** (`tests/eval/reqs-lib.mjs`, pure and unit-tested; `score.mjs` writes `reqs-<label>.md`
+  and `.json`). Each valid app gets pass, fail, judge, n/a or skip for requirements 1 to 12; the run gets a pass rate per
+  requirement and per app. Automatic: 2, 3, 4, 6, 7, 8, 9, 11, 12. Judge (the report lists the shot and, for 10, the
+  builder's gaps): 1, 5, 10. How each is checked, and which checks are weak, is in `docs/toolkit-v2.md` "Scoring a run".
+- **Compare** (`tests/eval/compare.mjs`). Two or more runs side by side: pass rate per requirement, valid counts and the
+  change for two groups. Runs can be named (`name=folder`), repeated (`a,b` or folders ending `run1`, `run2`) or grouped
+  by the model saved with `--model`; repeats show the mean and (min-max), and a change inside the spread is marked `~`.
+- **Saved specs scored** (`docs/toolkit-v2/baseline-reqs.md`, `after-reqs.md`, with `.json`). Sheets and frames are in the
+  session scratchpad `v18/stage4/{baseline,after}/shots/`, not the repo. Pass rates (pass / (pass + fail), 10 baseline
+  apps, 9 valid after apps, one run each, so no spread is known):
+
+  | # | Requirement | Baseline | After |
+  | --- | --- | --- | --- |
+  | 2 | Main action, one tap | 100% | 89% |
+  | 3 | Full loop | 70% | 13% |
+  | 4 | Never lost | 100% | 89% |
+  | 6 | Useful first open | 30% | 17% |
+  | 7 | Fast entry | 90% | 86% |
+  | 8 | Readable on a phone | 10% | 44% |
+  | 9 | Numbers you can trust | 90% | 100% |
+  | 11 | No duplicates | 100% | 78% |
+  | 12 | Home length | 100% | 100% |
+  | | All automatic checks | 77% | 71% |
+
+  What the numbers say: the new builds lost the full loop (7 of the 8 apps that write fail it: most ask for `write`
+  access, which cannot delete, and several have no edit list; the baseline's history lists gave edit and delete), the first open (empty texts do not
+  say what to do), and two of them the tab bar and the main action's place (weight-goal, budget-left). They gained on
+  phone legibility (fewer cut-off and tiny controls) and on figure units. The "same figure twice" and "two ways to add"
+  checks catch weight-goal (Now and Current weight) and timetable (matrix and an Add button).
+- **Weak or noisy checks.** 8: strict 44 px fails every 7-column grid (39 px wide cells) and one grid dominates the
+  count; filter chips (34 px high) fail in the baseline. 6: "says what to do" is a verb list, so "No plants yet" fails
+  and "Add your first one" passes; read-only apps cannot offer an action. 9 and 11 read the spec, not the data, and "a
+  noun label counts as a unit" is generous. 2: position uses the first control found, not necessarily the main one. 4:
+  "destination" is a heuristic (not a sheet, not a row detail, not an entry-only page). 7: only the row's own date.
+- **Not done / needs app support.** Requirement 5 (confirm and undo) is judged, not measured: the renderer toasts and
+  offers undo, but a script would have to perform a write and a delete on each app. Requirement 9's "matches the data"
+  and 1's "answers the question" stay with the judge. "Reachable from home in one tap" for the main action is checked
+  structurally (a primary control into an entry screen), not by tapping it. A stable `data-main-action` marker on the
+  main control would make 2 and 6 exact; that is app code, so it is left for the lead.
+- **Tests.** `tests/unit/eval-reqs.test.mjs` adds 38 (1946 unit tests in all, from 1908): each spec check on small
+  specs and on the saved ones, each screen check on synthetic measurements, seeds (reproducible, date-relative,
+  alias and kind mapping, graceful skips, refs, month bounds), the summary and report, the comparison and its spread, the
+  CLI options. None needs a browser or network.
+
+### 0.18.0 polish log
+
+Renderer and validator fixes from the Haiku/Sonnet/Opus comparison run (`docs/toolkit-v2/v18-run.md`). Builder system prompts are unchanged
+(hashes haiku ca2f40f4, sonnet 84e5eabf, opus 6887ed3e). Re-scored with the saved specs, no model call: sonnet-run1 requirement 8 20% to 100%, all
+automatic checks 80% to 90%; haiku-run1 requirement 8 20% to 100%, all checks 75% to 86%.
+
+- **Rows (`.tline`).** Title over subtitle, one line each with an ellipsis; the days or value figure in its own centred column; the controls
+  after it, dropping to a second line when the text would get under 72 px (haiku-run1 job-hunt). `.item-value` and `.tcard-value` use the app font, not mono.
+- **Figures.** Every number tile outside a row (card stack, grid cell, section, hero) fits its figure to its width and never wraps
+  (`.tk-number[style*="--tk-chars"]`, container query, per-size maximum). Currency text is `$136.00` everywhere; a negative is `-$8.00` (was `$-8.00`).
+- **Table names.** No "Writes to" or "Saves to" beside a form button, none in the add and edit sheet headers (toasts keep "Saved to").
+- **Validator.** A number or stat_tiles unit may be 1 to 16 characters (`UNIT_MAX`), cut with an ellipsis. `insight` and `sparkline` take an optional `empty`
+  (an insight keeps its own "Not enough yet" sentence otherwise); a sparkline `range` may be a bare period word (`"last30"`). The saved opus-run1
+  coffee-sleep spec now validates with no errors. haiku-run2 meal-week no longer fails on units but would still fail on two other hard errors:
+  a boolean column `default: false` and a collection `limit` over 50.
+- **Board.** The next column peeks in and the scrolling edge fades (scroll-driven mask, left once scrolled, none at the end; browsers without it keep the peek).
+- **Plain words.** "Ranking rule / Edit ranking rule / Nothing matches this rule" are now "Showing ... up to N", "Change" and "Nothing here yet."; the banned-word
+  lint and the empty-text fallback are described in `docs/build-instructions.md`.
+- **Tap targets.** Filter chips, segmented controls, switches and compact rows reach 44 px (padding; chips and switches draw their pill in `::before`).
+  The req-8 grid exemption is in `docs/build-instructions.md`.
+- **Tests.** `tests/unit/v18-polish.test.mjs` (validator, fit CSS and markup, money, plain words, banned words, req-8 exemption),
+  `tests/e2e/v18-polish.spec.mjs` (390 px, light and dark: row layout, money tile fit, no table name, board fade), golden render fixture regenerated
+  (only the removed hints and the new ranking-bar words changed). Unit 2088.
+- **Not done.** Matrix cells narrower than 44 px stay (exempt in the eval only); "larger tap path" is not machine-checked.
+

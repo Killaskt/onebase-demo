@@ -123,8 +123,9 @@ for (const scheme of ['light', 'dark']) {
     await checks(page, `garden ${scheme}`);
     const names = () => page.locator('main .tk-e.tk-text, main .card-title, main h3').allTextContents();
     // "6 days overdue" reads as -6 (design pass 3d), "due today" as 0.
-    const signed = (t) => (/overdue/.test(t) ? -parseFloat(t) : /today/.test(t) ? 0 : Number(t));
-    const days = () => page.locator('main .tk-number-value').allTextContents();
+    // 0.18.0: the number and its caption ("6" + "days overdue") are two elements; read them together.
+    const signed = (t) => (/overdue/.test(t) ? -parseFloat(t) : /today/.test(t) ? 0 : parseFloat(t));
+    const days = () => page.locator('main .tk-number-main').evaluateAll((els) => els.map((e) => [...e.children].map((c) => c.textContent.trim()).join(' ')));
     // Sorted by days left: Mint (overdue), Fern, Ivy, Cactus.
     const before = await days();
     expect(before.map(signed)).toEqual([...before.map(signed)].sort((a, b) => a - b));

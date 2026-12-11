@@ -1,0 +1,242 @@
+{
+  "prompt": "one screen for my day: how I slept, what I spent this week, my workouts this week and my habits for today",
+  "reply": "I built My Day as one read-only screen: last night's sleep, this week's spending and workouts, and today's habit ticks, each figure shown once. I assumed last night is your newest sleep row and that weeks run Monday to Sunday.",
+  "brief": "Shape: dashboard over existing tables (read only). Records: sleep, spending, workouts and habit_ticks are read from the user's own tables. Intents: see how I slept, what I spent this week, my workouts this week and today's habits, in one glance. Home: four figures (last night's sleep, spent this week, workouts this week, habits ticked today), then a sleep chart, spending by category, workouts and today's ticks. One screen, no tabs. Defaults: weeks start Monday, last night is the newest sleep row. Out of scope: logging anything from this screen, ticking habits (the habit names are not in the schema, so there are no tick options yet).",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Ticking habits from this screen, since the habit names are not in your table yet",
+    "Logging sleep, spending or workouts from this screen (it only reads them for now)"
+  ],
+  "uses": {
+    "tabs": false,
+    "filter": false,
+    "range": true,
+    "edit": false
+  },
+  "spec": {
+    "name": "My Day",
+    "icon": "🌤️",
+    "description": "Sleep, spending, workouts and habits for today, on one screen.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 240,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "sleep",
+        "label": "Sleep",
+        "access": "read",
+        "columns": [
+          {
+            "key": "night",
+            "kind": "date",
+            "label": "Night"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours"
+          },
+          {
+            "key": "quality",
+            "kind": "number",
+            "label": "Quality"
+          }
+        ]
+      },
+      {
+        "slot": "spending",
+        "label": "Spending",
+        "access": "read",
+        "columns": [
+          {
+            "key": "date",
+            "kind": "date",
+            "label": "Date"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "category",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      },
+      {
+        "slot": "workouts",
+        "label": "Workouts",
+        "access": "read",
+        "columns": [
+          {
+            "key": "started_at",
+            "kind": "datetime",
+            "label": "Started"
+          },
+          {
+            "key": "kind",
+            "kind": "text",
+            "label": "Kind"
+          },
+          {
+            "key": "minutes",
+            "kind": "number",
+            "label": "Minutes"
+          }
+        ]
+      },
+      {
+        "slot": "habit_ticks",
+        "label": "Habit ticks",
+        "access": "read",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "habit",
+            "kind": "text",
+            "label": "Habit"
+          }
+        ]
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "My Day",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Slept last night",
+                "unit": "h",
+                "value": {
+                  "agg": "latest",
+                  "of": "sleep",
+                  "col": "hours"
+                }
+              },
+              {
+                "label": "Spent this week",
+                "format": "currency",
+                "value": {
+                  "agg": "sum",
+                  "of": "spending",
+                  "col": "amount",
+                  "range": {
+                    "col": "date",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Workouts this week",
+                "unit": "sessions",
+                "value": {
+                  "agg": "count",
+                  "of": "workouts",
+                  "range": {
+                    "col": "started_at",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Habits ticked today",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "habit_ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "today"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "sleep",
+            "title": "Hours slept, last 7 nights",
+            "kind": "bar",
+            "x": "night",
+            "y": "hours",
+            "range": {
+              "col": "night",
+              "period": "last7"
+            }
+          },
+          {
+            "type": "top_bars",
+            "slot": "spending",
+            "group": "category",
+            "agg": "sum",
+            "col": "amount",
+            "title": "Spent this week by category",
+            "range": {
+              "col": "date",
+              "period": "week"
+            }
+          },
+          {
+            "type": "list",
+            "slot": "workouts",
+            "title": "Workouts this week (minutes)",
+            "cols": {
+              "title": "kind",
+              "subtitle": "started_at",
+              "value": "minutes"
+            },
+            "sort": {
+              "col": "started_at",
+              "dir": "desc"
+            },
+            "limit": 10,
+            "range": {
+              "col": "started_at",
+              "period": "week"
+            }
+          },
+          {
+            "type": "list",
+            "slot": "habit_ticks",
+            "title": "Habits ticked today",
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 20,
+            "range": {
+              "col": "day",
+              "period": "today"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

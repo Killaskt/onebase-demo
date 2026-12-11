@@ -1,0 +1,429 @@
+{
+  "prompt": "monthly budget. I get paid 3200, rent is 1100, show me how much I have left in each category",
+  "reply": "I built Budget: home shows what is left this month from your pay, plus a ring per category with what remains. Tap a ring to log a spend in that category. I assumed you get paid monthly (pay starts at 3200) and that rent is a category you add yourself with an 1100 limit. Tell me if you would rather track bills separately from everyday spending.",
+  "brief": "Shape: dashboard of money against limits, with a log of spends. It is for one person budgeting a monthly salary (paid 3200, rent 1100) who wants to see what is left in each category. Records: pay (amount, day), categories (name, monthly limit), spends (ref to a category, amount, day, note). Intents: see what is left overall and per category; add a spend in seconds; set category limits; fix past spends. Home: the hero is left this month (pay minus spends), with tiles for pay and unplanned money and a ring per category. Tapping a ring opens that category to add a spend. Tabs: Spends (history with a period filter) and Setup (categories, pay). Defaults: pay starts at 3200, dates start at today. Out of scope: recurring bills, bank import.",
+  "errors": [],
+  "lint": [
+    "The home screen \"home\" has no primary button. Add one for the main action (for example Start or Add).",
+    "There is a date and a number but no chart. Add a progress screen with a chart.",
+    "Slot \"pay\" asks for \"delete\" access but nothing deletes its rows (no delete action, no edit list on it or its parents). Use \"write\", or add a Remove action.",
+    "Slot \"categories\" asks for \"delete\" access but nothing deletes its rows (no delete action, no edit list on it or its parents). Use \"write\", or add a Remove action."
+  ],
+  "gaps": [
+    "Rent and pay added automatically each month"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Budget",
+    "icon": "💰",
+    "description": "What is left this month, overall and per category.",
+    "look": {
+      "hue": 170,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "pay",
+        "label": "Pay",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency",
+            "default": 3200
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      },
+      {
+        "slot": "categories",
+        "label": "Categories",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "limit",
+            "kind": "number",
+            "label": "Monthly limit",
+            "format": "currency"
+          }
+        ]
+      },
+      {
+        "slot": "spends",
+        "label": "Spends",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "category",
+            "kind": "ref",
+            "label": "Category",
+            "to": "categories"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Left",
+        "icon": "💰"
+      },
+      {
+        "screen": "spends",
+        "label": "Spends",
+        "icon": "🧾"
+      },
+      {
+        "screen": "setup",
+        "label": "Setup",
+        "icon": "⚙️"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Budget",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Left this month",
+          "format": "currency",
+          "value": {
+            "calc": "left",
+            "limit": {
+              "agg": "sum",
+              "of": "pay",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            },
+            "used": {
+              "agg": "sum",
+              "of": "spends",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            }
+          }
+        },
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Paid this month",
+                "value": {
+                  "agg": "sum",
+                  "of": "pay",
+                  "col": "amount",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                },
+                "format": "currency"
+              },
+              {
+                "label": "Not budgeted",
+                "value": {
+                  "calc": "left",
+                  "limit": {
+                    "agg": "sum",
+                    "of": "pay",
+                    "col": "amount",
+                    "range": {
+                      "col": "day",
+                      "period": "month"
+                    }
+                  },
+                  "used": {
+                    "agg": "sum",
+                    "of": "categories",
+                    "col": "limit"
+                  }
+                },
+                "format": "currency"
+              }
+            ]
+          },
+          {
+            "type": "note",
+            "text": "Tap a category to add a spend. No categories yet? Add them, like Rent with 1100, in Setup."
+          },
+          {
+            "type": "ring_set",
+            "slot": "categories",
+            "name": "name",
+            "limit": "limit",
+            "of": "spends",
+            "col": "amount",
+            "date": "day",
+            "period": "month",
+            "rowOpen": "category"
+          }
+        ]
+      },
+      {
+        "id": "category",
+        "title": "Category",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "categories",
+            "title": "name",
+            "badges": [
+              "limit"
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "spends",
+            "scope": "row",
+            "range": {
+              "col": "day",
+              "period": "month"
+            },
+            "items": [
+              {
+                "label": "Spent this month",
+                "agg": "sum",
+                "col": "amount"
+              },
+              {
+                "label": "Spends this month",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "spends",
+            "scope": "row",
+            "fields": [
+              "amount",
+              {
+                "col": "note",
+                "optional": true
+              }
+            ],
+            "submit": "Add spend"
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "scope": "row",
+            "title": "Spent here",
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "spends",
+        "title": "Spends",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "spends",
+            "col": "day",
+            "periods": [
+              "month",
+              "last90",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "search",
+            "slot": "spends",
+            "cols": [
+              "note"
+            ],
+            "placeholder": "Search notes"
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "title": "Every spend",
+            "rule": true,
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "setup",
+        "title": "Setup",
+        "blocks": [
+          {
+            "type": "section",
+            "title": "Categories",
+            "action": {
+              "type": "button",
+              "label": "New category",
+              "to": "new_category",
+              "style": "link"
+            },
+            "children": [
+              {
+                "type": "list",
+                "slot": "categories",
+                "title": "Monthly limits",
+                "cols": {
+                  "title": "name",
+                  "value": "limit"
+                },
+                "sort": {
+                  "col": "name",
+                  "dir": "asc"
+                },
+                "limit": 30,
+                "edit": true
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Pay",
+            "action": {
+              "type": "button",
+              "label": "Log pay",
+              "to": "new_pay",
+              "style": "link"
+            },
+            "children": [
+              {
+                "type": "list",
+                "slot": "pay",
+                "title": "Pay received",
+                "cols": {
+                  "title": "note",
+                  "subtitle": "day",
+                  "value": "amount"
+                },
+                "sort": {
+                  "col": "day",
+                  "dir": "desc"
+                },
+                "limit": 24,
+                "edit": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "new_category",
+        "title": "New category",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "categories",
+            "submit": "Add category",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name",
+                "placeholder": "Rent"
+              },
+              {
+                "col": "limit",
+                "placeholder": "1100"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "new_pay",
+        "title": "Log pay",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "pay",
+            "submit": "Save pay",
+            "then": "back",
+            "fields": [
+              {
+                "col": "amount"
+              },
+              {
+                "col": "day"
+              },
+              {
+                "col": "note",
+                "optional": true,
+                "placeholder": "Salary"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

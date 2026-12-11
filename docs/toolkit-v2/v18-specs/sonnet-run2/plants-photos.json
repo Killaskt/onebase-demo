@@ -1,0 +1,228 @@
+{
+  "prompt": "my houseplants with a photo of each and when each one needs water next",
+  "reply": "Built Leaf Care: home lists your plants with the one needing water first, and a Watered button restarts its timer. I assumed each plant has a fixed watering rhythm in days. Photos are not possible yet, so each plant has a notes field instead. Tell me what to change.",
+  "brief": "Shape: collection + planner. Houseplants kept and browsed, with watering due dates. Records: plants (name, place, water every N days, last watered, notes). Intents: see what needs water, mark one watered in a tap, add a plant, fix or delete a plant. Home: plants sorted by days left until the next watering, each with a Watered button; New plant is the main action. Tabs: Plants (full list to edit or delete). Defaults: last watered today, water every 7 days. Out of scope: photos, since there is no image column or ability.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A photo for each plant (no image column or ability yet)",
+    "Reminders when a plant is due"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Leaf Care",
+    "icon": "🪴",
+    "description": "Your houseplants and when each needs water next.",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "plants",
+        "label": "Plants",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Plant"
+          },
+          {
+            "key": "location",
+            "kind": "text",
+            "label": "Place"
+          },
+          {
+            "key": "every_days",
+            "kind": "number",
+            "label": "Water every (days)",
+            "whole": true,
+            "default": 7
+          },
+          {
+            "key": "last_watered",
+            "kind": "date",
+            "label": "Last watered"
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Water",
+        "icon": "💧"
+      },
+      {
+        "screen": "all",
+        "label": "Plants",
+        "icon": "🪴"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Leaf Care",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "New plant",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Plants",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants"
+                }
+              },
+              {
+                "label": "Watered this week",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants",
+                  "range": {
+                    "col": "last_watered",
+                    "period": "week"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "title": "Water next",
+            "limit": 10,
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every_days"
+                }
+              },
+              "dir": "asc"
+            },
+            "empty": "No plants yet. Tap New plant to add one.",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "subtitle": "$row.location",
+              "value": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every_days"
+                }
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Watered",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "last_watered": "$now"
+                  },
+                  "style": "secondary"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "New plant",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "plants",
+            "submit": "Add plant",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name"
+              },
+              {
+                "col": "location",
+                "optional": true,
+                "suggest": true
+              },
+              {
+                "col": "every_days",
+                "control": "stepper",
+                "min": 1,
+                "max": 60
+              },
+              {
+                "col": "last_watered"
+              },
+              {
+                "col": "notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "Plants",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "plants",
+            "cols": [
+              "name",
+              "location"
+            ],
+            "placeholder": "Find a plant"
+          },
+          {
+            "type": "list",
+            "slot": "plants",
+            "title": "All plants",
+            "cols": {
+              "title": "name",
+              "subtitle": "location",
+              "value": "last_watered"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

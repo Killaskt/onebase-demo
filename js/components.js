@@ -71,7 +71,7 @@ function checkFigure(o, ctx, what) {
   needValue(o, 'value', ctx, what);
   needValue(o, 'trend', ctx, what, { optional: true });
   optText(o, 'label', ctx, what);
-  optText(o, 'unit', ctx, what, 8);
+  optText(o, 'unit', ctx, what, 16); // 0.18.0 polish: was 8
   if (o.format != null && !['number', 'currency', 'percent', 'whole', 'duration'].includes(o.format)) ctx.errs.push(`${ctx.at}: ${what} format must be one of number, currency, percent, whole, duration.`);
   if (o.better != null && !['up', 'down'].includes(o.better)) ctx.errs.push(`${ctx.at}: ${what} better must be "up" or "down".`);
 }
@@ -127,8 +127,14 @@ export const COMPONENTS = {
       optText(n, 'title', ctx, 'quick_add', 60);
       if (n.scope != null && !['open', 'row'].includes(n.scope)) ctx.errs.push(`${ctx.at}: quick_add scope must be "open" (the open flow) or "row" (the row this screen was opened for).`);
     },
-    expand(n) {
-      return clean({ type: 'form', slot: n.slot, title: n.title, submit: n.submit || 'Add', scope: n.scope, then: n.then, fields: n.fields.map((f) => (isObj(f) ? f : { col: f })) });
+    expand(n, x) {
+      const fields = n.fields.map((f) => (isObj(f) ? f : { col: f }));
+      // 0.18.0: a slot's only date or datetime column that the fields leave out is stamped with now when the row is saved,
+      // so a one-field add ("kg") still lands on the charts, latest values and ranges that read that column.
+      const s = x && x.slots ? x.slots[n.slot] : null;
+      const dates = s ? s.list.filter((c) => c.kind === 'date' || c.kind === 'datetime') : [];
+      const stamp = dates.length === 1 && !fields.some((f) => f.col === dates[0].key) ? [dates[0].key] : undefined;
+      return clean({ type: 'form', slot: n.slot, title: n.title, submit: n.submit || 'Add', scope: n.scope, then: n.then, fields, stamp });
     },
   },
 
@@ -191,13 +197,14 @@ export const COMPONENTS = {
       const o = x.slots[n.of];
       const name = n.name || firstCol(s, TEXTISH).key;
       const date = n.date || firstCol(o, DATE_KINDS).key;
-      const money = o.cols[n.col].format === 'currency' ? 'currency' : undefined;
       const used = { calc: 'sum', of: n.of, col: n.col, range: { col: date, period: n.period || 'month' } };
-      return { ...pass(n), type: 'collection', slot: n.slot, layout: 'grid', columns: n.columns || 2, sort: { col: name, dir: 'asc' }, empty: 'No categories yet', template: clean({
+      const leftOf = { calc: 'left', limit: row(n.limit), used };
+      // 0.18.0: the middle of the ring shows what is LEFT (with the word "left" under it), the same figure the old "Left" line
+      // showed, so it is said once; the arc still fills with what is spent. Least left first, so what needs care leads.
+      return { ...pass(n), type: 'collection', slot: n.slot, layout: 'grid', columns: n.columns || 2, sort: { by: leftOf, dir: 'asc' }, empty: 'No categories yet', template: clean({
         type: 'stack', surface: 'card', gap: 'xs', align: 'center', open: n.rowOpen, children: [
-          { type: 'ring', size: 'md', value: used, goal: row(n.limit) },
+          clean({ type: 'ring', size: 'md', value: used, goal: row(n.limit), center: leftOf, unit: 'left' }),
           { type: 'text', text: row(name), role: 'title' },
-          clean({ type: 'number', label: 'Left', format: money, value: { calc: 'left', limit: row(n.limit), used } }),
         ] }) };
     },
   },
@@ -240,7 +247,7 @@ export const COMPONENTS = {
 
   // A board: a column per option of a choice column, cards that move between columns.
   kanban: {
-    keys: ['slot', 'col', 'title', 'subtitle'],
+    keys: ['slot', 'col', 'title', 'subtitle', 'empty'],
     check(n, ctx) {
       const s = needSlot(n, 'slot', ctx);
       if (!s) return;
@@ -248,10 +255,12 @@ export const COMPONENTS = {
       if (c && Array.isArray(c.options) && c.options.length > 8) ctx.errs.push(`${ctx.at}: kanban shows at most 8 columns, "${n.col}" has ${c.options.length} options.`);
       needCol(n, 'title', s, null, ctx, { what: 'the column shown as each card\'s title' });
       if (n.subtitle != null) needCol(n, 'subtitle', s, null, ctx);
+      // 0.18.0 stage 3: what a first open says when no card is on the board yet (requirement 6).
+      if (n.empty != null) optText(n, 'empty', ctx, 'kanban', 120);
     },
     expand(n, x) {
       const s = x.slots[n.slot];
-      return clean({ ...pass(n), type: 'board', slot: n.slot, col: n.col, move: writable(s) ? true : undefined, template: { type: 'stack', gap: 'xs', children: [
+      return clean({ ...pass(n), type: 'board', slot: n.slot, col: n.col, move: writable(s) ? true : undefined, empty: n.empty, template: { type: 'stack', gap: 'xs', children: [
         { type: 'text', text: row(n.title), role: 'title' },
         ...(n.subtitle ? [{ type: 'text', text: row(n.subtitle), role: 'caption', tone: 'muted' }] : []),
       ] } });

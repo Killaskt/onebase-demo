@@ -3,7 +3,7 @@
 // A problem on the free path sends the same edit once to Sonnet (see askModel in agent.js and docs/ai-server.md).
 // Scoring was validated on a real Haiku-vs-Sonnet eval: tests/eval/edit-eval.mjs.
 import { validateSpec, screensOf, accessRank } from './spec.js';
-import { lintSpec, isHint } from './lint.js';
+import { lintSpec, isHint, requirementErrors } from './lint.js';
 
 // Every (slot, column) a block reads or writes, collected from the spec's JSON: "col" keys anywhere (form fields, stats items,
 // sort, filter, where), x/y/by of charts, the cols of lists and cards, and "reorder". The slot is the nearest enclosing "slot".
@@ -92,11 +92,15 @@ export const lintNew = (base, spec) => { const b = new Set(lintSpec(base, { shap
 //   - the spec must pass validateSpec;  - no lint problems the previous spec did not have;
 //   - nothing lost that was not asked for: a dropped table binding, column, screen, block, a column the blocks used to use,
 //     or less access on a table. Skipped when the request asks to remove/delete/drop/rename/replace something (asksToRemove).
-export function guardEdit(before, after, { allow = {}, request = '' } = {}) {
+//   - with `tier` (0.18.0): no piece outside the model's toolkit tier that the app did not have (`keep`);
+//   - no requirement error (js/lint.js lintRequirements) the previous spec did not have;
+export function guardEdit(before, after, { allow = {}, request = '', tier = null, keep = [] } = {}) {
   if (!after || typeof after !== 'object') return ['no spec'];
-  const errs = validateSpec(after);
+  const errs = validateSpec(after, { tier, keep });
   if (errs.length) return [`invalid: ${errs[0]}`];
   const problems = lintNew(before, after).map((m) => `lint: ${m}`);
+  const reqBefore = new Set(requirementErrors(before));
+  problems.push(...requirementErrors(after).filter((m) => !reqBefore.has(m)).map((m) => `requirement: ${m}`));
   if (!asksToRemove(request)) {
     problems.push(...destructive(before, after, allow).map((m) => `lost ${m}`));
     problems.push(...droppedBlocks(before, after).map((m) => `lost ${m}`));
@@ -106,9 +110,9 @@ export function guardEdit(before, after, { allow = {}, request = '' } = {}) {
 
 // Free path, edits: should Haiku's answer be redone on Sonnet? `out` is the parsed answer ({spec, error}).
 // No spec and no parse error means Haiku just answered a question: keep it.
-export function needsFallback(out, before, request) {
+export function needsFallback(out, before, request, { tier = null, keep = [] } = {}) {
   if (!out) return ['no answer'];
   if (out.error) return [out.error];
   if (!out.spec) return [];
-  return guardEdit(before, out.spec, { request });
+  return guardEdit(before, out.spec, { request, tier, keep });
 }

@@ -1,0 +1,236 @@
+{
+  "prompt": "does coffee after 2pm mess with my sleep? help me figure it out",
+  "reply": "I rebuilt the spec to clear all nine validator errors. The calendar now marks logged nights without a text label, the coffee flag has no default, and the coffee comparison tiles use 0 and 1 as their filter values.",
+  "brief": "Shape: log (a journal of one row per night) with a small question. Records: nights (one per day: hours slept, mood 1-5, energy 1-5, coffee after 2pm yes or no, note). Intents: log today in under 10 seconds, see last week, compare nights with and without late coffee, find an entry to fix. Home: last night as the hero, this week's averages, a quick log, then the coffee comparison as two pairs of figures. Tabs: Month (a calendar coloured by mood) and History (filter by period, tap a row to fix it). Defaults: the quick log asks hours, mood and coffee; energy and note are added when editing. Out of scope: exact coffee times, medical advice, tags.",
+  "errors": [],
+  "lint": [
+    "There is a date and a number but no chart. Add a progress screen with a chart."
+  ],
+  "gaps": [
+    "Several tags per night, such as exercise or alcohol",
+    "Marking only the good nights on the calendar"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Sleep Journal",
+    "icon": "🌙",
+    "description": "Log each night and see whether late coffee goes with worse sleep.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 240,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "nights",
+        "label": "Nights",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours slept"
+          },
+          {
+            "key": "mood",
+            "kind": "number",
+            "label": "Mood (1-5)",
+            "whole": true
+          },
+          {
+            "key": "energy",
+            "kind": "number",
+            "label": "Energy (1-5)",
+            "whole": true
+          },
+          {
+            "key": "coffee_late",
+            "kind": "boolean",
+            "label": "Coffee after 2pm"
+          },
+          {
+            "key": "note",
+            "kind": "longtext",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "🌙"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "📖"
+      },
+      {
+        "screen": "month",
+        "label": "Calendar",
+        "icon": "📅"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Sleep Journal",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Last night",
+          "unit": "hours",
+          "value": {
+            "agg": "latest",
+            "of": "nights",
+            "col": "hours"
+          }
+        },
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Avg sleep this week",
+                "unit": "hours",
+                "value": {
+                  "agg": "avg",
+                  "of": "nights",
+                  "col": "hours",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Avg mood this week",
+                "unit": "of 5",
+                "value": {
+                  "agg": "avg",
+                  "of": "nights",
+                  "col": "mood",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "nights",
+            "fields": [
+              "hours",
+              "mood",
+              "coffee_late"
+            ],
+            "submit": "Log tonight"
+          },
+          {
+            "type": "note",
+            "text": "Does coffee after 2pm change your sleep? Your own averages, with and without it."
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Sleep after 2pm coffee",
+                "unit": "hours",
+                "value": {
+                  "agg": "avg",
+                  "of": "nights",
+                  "col": "hours",
+                  "where": [
+                    {
+                      "col": "coffee_late",
+                      "op": "eq",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Sleep without it",
+                "unit": "hours",
+                "value": {
+                  "agg": "avg",
+                  "of": "nights",
+                  "col": "hours",
+                  "where": [
+                    {
+                      "col": "coffee_late",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "nights",
+            "col": "day",
+            "periods": [
+              "week",
+              "month",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "nights",
+            "title": "Nights",
+            "rule": true,
+            "cols": {
+              "title": "day",
+              "subtitle": "note",
+              "value": "hours"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "month",
+        "title": "Calendar",
+        "blocks": [
+          {
+            "type": "month_calendar",
+            "slot": "nights",
+            "col": "day",
+            "mark": "dot"
+          }
+        ]
+      }
+    ]
+  }
+}

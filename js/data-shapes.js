@@ -76,6 +76,21 @@ export function axisName(axis, i) {
   if (axis.by === 'weekday') return WEEKDAY_NAMES[i];
   return axis.labels[i];
 }
+// Which positions of an axis to draw (0.18.0), as indexes into axis.keys. `used` is the set of positions that hold rows.
+//  - a seven-day axis drops Saturday and Sunday when no row sits on them (unless today is that day or `keepAll`),
+//  - an hour axis shrinks to the hours that hold rows (plus the next hour when `canAdd`, so one more can be added),
+//  - everything else is drawn whole. An hour axis with no rows at all is drawn whole too.
+export function visiblePositions(axis, used, o = {}) {
+  const all = axis.keys.map((_, i) => i);
+  if (o.keepAll) return all;
+  if (axis.by === 'weekday' && axis.keys.length === 7) return all.filter((i) => i < 5 || used.has(i) || axis.today === i);
+  if (axis.by === 'hour' && used.size) {
+    const lo = Math.min(...used);
+    const hi = Math.min(all.length - 1, Math.max(...used) + (o.canAdd ? 1 : 0));
+    return all.filter((i) => i >= lo && i <= hi);
+  }
+  return all;
+}
 // Rows (each { id, values }) placed in the cells of two axes: Map "xi,yi" -> rows, in the order given. Rows off the grid are dropped.
 export function placeRows(rows, xAxis, yAxis) {
   const cells = new Map();

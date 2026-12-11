@@ -307,15 +307,24 @@ export function renderMarkdown(result, { label = 'run', dir = '', date = new Dat
   return `${out.join('\n')}\n`;
 }
 
-// --dir, --prompts, --shots, --label from argv.
+// --dir, --prompts, --shots, --label from argv. Optional (only present when given): --out (where score files and shots
+// go, default the run folder), --seed realistic|sample, --today YYYY-MM-DD (the date the shots pretend it is), --model
+// (a name saved with the run: haiku, sonnet, opus), --reqs-md (also write the requirements report to this file) and
+// --dark (also a dark home shot).
 export function parseArgs(argv) {
   const opts = { dir: null, prompts: 'north', shots: false, label: 'baseline' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--shots') opts.shots = true;
+    else if (a === '--dark') opts.dark = true;
     else if (['--dir', '--prompts', '--label'].includes(a) && i + 1 < argv.length) opts[a.slice(2)] = argv[++i];
+    else if (['--out', '--seed', '--today', '--model'].includes(a) && i + 1 < argv.length) opts[a.slice(2)] = argv[++i];
+    else if (a === '--reqs-md' && i + 1 < argv.length) opts.reqsMd = argv[++i];
   }
   if (!['north', 'legacy', 'subset'].includes(opts.prompts)) throw new Error(`--prompts must be north, legacy or subset (got ${opts.prompts}).`);
   if (!/^[A-Za-z0-9._-]+$/.test(opts.label)) throw new Error('--label may use letters, digits, dot, dash and underscore only.');
+  if (opts.seed && !['realistic', 'sample'].includes(opts.seed)) throw new Error(`--seed must be realistic or sample (got ${opts.seed}).`);
+  if (opts.today && !/^\d{4}-\d{2}-\d{2}$/.test(opts.today)) throw new Error('--today must look like 2026-12-11.');
+  if (opts.model && !/^[A-Za-z0-9._-]+$/.test(opts.model)) throw new Error('--model may use letters, digits, dot, dash and underscore only.');
   return opts;
 }

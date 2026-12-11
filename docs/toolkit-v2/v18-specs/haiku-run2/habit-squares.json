@@ -1,0 +1,138 @@
+{
+  "prompt": "habit tracker with those squares like github, tap to tick off today and show my streaks",
+  "reply": "Built Habits: each habit gets a row of squares for the past eight weeks, and tapping today's square ticks it off (tap again to undo). Each habit shows its current streak, and the History tab lists every tick so you can fix or delete one. I assumed you track four daily habits (Exercise, Read, Water, Meditate); tell me your own and I will change the list.",
+  "brief": "Shape: log of daily ticks (habits as one-tap squares, like a contribution graph). Records: habit_ticks, one row per habit per day, with the habit as a choice and the day as a date. Intents: tick today in one tap, see consistency over weeks, keep each streak going. Home: ticks this week as a figure, then the habit_grid with a tap per habit per day, a streak per habit and eight weeks of squares. History tab lists every tick with edit so one can be fixed or deleted. Defaults: habit options start as four common habits, day starts at today. Out of scope: reminders, weekly targets per habit.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Reminders to tick a habit",
+    "A weekly target per habit with a ring toward it"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Habits",
+    "icon": "🔥",
+    "description": "Tick off each habit once a day and keep the streaks going.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "habit_ticks",
+        "label": "Habit ticks",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "habit",
+            "kind": "choice",
+            "label": "Habit",
+            "options": [
+              "Exercise",
+              "Read",
+              "Water",
+              "Meditate"
+            ]
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "✅"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Habits",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Ticks this week",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "habit_ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Ticks this month",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "habit_ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "habit_grid",
+            "slot": "habit_ticks",
+            "habit": "habit",
+            "col": "day",
+            "weeks": 8
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "habit_ticks",
+            "col": "habit"
+          },
+          {
+            "type": "list",
+            "slot": "habit_ticks",
+            "title": "Every tick",
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

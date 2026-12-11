@@ -26,7 +26,8 @@ const ask = (text = 'Track my car mileage for work trips', extra = {}) =>
 
 const SPEC = {
   name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
-  blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }],
+  // 0.18.0: a list with edit, so the spec meets the requirement checks (every stored row can be seen and fixed).
+  blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }, { type: 'list', slot: 'trips', cols: { title: 'miles' }, sort: { col: 'date', dir: 'desc' }, edit: true }],
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const fenced = (spec, pre = 'Here you go.') => `${pre}\n\`\`\`json\n${JSON.stringify(spec)}\n\`\`\``;
@@ -119,8 +120,9 @@ describe('system prompt', () => {
     mockFetch(textReply('Sure.'));
     await ask();
     const sys = calls[0].body.system;
-    for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>', 'link buttons on home']) assert.ok(sys.includes(word), word);
-    assert.match(sys, /3 or more top-level destinations/);
+    for (const word of ['"tabs"', '"where"', '"range"', '"filter"', '"edit"', '"periods"', '"last30"', '"gte"', '<gaps>']) assert.ok(sys.includes(word), word);
+    // 0.18.0 stage 3: requirement 4 (never lost) says when tabs are needed: two or more places besides home.
+    assert.match(sys, /with two or more places besides home there are tabs/);
     // 0.17.0 (Toolkit v2 PR D): the old fixed 21,500 cap became the explicit budget, at most 25% over the 0.16 prompt.
     assert.ok(sys.length <= PROMPT_BUDGET.system, `system prompt is ${sys.length} chars`);
     assert.doesNotMatch(sys, /tab bars? (is|are) not|cannot (filter|edit)/i);
@@ -129,7 +131,9 @@ describe('system prompt', () => {
     mockFetch(textReply('Sure.'));
     await ask();
     const sys = calls[0].body.system;
-    for (const word of ['"collection"', '"card"', '"line"', '"toggle"', '"stepper"', '"action"', '"boolean"', '"delete"', '$row', '$parent', '$open', '$now', '$last', '$group', '"groupBy"', '"groupTemplate"', '"when"', '"minVersion"', 'child', 'two refs']) assert.ok(sys.includes(word), word);
+    for (const word of ['"collection"', '"card"', '"line"', '"toggle"', '"stepper"', '"action"', '"boolean"', '"delete"', '$row', '$parent', '$open', '$now', '$last', '$group', '"groupBy"', '"groupTemplate"', '"when"', 'child', 'two refs']) assert.ok(sys.includes(word), word);
+    // 0.18.0 stage 3: minVersion is no longer taught; the builder adds it before validating (addMinVersion), so it never costs a repair.
+    assert.doesNotMatch(sys, /"minVersion"/);
     assert.match(sys, /hidden by when once finished/);
     assert.match(sys, /No flat list plus form where cards fit/);
     assert.match(sys, /what is stopping it/);
@@ -164,7 +168,7 @@ describe('new interfaces: brief, recipes, effort, lint repair', () => {
   const GOOD = { // validates and lints clean
     name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
     screens: [
-      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }] },
+      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }, { type: 'stats', slot: 'trips', items: [{ label: 'Trips', agg: 'count' }, { label: 'Miles', agg: 'sum', col: 'miles' }] }] },
       { id: 'add', title: 'Add', blocks: [{ type: 'form', slot: 'trips', then: 'back', fields: [{ col: 'date' }, { col: 'miles' }] }] },
       { id: 'all', title: 'All', blocks: [{ type: 'filter', slot: 'trips', col: 'date', periods: ['month', 'all'] }, { type: 'list', slot: 'trips', rule: true, edit: true, cols: { title: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50 }] },
       { id: 'prog', title: 'Progress', blocks: [{ type: 'chart', slot: 'trips', kind: 'line', x: 'date', y: 'miles' }] },
@@ -257,10 +261,10 @@ describe('response parsing', () => {
     assert.match(last.content, /type must be one of/);
     assert.deepEqual(out, { reply: 'Fixed.', spec: SPEC, gaps: [] });
   });
-  test('broken JSON twice gives up with a readable message and no spec', async () => {
+  test('broken JSON on every try gives up after the first answer and two repairs, with a readable message and no spec', async () => {
     mockFetch(textReply('Oops\n```json\n{not json\n```'));
     const out = await ask();
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3, 'one build and at most 2 repair passes (0.18.0)');
     assert.equal(out.spec, null);
     assert.match(out.reply, /couldn't produce a valid interface for that \(The JSON did not parse/);
   });
@@ -637,7 +641,7 @@ describe('free AI through the OneBase server', () => {
 
   describe('free edits: Haiku first, one Sonnet retry', () => {
     const withNote = () => { const s = clone(SPEC); s.needs[0].columns.push({ key: 'note', kind: 'text' }); s.blocks[0].fields.push({ col: 'note' }); return s; };
-    const dropsMiles = () => { const s = clone(SPEC); s.needs[0].columns = [{ key: 'date', kind: 'date' }]; s.blocks[0].fields = [{ col: 'date' }]; return s; };
+    const dropsMiles = () => { const s = clone(SPEC); s.needs[0].columns = [{ key: 'date', kind: 'date' }]; s.blocks[0].fields = [{ col: 'date' }]; s.blocks[1].cols = { title: 'date' }; return s; };
     const edit = (text, extra = {}) => ask(text, { currentSpec: clone(SPEC), ...extra });
 
     test('a good Haiku edit is used as is: one request, on Haiku, named Haiku', async () => {
@@ -689,11 +693,11 @@ describe('free AI through the OneBase server', () => {
       assert.equal(out.model, 'Haiku');
     });
 
-    test('when Sonnet fails too, the failure is the same as today (Sonnet gets its usual repair)', async () => {
-      mockFetch(() => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced({ name: 'Bad' })));
+    test('when Sonnet fails too, it gets its usual repairs (at most 2) and then the failure is reported', async () => {
+      mockFetch(() => sseOf(fenced({ name: 'Bad' })));
       const out = await edit('Add a notes field');
-      assert.equal(calls.length, 3);
-      assert.deepEqual(calls.map((c) => c.body.model), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      assert.equal(calls.length, 4);
+      assert.deepEqual(calls.map((c) => c.body.model), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5']);
       assert.equal(out.spec, null);
       assert.match(out.reply, /couldn't produce a valid interface/);
     });

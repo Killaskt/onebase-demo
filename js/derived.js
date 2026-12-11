@@ -64,6 +64,12 @@ export function daysLeft(to, today) {
   return a - b;
 }
 
+// Whole days from `from` up to `today` (0 = today, 1 = yesterday, negative = a date still to come). "applied 12 days ago".
+export function daysSince(from, today) {
+  const n = daysLeft(today, from);
+  return n === null ? null : n;
+}
+
 // A least-squares straight line through points [{ day, y }] (day = a day number). Needs 2 or more points on at least 2
 // different days. -> { slope (per day), intercept, n } or null. Centred on the mean day, so large day numbers stay precise.
 export function fitLine(points) {

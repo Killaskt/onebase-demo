@@ -11,11 +11,11 @@ import { scopeOf, nodeAt } from './spec.js';
 import { parseTime, WEEKDAY_NAMES } from './times.js';
 import { sharedClasses } from './render-toolkit.js';
 import {
-  matrixAxis, axisFill, axisName, placeRows, boardColumns, neighbours, monthGrid, weekGrid, rowsByDay, heatLevel,
+  matrixAxis, visiblePositions, axisFill, axisName, placeRows, boardColumns, neighbours, monthGrid, weekGrid, rowsByDay, heatLevel,
   heatmapGrid, bucketKeys, sparkSeries, sparkPath, ymd, parseDay, weekTitle, MONTH_NAMES,
   HEATMAP_DEFAULT_WEEKS, SPARK_BUCKETS,
 } from './data-shapes.js';
-import { BACKLINKS_DEFAULT } from './toolkit.js';
+import { BACKLINKS_DEFAULT, sparkRange, plainEmpty } from './toolkit.js';
 
 const nowOf = (ctx) => ctx.now || currentNow();
 const navOffset = (ctx, addr) => { const n = Number(ctx.filters && ctx.filters[`nav:${addr}`]); return Number.isInteger(n) && Math.abs(n) <= 520 ? n : 0; };
@@ -66,7 +66,14 @@ export function matrixHtml(n, addr, env) {
   if (env.prep) env.prep(n.cell, rows, n.slot);
   const cells = placeRows(rows, xa, ya);
   const hi = (a, i) => (n.today === true && a.today === i ? ' tk-mx-now' : '');
-  const colH = xa.labels.map((l, i) => `<div class="tk-mx-colh${hi(xa, i)}" role="columnheader"><span>${esc(l)}</span>${xa.subs[i] ? `<small>${esc(xa.subs[i])}</small>` : ''}</div>`).join('');
+  // 0.18.0: empty weekend columns and unused hours are not drawn; a toggle grid (habit ticks) keeps every day so past days can be filled in.
+  const usedX = new Set(), usedY = new Set();
+  for (const k of cells.keys()) { const [a, b] = k.split(',').map(Number); usedX.add(a); usedY.add(b); }
+  const vo = { keepAll: n.add === 'toggle', canAdd: n.add === true };
+  const xs = visiblePositions(xa, usedX, vo);
+  const ys = visiblePositions(ya, usedY, vo);
+  const todayShown = xa.today >= 0 || ya.today >= 0;
+  const colH = xs.map((i) => `<div class="tk-mx-colh${hi(xa, i)}" role="columnheader"><span>${esc(xa.labels[i])}</span>${xa.subs[i] ? `<small>${esc(xa.subs[i])}</small>` : ''}</div>`).join('');
   const cellHtml = (xi, yi) => {
     const rs = cells.get(`${xi},${yi}`) || [];
     const name = `${axisName(xa, xi)}, ${axisName(ya, yi)}`;
@@ -74,17 +81,22 @@ export function matrixHtml(n, addr, env) {
     const inner = rs.map((r) => env.row(n.cell, `${addr}/c`, { slot: n.slot, id: r.id, values: r.values })).join('');
     const at = `data-node="${esc(addr)}" data-x="${xi}" data-y="${yi}"`;
     if (!rs.length) {
-      if (n.add === true) return `<button type="button" class="tk-mx-cell tk-mx-empty tk-mx-tap${now}" role="gridcell" data-act="matrix-add" ${at} aria-label="Add: ${esc(name)}"><span aria-hidden="true">+</span></button>`;
+      // A "+" only on today's column or row; elsewhere the cell is still a tap target but draws nothing (very faint when no day is today).
+      if (n.add === true) {
+        const isToday = xa.today === xi || ya.today === yi;
+        const plus = isToday ? '+' : todayShown ? '' : '+';
+        return `<button type="button" class="tk-mx-cell tk-mx-empty tk-mx-tap${now}${isToday ? '' : ' tk-mx-quiet'}" role="gridcell" data-act="matrix-add" ${at} aria-label="Add: ${esc(name)}"><span aria-hidden="true">${plus}</span></button>`;
+      }
       if (n.add === 'toggle') return `<button type="button" class="tk-mx-cell tk-mx-empty tk-mx-tap${now}" role="gridcell" data-act="matrix-tap" ${at} aria-pressed="false" aria-label="${esc(name)}: not done"><span aria-hidden="true"></span></button>`;
       return `<div class="tk-mx-cell tk-mx-empty${now}" role="gridcell" aria-label="${esc(name)}"></div>`;
     }
     if (n.add === 'toggle') return `<button type="button" class="tk-mx-cell tk-mx-on tk-mx-tap${now}" role="gridcell" data-act="matrix-tap" ${at} aria-pressed="true" aria-label="${esc(name)}: done. Tap to remove">${inner}</button>`;
     return `<div class="tk-mx-cell tk-mx-on${now}" role="gridcell" aria-label="${esc(name)}">${inner}</div>`;
   };
-  const body = ya.keys.map((_, yi) => `<div class="tk-mx-rowh${hi(ya, yi)}" role="rowheader"><span>${esc(ya.labels[yi])}</span>${ya.subs[yi] ? `<small>${esc(ya.subs[yi])}</small>` : ''}</div>${xa.keys.map((_, xi) => cellHtml(xi, yi)).join('')}`).join('');
+  const body = ys.map((yi) => `<div class="tk-mx-rowh${hi(ya, yi)}" role="rowheader"><span>${esc(ya.labels[yi])}</span>${ya.subs[yi] ? `<small>${esc(ya.subs[yi])}</small>` : ''}</div>${xs.map((xi) => cellHtml(xi, yi)).join('')}`).join('');
   const nav = n.nav === true && dated ? navBar(addr, weekTitle(dated.keys), 'week', navOffset(ctx, addr) !== 0) : '';
-  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '';
-  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-matrix">${nav}<div class="tk-mx-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><div class="tk-mx-grid" role="grid" style="--mx-cols:${xa.keys.length}"><div class="tk-mx-corner" role="presentation"></div>${colH}${body}</div></div>${empty}</div>`;
+  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
+  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-matrix">${nav}<div class="tk-mx-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><div class="tk-mx-grid" role="grid" style="--mx-cols:${xs.length}${xs.length <= 5 ? ";--mx-rowh:4.5rem" : ""}"><div class="tk-mx-corner" role="presentation"></div>${colH}${body}</div></div>${empty}</div>`;
 }
 
 // What a tap on a matrix cell stands for: the slot, the column values it fixes, a readable name and the rows already there.
@@ -132,7 +144,7 @@ export function boardHtml(n, addr, env) {
     }).join('');
     return `<section class="tk-bcol" aria-label="${esc(c.option)}, ${plural(c.rows.length, 'card', 'cards')}"><header class="tk-bcol-h"><span class="tk-bcol-t">${esc(c.option)}</span><span class="tk-bcol-n">${c.rows.length}</span></header><div class="tk-bcol-body">${cards || '<p class="tk-bcol-empty">Nothing here</p>'}</div></section>`;
   }).join('');
-  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '';
+  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
   return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-board"><div class="tk-board-cols" tabindex="0" role="group" aria-label="Board, scrolls sideways">${colHtml}</div>${empty}</div>`;
 }
 
@@ -189,7 +201,7 @@ export function calendarHtml(n, addr, env) {
   const addBtn = n.add === true ? `<button type="button" class="btn tk-act tk-cal-add" data-act="cal-add" data-node="${esc(addr)}" data-day="${esc(sel)}">Add</button>` : '';
   const title = grid.title;
   const nav = n.nav === false ? `<div class="tk-nav"><span class="tk-nav-title">${esc(title)}</span></div>` : navBar(addr, title, week ? 'week' : 'month', off !== 0);
-  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-calendar tk-cal-${week ? 'week' : 'month'}">${nav}<div class="tk-cal-grid" role="group" aria-label="${esc(title)}">${head}${days}</div><div class="tk-cal-panel"><div class="tk-cal-panel-h"><span class="tk-cal-panel-t">${esc(selTitle)}</span>${addBtn}</div>${list || `<p class="empty tk-empty">${esc(n.empty || 'Nothing on this day.')}</p>`}</div></div>`;
+  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-calendar tk-cal-${week ? 'week' : 'month'}">${nav}<div class="tk-cal-grid" role="group" aria-label="${esc(title)}">${head}${days}</div><div class="tk-cal-panel"><div class="tk-cal-panel-h"><span class="tk-cal-panel-t">${esc(selTitle)}</span>${addBtn}</div>${list || `<p class="empty tk-empty">${esc(n.empty ? plainEmpty(n.empty, false, 'Nothing on this day.') : 'Nothing on this day.')}</p>`}</div></div>`;
 }
 
 // ---------- heatmap ----------
@@ -224,7 +236,7 @@ export function sparklineHtml(n, addr, env) {
   const agg = n.y ? (n.agg || 'sum') : 'count';
   const keys = bucketKeys(bucket, now);
   const expr = agg === 'count' ? 'COUNT(*)' : `${agg.toUpperCase()}(${h.C(n.of, n.y)})`;
-  const conds = [...scopeConditions(n, h, ctx, rc), ...extraConds({ slot: n.of, where: n.where, range: n.range }, h, ctx), dayRange(h, n.of, n.x, keys[0], ymd(now))];
+  const conds = [...scopeConditions(n, h, ctx, rc), ...extraConds({ slot: n.of, where: n.where, range: sparkRange(n) }, h, ctx), dayRange(h, n.of, n.x, keys[0], ymd(now))];
   const rows = cq(`SELECT ${bucketSql(h, n.of, n.x, bucket)} AS "b", ${expr} AS "v" FROM ${h.T(n.of)} ${andWhere(conds.map((c) => c.sql))} GROUP BY 1`, conds.flatMap((c) => c.params));
   const series = sparkSeries(new Map(rows.filter((r) => r.b && r.v !== null).map((r) => [r.b, Number(r.v)])), keys, agg);
   const p = sparkPath(series, 100, 32);
@@ -235,7 +247,8 @@ export function sparklineHtml(n, addr, env) {
   const body = p.line
     ? `<svg class="tk-spark-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="tk-spark-area" d="${p.area}"/><path class="tk-spark-line" d="${p.line}" vector-effect="non-scaling-stroke" fill="none"/></svg><span class="tk-spark-dot" style="left:${p.last.x}%;top:${(p.last.y / 32) * 100}%"></span>`
     : `<svg class="tk-spark-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="tk-spark-flat" d="M3 16L97 16" vector-effect="non-scaling-stroke" fill="none"/></svg>`;
-  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-spark" role="img" aria-label="${esc(aria)}">${body}</div>`;
+  const none = !have.length && typeof n.empty === 'string' && n.empty.trim() ? `<p class="tk-spark-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
+  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-spark" role="img" aria-label="${esc(aria)}">${body}</div>${none}`;
 }
 
 

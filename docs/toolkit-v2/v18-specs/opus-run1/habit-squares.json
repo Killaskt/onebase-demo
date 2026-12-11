@@ -1,0 +1,312 @@
+{
+  "prompt": "habit tracker with those squares like github, tap to tick off today and show my streaks",
+  "reply": "I built Streaks. Tap a square to tick a habit off today, and tap it again to undo. Home shows your streaks and a GitHub-style grid of the last six months, and the Squares tab gives each habit its own grid and current streak. I assumed four habits (Exercise, Read, Meditate, Journal) and one tick per habit per day; tell me your real habits and I will swap them in.",
+  "brief": "Shape: log of daily ticks (they want to tick today and see GitHub-style squares). For someone keeping a few daily habits. Record: one tick per habit per day (habit is a choice; the habits are its options). Intents: tick today in one tap, untick a mistake, see streaks, see the squares over months. Home: ticks this week and this month, the habit_grid (one-tap ticks, a streak per habit), then one big heatmap of all habits over 26 weeks. Squares tab: a section per habit with its current streak and its own heatmap. History tab: every tick to fix or delete. Defaults: day is today. Out of scope: reminders, weekly targets. Habits are changed by asking in chat.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Reminders to tick a habit"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Streaks",
+    "icon": "🟩",
+    "description": "Tick off each habit daily and watch the squares fill in.",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "ticks",
+        "label": "Habit ticks",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "habit",
+            "kind": "choice",
+            "label": "Habit",
+            "options": [
+              "Exercise",
+              "Read",
+              "Meditate",
+              "Journal"
+            ]
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "✅"
+      },
+      {
+        "screen": "squares",
+        "label": "Squares",
+        "icon": "🟩"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Streaks",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Ticks this week",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Ticks this month",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "habit_grid",
+            "slot": "ticks",
+            "habit": "habit",
+            "col": "day",
+            "weeks": 8
+          },
+          {
+            "type": "section",
+            "title": "All habits",
+            "subtitle": "Ticks per day, last 26 weeks",
+            "children": [
+              {
+                "type": "heatmap",
+                "of": "ticks",
+                "col": "day",
+                "weeks": 26
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "squares",
+        "title": "Squares",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "section",
+            "title": "Exercise",
+            "children": [
+              {
+                "type": "number",
+                "label": "Current streak",
+                "unit": "days",
+                "format": "whole",
+                "value": {
+                  "calc": "streak",
+                  "of": "ticks",
+                  "col": "day",
+                  "where": [
+                    {
+                      "col": "habit",
+                      "op": "eq",
+                      "value": "Exercise"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "heatmap",
+                "of": "ticks",
+                "col": "day",
+                "weeks": 26,
+                "where": [
+                  {
+                    "col": "habit",
+                    "op": "eq",
+                    "value": "Exercise"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Read",
+            "children": [
+              {
+                "type": "number",
+                "label": "Current streak",
+                "unit": "days",
+                "format": "whole",
+                "value": {
+                  "calc": "streak",
+                  "of": "ticks",
+                  "col": "day",
+                  "where": [
+                    {
+                      "col": "habit",
+                      "op": "eq",
+                      "value": "Read"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "heatmap",
+                "of": "ticks",
+                "col": "day",
+                "weeks": 26,
+                "where": [
+                  {
+                    "col": "habit",
+                    "op": "eq",
+                    "value": "Read"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Meditate",
+            "children": [
+              {
+                "type": "number",
+                "label": "Current streak",
+                "unit": "days",
+                "format": "whole",
+                "value": {
+                  "calc": "streak",
+                  "of": "ticks",
+                  "col": "day",
+                  "where": [
+                    {
+                      "col": "habit",
+                      "op": "eq",
+                      "value": "Meditate"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "heatmap",
+                "of": "ticks",
+                "col": "day",
+                "weeks": 26,
+                "where": [
+                  {
+                    "col": "habit",
+                    "op": "eq",
+                    "value": "Meditate"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Journal",
+            "children": [
+              {
+                "type": "number",
+                "label": "Current streak",
+                "unit": "days",
+                "format": "whole",
+                "value": {
+                  "calc": "streak",
+                  "of": "ticks",
+                  "col": "day",
+                  "where": [
+                    {
+                      "col": "habit",
+                      "op": "eq",
+                      "value": "Journal"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "heatmap",
+                "of": "ticks",
+                "col": "day",
+                "weeks": 26,
+                "where": [
+                  {
+                    "col": "habit",
+                    "op": "eq",
+                    "value": "Journal"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "ticks",
+            "col": "habit"
+          },
+          {
+            "type": "list",
+            "slot": "ticks",
+            "title": "Every tick",
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true,
+            "empty": "No ticks yet. Tap a square on the Today tab to tick a habit off."
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

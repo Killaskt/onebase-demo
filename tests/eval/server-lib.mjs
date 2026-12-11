@@ -8,10 +8,12 @@ import { AI_SERVER } from '../../js/ai-config.js';
 export const MODELS = {
   sonnet: { id: 'claude-sonnet-5-5', in: 2, out: 10 },
   haiku: { id: 'claude-haiku-5-5', in: 0.1, out: 0.5 },
+  // Only priced on the server for an eval window (docs/toolkit-v2-implementation.md "0.18.0 comparison run").
+  opus: { id: 'claude-opus-5-5', in: 4, out: 20 },
 };
 export const costOf = (modelKey, input, output) => (input * MODELS[modelKey].in + output * MODELS[modelKey].out) / 1e6;
 
-// opts: { model: 'haiku'|'sonnet'|undefined (undefined leaves the agent's own choice), device: () => string|undefined }
+// opts: { model: 'haiku'|'sonnet'|'opus'|undefined (undefined leaves the agent's own choice), device: () => string|undefined }
 export function installServerFetch({ model, device } = {}) {
   if (model && !MODELS[model]) throw new Error(`unknown model "${model}" (use ${Object.keys(MODELS).join(' or ')})`);
   globalThis.__obAiConfig = { endpoint: AI_SERVER.endpoint };

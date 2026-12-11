@@ -1,0 +1,269 @@
+{
+  "prompt": "does coffee after 2pm mess with my sleep? help me figure it out",
+  "reply": "I built Late Coffee: each morning you log how long you slept, how well, and how many cups you had after 2pm the day before. Home then compares your average sleep on no-late-coffee nights with late-coffee nights, and says in words how the two move together. I assumed you log once each morning and count cups, not exact times or caffeine. Tell me if you'd rather log each coffee as it happens.",
+  "brief": "Shape: log + question. The user asks one thing: does coffee after 2pm hurt their sleep? One row per morning: the night's date, hours slept, sleep quality (1-5 stars), cups of coffee after 2pm the day before, and an optional note. Keeping both on the same row makes the comparison exact, with no joining across days.\n\nIntents: log the night in a few seconds, see the answer so far, glance at the last month, and fix old entries.\n\nHome answers first. The hero is last night's hours. Below it, a quick_add with three fields, then average sleep with no late coffee beside average sleep after late coffee. An insight says in words how cups and hours move together, and sparklines show the last 30 days.\n\nHistory tab: a period filter, averages and an editable list.\n\nDefaults: cups start at 0, and the date is today.\n\nOut of scope: exact coffee times, caffeine amounts, bedtimes, medical advice.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Working out \"after 2pm\" by itself from the times of individual coffees"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Late Coffee",
+    "icon": "☕",
+    "description": "Does coffee after 2pm change how you sleep? Your own nights say.",
+    "look": {
+      "hue": 235,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "nights",
+        "label": "Nights",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Morning of"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours slept"
+          },
+          {
+            "key": "late_cups",
+            "kind": "number",
+            "label": "Cups after 2pm",
+            "whole": true,
+            "default": 0
+          },
+          {
+            "key": "quality",
+            "kind": "number",
+            "label": "Sleep quality",
+            "format": "stars"
+          },
+          {
+            "key": "note",
+            "kind": "longtext",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Answer",
+        "icon": "☕"
+      },
+      {
+        "screen": "history",
+        "label": "Nights",
+        "icon": "🌙"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Late Coffee",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Slept last night",
+          "unit": "h",
+          "value": {
+            "agg": "latest",
+            "of": "nights",
+            "col": "hours"
+          }
+        },
+        "blocks": [
+          {
+            "type": "quick_add",
+            "slot": "nights",
+            "fields": [
+              "hours",
+              "late_cups",
+              "quality"
+            ],
+            "submit": "Log last night"
+          },
+          {
+            "type": "section",
+            "title": "Does late coffee matter?",
+            "subtitle": "Your average per night, all nights logged",
+            "children": [
+              {
+                "type": "stat_tiles",
+                "items": [
+                  {
+                    "label": "No coffee after 2pm",
+                    "unit": "h",
+                    "value": {
+                      "agg": "avg",
+                      "of": "nights",
+                      "col": "hours",
+                      "where": [
+                        {
+                          "col": "late_cups",
+                          "op": "eq",
+                          "value": 0
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "label": "Coffee after 2pm",
+                    "unit": "h",
+                    "value": {
+                      "agg": "avg",
+                      "of": "nights",
+                      "col": "hours",
+                      "where": [
+                        {
+                          "col": "late_cups",
+                          "op": "gt",
+                          "value": 0
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "insight",
+                "title": "Cups after 2pm vs hours slept",
+                "a": {
+                  "of": "nights",
+                  "date": "day",
+                  "col": "late_cups",
+                  "agg": "sum",
+                  "label": "Cups after 2pm"
+                },
+                "b": {
+                  "of": "nights",
+                  "date": "day",
+                  "col": "hours",
+                  "agg": "avg",
+                  "label": "Hours slept"
+                },
+                "lag": 0,
+                "bucket": "day"
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Last 30 days",
+            "children": [
+              {
+                "type": "text",
+                "text": "Hours slept per night",
+                "role": "caption"
+              },
+              {
+                "type": "sparkline",
+                "of": "nights",
+                "x": "day",
+                "y": "hours",
+                "agg": "avg",
+                "bucket": "day",
+                "range": {
+                  "col": "day",
+                  "period": "last30"
+                }
+              },
+              {
+                "type": "text",
+                "text": "Cups after 2pm per day",
+                "role": "caption"
+              },
+              {
+                "type": "sparkline",
+                "of": "nights",
+                "x": "day",
+                "y": "late_cups",
+                "agg": "sum",
+                "bucket": "day",
+                "range": {
+                  "col": "day",
+                  "period": "last30"
+                }
+              }
+            ]
+          },
+          {
+            "type": "note",
+            "text": "Log each morning: hours slept and cups after 2pm the day before (0 is an answer too). After a week or two of both kinds of days, the comparison starts to mean something."
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "Nights",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "nights",
+            "col": "day",
+            "periods": [
+              "last7",
+              "last30",
+              "last90",
+              "all"
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "nights",
+            "items": [
+              {
+                "label": "Avg hours per night",
+                "agg": "avg",
+                "col": "hours"
+              },
+              {
+                "label": "Avg quality (stars)",
+                "agg": "avg",
+                "col": "quality"
+              },
+              {
+                "label": "Nights logged",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "nights",
+            "title": "Every night",
+            "cols": {
+              "title": "day",
+              "subtitle": "late_cups",
+              "value": "hours"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "rule": true,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

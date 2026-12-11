@@ -81,6 +81,8 @@ export function insightHtml(n, addr, env) {
       if (env.cache) env.cache.set(key, stats);
     }
     t = insightText({ aLabel: labelOf(n.a, h), bLabel: labelOf(n.b, h), bucket: plan.bucket, lag: plan.lag, stats });
+    // 0.18.0 polish: `empty` is optional; the builder's own words replace the default sentence while there is too little to compare.
+    if (t.state === 'few' && typeof n.empty === 'string' && n.empty.trim()) t = { ...t, body: n.empty };
   } catch (e) {
     console.error(e);
     return '';

@@ -272,6 +272,17 @@ describe('insight: drawing', () => {
     });
   }
   const make = (extra = {}) => { const spec = mk([insight({ a: side('cups', { agg: 'sum', label: 'cups' }), b: side('weights', { label: 'weight' }), ...extra })]); return { id: 't', spec, bindings: bindAll(spec) }; };
+  test('0.18.0 polish: `empty` is optional; the default sentence stays, and a given one replaces it while there is too little data', async () => {
+    ok([insight()]);
+    ok([insight({ empty: 'Log cups and weight for a week to see a link.' })]);
+    has(errs([insight({ empty: 'x'.repeat(121) })]), /empty must be text of 1 to 120 characters/);
+    await setup(3);
+    assert.match(draw(make()), /Not enough yet[\s\S]*Log 4 more days of cups and weight together/);
+    const html = draw(make({ empty: 'Log cups and weight for a week to see a link.' }));
+    assert.match(html, /tk-insight-few/);
+    assert.match(html, /Log cups and weight for a week to see a link\./);
+    assert.doesNotMatch(html, /Log 4 more days/);
+  });
   test('says how many more days to log when there is too little data', async () => {
     await setup(3);
     const html = draw(make());

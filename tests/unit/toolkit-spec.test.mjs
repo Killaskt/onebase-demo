@@ -92,7 +92,7 @@ describe('elements: invalid, with exact messages', () => {
     [{ type: 'number', value: 1, size: 'sm' }, `${B1}: size must be one of md, lg, xl.`],
     [{ type: 'number', value: 1, better: 'left' }, `${B1}: better must be one of up, down.`],
     [{ type: 'number', value: 1, label: '' }, `${B1}: label must be text of 1 to 40 characters.`],
-    [{ type: 'number', value: 1, unit: 'kilometres' }, `${B1}: unit must be text of 1 to 8 characters.`],
+    [{ type: 'number', value: 1, unit: 'kilometres and more' }, `${B1}: unit must be text of 1 to 16 characters.`],
     [{ type: 'badge' }, `${B1}: a badge needs either "text" or "value".`],
     [{ type: 'badge', text: 'a', value: 1 }, `${B1}: a badge needs either "text" or "value".`],
     [{ type: 'badge', text: 'x'.repeat(41) }, `${B1}: badge text must be 1 to 40 characters.`],

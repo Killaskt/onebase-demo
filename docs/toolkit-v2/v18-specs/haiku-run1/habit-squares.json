@@ -1,0 +1,135 @@
+{
+  "prompt": "habit tracker with those squares like github, tap to tick off today and show my streaks",
+  "reply": "Built Habits: a grid of squares for each habit over the last 12 weeks, so you tap today's square to tick it and tap again to undo, with each streak shown beside its habit. I assumed the habits are Exercise, Read, Water and Meditate; tell me your own and I will change the list.",
+  "brief": "Shape: log of daily ticks (one row per habit per day), shown as a github-style grid. Records: habits (one table, habit is a choice, day is a date). Intents: tick today in one tap, untick by tapping again, see consistency and streaks, fix or delete a past tick. Home: this week's and this month's ticks as two figures, then the habit_grid with one-tap squares for each habit, a streak per habit, and the past weeks. A History tab lists every tick with edit so a mistake can be fixed or deleted. Defaults: the four habits are placeholders (Exercise, Read, Water, Meditate) that the user can change in chat. Out of scope: reminders, weekly target rings, and adding or renaming habits inside the app.",
+  "errors": [],
+  "lint": [],
+  "gaps": [],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Habits",
+    "icon": "✅",
+    "description": "Tick off each habit once a day and see your streaks on a grid.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "habits",
+        "label": "Habit ticks",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "habit",
+            "kind": "choice",
+            "label": "Habit",
+            "options": [
+              "Exercise",
+              "Read",
+              "Water",
+              "Meditate"
+            ]
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "✅"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Habits",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Ticks this week",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "habits",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Ticks this month",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "habits",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "habit_grid",
+            "slot": "habits",
+            "habit": "habit",
+            "col": "day",
+            "weeks": 12
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "habits",
+            "col": "habit"
+          },
+          {
+            "type": "list",
+            "slot": "habits",
+            "title": "Every tick",
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

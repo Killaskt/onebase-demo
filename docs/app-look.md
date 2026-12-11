@@ -85,7 +85,14 @@ same tokens as the toolkit pieces; new CSS must not add a hard-coded spacing or 
 - **Surfaces** `plain`, `card` (`--surface` + `--shadow`), `sunk` (`--sunk`), `accent` (`--accent`), with radius `--r-lg`.
   In dark mode a card redefines `--sunk` one step lighter, so chips and list items on a card are not black holes.
 - **Toast**: bottom of the screen, 72px above the nav clearance so it clears the pill and the resume and active bars.
-- `days_left` reads "6 days overdue" (danger tone, `--fs-lead`) and "due today" instead of a signed number; `raw` stays signed.
+- `days_left` reads "6 days overdue" (danger tone) and "due today" instead of a signed number; `raw` stays signed. Since 0.18.0
+  the words are caption size beside the number ("6" + "days overdue"), not the big value, and `days_since` gives "12 days ago".
+  Row layout (0.18.0): `.tk-row` centres its items, a fit child may shrink (max 45%), a text stack keeps 96 px, a 3-column grid
+  stays 3 columns down to 300 px, and a long figure in a grid tile scales to the tile.
+
+- **0.18.0 polish (2026-12-11).** Lines: title over subtitle in one column, the figure centred in its own column, app font for figures and values
+  (not mono). Number tiles scale a long figure to the tile. Filter chips, segmented controls and switches are 44 px high (the pill is drawn inset, same look).
+  A sideways board fades its scrolling edge.
 
 ## Status (2026-12-10)
 

@@ -451,6 +451,14 @@ describe('tester refill', () => {
     assert.equal(usage.size, 0);
     assert.ok(logs.every((l) => !l.includes('dev-1')));
   });
+  test('a device listed by its salted hash (usage_daily subject) is a tester too', async () => {
+    cfg.tester_devices = [await saltedHash('dev-1', 'salt')];
+    const res = await call(refill());
+    assert.equal(res.status, 200);
+    assert.deepEqual(resets, [{ day: DAY, subject: await saltedHash('dev-1', 'salt') }]);
+    const ok = await call(req());
+    assert.equal(ok.headers.get('x-onebase-tester'), '1'); await ok.text();
+  });
   test('a device not in the list gets 403 and nothing is reset', async () => {
     cfg.tester_devices = ['someone-else'];
     const res = await call(refill());

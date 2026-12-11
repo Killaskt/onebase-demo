@@ -29,7 +29,10 @@ const ANTHROPIC_VERSION = '2026-10-21'; // keep in step with js/agent.js
 
 // TEMPORARY (remove before launch): tester refill helpers. A missing tester_devices column reads as no testers.
 const TESTER_HEADER = { 'x-onebase-tester': '1' };
-const isTester = (cfg, device) => Array.isArray(cfg && cfg.tester_devices) && cfg.tester_devices.includes(device);
+// An entry is either the raw device id or its salted hash (the usage_daily device subject), so devices that already used free
+// AI can be listed from usage_daily without knowing their raw ids.
+const isTester = (cfg, device, hashed) => Array.isArray(cfg && cfg.tester_devices)
+  && (cfg.tester_devices.includes(device) || cfg.tester_devices.includes(hashed));
 
 export async function handleAi(req, deps) {
   const { db, env, fetch: doFetch, now = () => new Date(), log = (o) => console.log(JSON.stringify(o)) } = deps;
@@ -65,9 +68,10 @@ export async function handleAi(req, deps) {
     if (typeof device !== 'string' || !device || device.length > 128) return reject(400, 'bad_request', 'Missing device id.');
     let tcfg; try { tcfg = await db.getConfig(); } catch { tcfg = null; }
     if (!tcfg) return reject(500, 'server', 'Settings unavailable.');
-    if (!isTester(tcfg, device)) { log({ fn: 'ai', kind: 'refill', status: 403 }); return fail(403, 'not_allowed', 'Not available.', origin); }
+    const tsubject = await saltedHash(device, env.ONEBASE_HASH_SALT || '');
+    if (!isTester(tcfg, device, tsubject)) { log({ fn: 'ai', kind: 'refill', status: 403 }); return fail(403, 'not_allowed', 'Not available.', origin); }
     const rday = utcDay(now());
-    try { await db.resetDeviceMonth(rday, await saltedHash(device, env.ONEBASE_HASH_SALT || '')); } catch { log({ fn: 'ai', kind: 'refill', status: 500 }); return fail(500, 'server', 'Usage unavailable.', origin); }
+    try { await db.resetDeviceMonth(rday, tsubject); } catch { log({ fn: 'ai', kind: 'refill', status: 500 }); return fail(500, 'server', 'Usage unavailable.', origin); }
     log({ fn: 'ai', kind: 'refill', status: 200 });
     return json(200, { ok: true }, origin, { 'cache-control': 'no-store', ...freeUsageHeaders(0, rday), ...TESTER_HEADER });
   }
@@ -111,7 +115,7 @@ export async function handleAi(req, deps) {
   try { cfg = await db.getConfig(); } catch { cfg = null; }
   if (!cfg) return reject(500, 'server', 'Settings unavailable.');
   if (!cfg.ai_enabled) return reject(503, 'paused', 'AI building is paused.');
-  if (isTester(cfg, device)) testerExtra = TESTER_HEADER; // TEMPORARY (remove before launch)
+  if (isTester(cfg, device, await saltedHash(device, env.ONEBASE_HASH_SALT || ''))) testerExtra = TESTER_HEADER; // TEMPORARY (remove before launch)
   const monthlyCap = Number(cfg.monthly_cap_usd) || 0;
   if (!(monthlyCap > 0)) return reject(503, 'paused', 'Free AI is not set up.');
 

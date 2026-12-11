@@ -1,0 +1,481 @@
+{
+  "prompt": "one screen for my day: how I slept, what I spent this week, my workouts this week and my habits for today",
+  "reply": "I built My Day: the home screen shows this week's average sleep, spending and workouts, plus today's habit check-ins. One button opens a screen to add any of the four. I assumed a workout is a simple entry (activity and minutes) rather than a live session, and that your habits are free text that gets suggested as you go. History lets you search and fix entries, and Progress charts the trends. Tell me what to change.",
+  "brief": "Shape: log, as a daily dashboard. For one person who wants a single screen for their day. Records: sleep (date, hours, quality), spending (date, amount, category), workouts (date, activity, length), check-ins (date, habit). They are unrelated, so there are no refs. Intents: see the day at a glance, add an entry for any of the four, look entries up and fix them, see trends. Screens: home with stats for the four areas, an add screen, history, progress; tabs. Defaults: dates are now, habits and activities are suggested from past entries, \"this week\" and \"today\" ranges. Out of scope: goals, reminders, live workout sessions.",
+  "errors": [],
+  "lint": [
+    "Screen \"history\", block 1: the history list has no filter. Add a \"filter\" block for slot \"sleep\" (a text column for chips, or a date column with periods).",
+    "Screen \"history\", block 2: the history list has no filter. Add a \"filter\" block for slot \"spending\" (a text column for chips, or a date column with periods).",
+    "Screen \"history\", block 3: the history list has no filter. Add a \"filter\" block for slot \"workouts\" (a text column for chips, or a date column with periods).",
+    "Screen \"history\", block 4: the history list has no filter. Add a \"filter\" block for slot \"checkins\" (a text column for chips, or a date column with periods)."
+  ],
+  "gaps": [
+    "A single combined chart or total across sleep, spending, workouts and habits (each block reads one table)",
+    "Reminders to check in on habits"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "My Day",
+    "icon": "🌤️",
+    "look": {
+      "hue": 290,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "description": "Sleep, spending, workouts and habits for your day on one screen.",
+    "minVersion": "0.5.0",
+    "needs": [
+      {
+        "slot": "sleep",
+        "label": "Sleep",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "slept_on",
+            "kind": "date",
+            "label": "Night of"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours slept"
+          },
+          {
+            "key": "quality",
+            "kind": "number",
+            "label": "Quality",
+            "whole": true,
+            "format": "stars"
+          }
+        ]
+      },
+      {
+        "slot": "spending",
+        "label": "Spending",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "spent_on",
+            "kind": "date",
+            "label": "Date"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "category",
+            "kind": "choice",
+            "label": "Category",
+            "options": [
+              "Food",
+              "Transport",
+              "Home",
+              "Fun",
+              "Other"
+            ]
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      },
+      {
+        "slot": "workouts",
+        "label": "Workouts",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "done_on",
+            "kind": "date",
+            "label": "Date"
+          },
+          {
+            "key": "activity",
+            "kind": "text",
+            "label": "Activity"
+          },
+          {
+            "key": "length",
+            "kind": "duration",
+            "label": "Length"
+          }
+        ]
+      },
+      {
+        "slot": "checkins",
+        "label": "Habit check-ins",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "habit",
+            "kind": "text",
+            "label": "Habit"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "🌤️"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      },
+      {
+        "screen": "progress",
+        "label": "Progress",
+        "icon": "📈"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "My day",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "sleep",
+            "title": "Sleep",
+            "range": {
+              "col": "slept_on",
+              "period": "week"
+            },
+            "items": [
+              {
+                "label": "Avg hours",
+                "agg": "avg",
+                "col": "hours"
+              },
+              {
+                "label": "Nights logged",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "spending",
+            "title": "Spent this week",
+            "range": {
+              "col": "spent_on",
+              "period": "week"
+            },
+            "items": [
+              {
+                "label": "Total",
+                "agg": "sum",
+                "col": "amount"
+              },
+              {
+                "label": "Purchases",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "workouts",
+            "title": "Workouts this week",
+            "range": {
+              "col": "done_on",
+              "period": "week"
+            },
+            "items": [
+              {
+                "label": "Workouts",
+                "agg": "count"
+              },
+              {
+                "label": "Total time",
+                "agg": "sum",
+                "col": "length"
+              }
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "checkins",
+            "title": "Habits today",
+            "range": {
+              "col": "day",
+              "period": "today"
+            },
+            "items": [
+              {
+                "label": "Checked in",
+                "agg": "count"
+              },
+              {
+                "label": "Streak",
+                "calc": "streak",
+                "of": "checkins",
+                "col": "day"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "checkins",
+            "title": "Today's habits",
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 5,
+            "range": {
+              "col": "day",
+              "period": "today"
+            }
+          },
+          {
+            "type": "button",
+            "label": "Add to my day",
+            "to": "add",
+            "style": "primary"
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Add to my day",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "sleep",
+            "title": "How I slept",
+            "submit": "Save sleep",
+            "fields": [
+              {
+                "col": "slept_on",
+                "label": "Night of"
+              },
+              {
+                "col": "hours",
+                "label": "Hours slept",
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "control": "stepper"
+              },
+              {
+                "col": "quality",
+                "label": "Quality",
+                "control": "rating",
+                "optional": true
+              }
+            ],
+            "then": "home"
+          },
+          {
+            "type": "form",
+            "slot": "spending",
+            "title": "Spent",
+            "submit": "Save spending",
+            "fields": [
+              {
+                "col": "spent_on",
+                "label": "Date"
+              },
+              {
+                "col": "amount",
+                "label": "Amount",
+                "min": 0
+              },
+              {
+                "col": "category",
+                "label": "Category"
+              },
+              {
+                "col": "note",
+                "label": "Note",
+                "optional": true
+              }
+            ],
+            "then": "home"
+          },
+          {
+            "type": "form",
+            "slot": "workouts",
+            "title": "Workout",
+            "submit": "Save workout",
+            "fields": [
+              {
+                "col": "done_on",
+                "label": "Date"
+              },
+              {
+                "col": "activity",
+                "label": "Activity",
+                "placeholder": "Run",
+                "suggest": true
+              },
+              {
+                "col": "length",
+                "label": "Length"
+              }
+            ],
+            "then": "home"
+          },
+          {
+            "type": "form",
+            "slot": "checkins",
+            "title": "Habit check-in",
+            "submit": "Check in",
+            "fields": [
+              {
+                "col": "day",
+                "label": "Day"
+              },
+              {
+                "col": "habit",
+                "label": "Habit",
+                "suggest": true
+              }
+            ],
+            "then": "home"
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "list",
+            "slot": "sleep",
+            "title": "Sleep",
+            "rule": true,
+            "edit": true,
+            "cols": {
+              "title": "slept_on",
+              "subtitle": "quality",
+              "value": "hours"
+            },
+            "sort": {
+              "col": "slept_on",
+              "dir": "desc"
+            },
+            "limit": 50
+          },
+          {
+            "type": "list",
+            "slot": "spending",
+            "title": "Spending",
+            "rule": true,
+            "edit": true,
+            "cols": {
+              "title": "note",
+              "subtitle": "category",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "spent_on",
+              "dir": "desc"
+            },
+            "limit": 50
+          },
+          {
+            "type": "list",
+            "slot": "workouts",
+            "title": "Workouts",
+            "rule": true,
+            "edit": true,
+            "cols": {
+              "title": "activity",
+              "subtitle": "done_on",
+              "value": "length"
+            },
+            "sort": {
+              "col": "done_on",
+              "dir": "desc"
+            },
+            "limit": 50
+          },
+          {
+            "type": "list",
+            "slot": "checkins",
+            "title": "Habit check-ins",
+            "rule": true,
+            "edit": true,
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50
+          }
+        ]
+      },
+      {
+        "id": "progress",
+        "title": "Progress",
+        "blocks": [
+          {
+            "type": "chart",
+            "slot": "sleep",
+            "title": "Hours slept",
+            "kind": "line",
+            "x": "slept_on",
+            "y": "hours"
+          },
+          {
+            "type": "chart",
+            "slot": "spending",
+            "title": "Spending by month",
+            "kind": "bar",
+            "x": "spent_on",
+            "y": "amount",
+            "groupBy": "month",
+            "agg": "sum"
+          },
+          {
+            "type": "chart",
+            "slot": "workouts",
+            "title": "Workouts by month",
+            "kind": "bar",
+            "x": "done_on",
+            "groupBy": "month",
+            "agg": "count"
+          },
+          {
+            "type": "chart",
+            "slot": "checkins",
+            "title": "Check-ins by habit",
+            "kind": "bar",
+            "x": "habit",
+            "groupBy": "value",
+            "agg": "count"
+          }
+        ]
+      }
+    ]
+  }
+}

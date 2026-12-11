@@ -1,0 +1,253 @@
+{
+  "prompt": "monthly budget. I get paid 3200, rent is 1100, show me how much I have left in each category",
+  "reply": "I built a budget with a quick calculator at the top (3200 income minus 1100 rent leaves 2100) and a list of your categories. Tap a category to add expenses and see a bar of how much of its budget is spent. I assumed you set one monthly amount per category and add the rent as a category too; tell me if you want it different.",
+  "brief": "Shape: calculator + planner. For someone planning a monthly budget. Records: budgets (category, monthly amount) and expenses (amount, note, date) that belong to a category by ref. Intents: see what is left after rent, set a budget per category, log spending against a category, see how much of each is used. Screens: home (calculator, totals, category list), add category, category detail (progress, add expense, expenses). Defaults: income 3200 and rent 1100 as typed. Out of scope: automatic monthly reset, showing the remaining amount as a number.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A \"left\" number per category (budget minus spent); it shows as a spent-versus-budget bar instead",
+    "Spending that resets automatically each month"
+  ],
+  "uses": {
+    "tabs": false,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Monthly Budget",
+    "icon": "💰",
+    "description": "Plan your month and see how much of each category is used.",
+    "minVersion": "0.5.1",
+    "look": {
+      "hue": 170,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "budgets",
+        "label": "Budget categories",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Monthly budget",
+            "format": "currency"
+          }
+        ]
+      },
+      {
+        "slot": "expenses",
+        "label": "Expenses",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "budget",
+            "kind": "ref",
+            "to": "budgets",
+            "label": "Category"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          },
+          {
+            "key": "at",
+            "kind": "datetime",
+            "label": "Date"
+          }
+        ]
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Monthly Budget",
+        "blocks": [
+          {
+            "type": "calculator",
+            "title": "After fixed costs",
+            "inputs": [
+              {
+                "key": "income",
+                "label": "Monthly pay",
+                "kind": "currency",
+                "default": 3200
+              },
+              {
+                "key": "rent",
+                "label": "Rent",
+                "kind": "currency",
+                "default": 1100
+              }
+            ],
+            "outputs": [
+              {
+                "key": "left",
+                "label": "Left after rent",
+                "expr": "income - rent",
+                "format": "currency",
+                "big": true
+              },
+              {
+                "label": "Rent share of pay",
+                "expr": "rent / income * 100",
+                "format": "percent",
+                "note": "How much of your pay goes to rent"
+              }
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "budgets",
+            "items": [
+              {
+                "label": "Categories",
+                "agg": "count"
+              },
+              {
+                "label": "Budgeted in total",
+                "agg": "sum",
+                "col": "amount"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "budgets",
+            "title": "Categories",
+            "cols": {
+              "title": "name",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "open": "category",
+            "edit": true
+          },
+          {
+            "type": "button",
+            "label": "Add category",
+            "to": "add_category",
+            "style": "primary"
+          }
+        ]
+      },
+      {
+        "id": "add_category",
+        "title": "New category",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "budgets",
+            "title": "Category budget",
+            "submit": "Save category",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Category",
+                "placeholder": "Groceries",
+                "suggest": true
+              },
+              {
+                "col": "amount",
+                "label": "Monthly budget",
+                "min": 0
+              }
+            ],
+            "then": "home"
+          }
+        ]
+      },
+      {
+        "id": "category",
+        "title": "Category",
+        "blocks": [
+          {
+            "type": "collection",
+            "slot": "budgets",
+            "scope": "row",
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "template": {
+              "type": "card",
+              "title": "$row.name",
+              "value": "$row.amount",
+              "children": [
+                {
+                  "type": "progress",
+                  "label": "Spent",
+                  "value": {
+                    "calc": "sum",
+                    "of": "expenses",
+                    "col": "amount",
+                    "label": "spent"
+                  },
+                  "goal": "amount"
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "slot": "expenses",
+            "scope": "row",
+            "title": "Add an expense",
+            "submit": "Add expense",
+            "fields": [
+              {
+                "col": "amount",
+                "label": "Amount",
+                "min": 0
+              },
+              {
+                "col": "note",
+                "label": "Note",
+                "optional": true,
+                "placeholder": "What was it?"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "expenses",
+            "scope": "row",
+            "title": "Expenses",
+            "cols": {
+              "title": "note",
+              "subtitle": "at",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "at",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

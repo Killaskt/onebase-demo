@@ -1,0 +1,213 @@
+{
+  "prompt": "my houseplants with a photo of each and when each one needs water next",
+  "reply": "Built Plant Care: home lists your plants with the soonest watering date first, and each card has a Watered button that stamps today. I assumed you set each plant's next watering date yourself and keep a room for it; say if you would like different details. Photos and a date that updates itself after watering are not possible yet.",
+  "brief": "Shape: collection + planner (houseplants to browse, ordered by when they need water). For someone with several plants. Records: plants with name, room, next watering date, last watered stamp, notes. Intents: see which plant needs water first, tap Watered, add a plant, edit or remove plants. Screens: home (stats, plants by next watering date, Add button), plants (searchable edit list), add form; tabs. Defaults: soonest date first, so overdue plants lead. Out of scope: photos, since there is no image column, and automatic next-water dates.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Photos of each plant (no image column or block exists)",
+    "Next watering date calculated automatically from the last watering plus an interval"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Plant Care",
+    "icon": "🪴",
+    "description": "Your houseplants and when each one needs water next.",
+    "minVersion": "0.5.0",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "plants",
+        "label": "Plants",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Plant"
+          },
+          {
+            "key": "location",
+            "kind": "choice",
+            "label": "Room",
+            "options": [
+              "Living room",
+              "Bedroom",
+              "Kitchen",
+              "Bathroom",
+              "Office",
+              "Balcony"
+            ]
+          },
+          {
+            "key": "next_water",
+            "kind": "date",
+            "label": "Water next"
+          },
+          {
+            "key": "last_watered",
+            "kind": "datetime",
+            "label": "Last watered"
+          },
+          {
+            "key": "notes",
+            "kind": "text",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Water",
+        "icon": "💧"
+      },
+      {
+        "screen": "plants",
+        "label": "Plants",
+        "icon": "🪴"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Plant Care",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "plants",
+            "items": [
+              {
+                "label": "Plants",
+                "agg": "count"
+              },
+              {
+                "label": "Days since watering",
+                "calc": "days_since",
+                "of": "plants",
+                "col": "last_watered"
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Add plant",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "sort": {
+              "col": "next_water",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "empty": "No plants yet",
+            "template": {
+              "type": "card",
+              "title": "$row.name",
+              "subtitle": "$row.location",
+              "value": "$row.next_water",
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Watered",
+                  "op": "stamp",
+                  "target": "row",
+                  "cols": [
+                    "last_watered"
+                  ],
+                  "style": "secondary"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "plants",
+        "title": "My plants",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "plants",
+            "cols": [
+              "name",
+              "location",
+              "notes"
+            ],
+            "placeholder": "Search plants"
+          },
+          {
+            "type": "filter",
+            "slot": "plants",
+            "col": "location"
+          },
+          {
+            "type": "list",
+            "slot": "plants",
+            "title": "All plants",
+            "cols": {
+              "title": "name",
+              "subtitle": "location",
+              "value": "next_water"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 200,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Add plant",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "plants",
+            "title": "New plant",
+            "submit": "Save plant",
+            "then": "home",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Plant",
+                "placeholder": "Monstera",
+                "suggest": true
+              },
+              {
+                "col": "location",
+                "label": "Room"
+              },
+              {
+                "col": "next_water",
+                "label": "Water next"
+              },
+              {
+                "col": "notes",
+                "label": "Notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

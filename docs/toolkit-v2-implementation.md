@@ -69,6 +69,12 @@ rerun, screenshots), shipped with `/onebase-release`. Notion updated after each 
 - Shaz liked comparing the current toolkit and instructions against the next. Decision on the design system: tokens in
   PR A, visual tuning and migrating the old blocks in one design pass (step 3d) after all pieces exist.
 
+- Scoring tool (Opus subagent, commit `27209fe`, merged into the dev branch as `73d8f60`): reviewed by the lead (pure
+  helpers, generic walking of node types, 20 unit tests; unit 1341 passing). It uses `CHROME_PATH` when set: this
+  container's Playwright expects a newer Chromium build than the one installed, so runs here use
+  `CHROME_PATH=/opt/pw-browsers/chromium`.
+- Baseline scored; sheet, report and the ten specs saved under `docs/toolkit-v2/`. Stopped for Shaz's step-2 approval.
+
 ## Deviations from the spec
 
 None yet.
@@ -78,7 +84,7 @@ None yet.
 | Run | Date | Model | Valid | Lint-clean | Distinct home layouts | Shared tab sets | Ideal match (avg 0-3) | Cost | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | legacy gallery (no model) | — | — | — | — | (pending) | (pending) | — | 0 | (pending) |
-| baseline | 2026-12-11 | Sonnet | 10/10 | 8/10 | about 1 (see below) | 9/10 have tabs; 5 use History | (to score from screenshots) | 54¢ | `scratchpad/eval-baseline/` (session scratchpad; copy kept with the outputs in `tests/eval/out/`, not committed) |
+| baseline | 2026-12-11 | Sonnet | 10/10 | 8/10 | 9 by the tool's signature, **1 by eye** (see below) | 9/10 have tabs; "history" in 5 | **0.9** | 54¢ | `docs/toolkit-v2/baseline-sheet.png`, `baseline-score.md`, `baseline-specs/` |
 
 ### Baseline, 2026-12-11 (Sonnet, today's toolkit and instructions)
 
@@ -88,6 +94,15 @@ None yet.
 - **Sameness, confirmed:** 9 of 10 home screens are the same structure: stats, one main button, a list or a collection
   of cards. The tenth (budget) is a calculator plus stats plus a list. 9 of 10 have bottom tabs, and Today/History/Progress
   (or Weight/History/Goal) recurs.
+- **Screenshots** (`docs/toolkit-v2/baseline-sheet.png`): every app is the same picture: colour band with the title,
+  one big pill button, pairs of stat boxes, a list, bottom tabs. The tool's exact signature counts 9 layouts because it
+  is order-sensitive ("stats,button,list" differs from "stats,list,button"); by eye it is one. **For the after run,
+  judge distinctness from the sheet, and treat the signature count as an upper bound.** A future improvement:
+  a signature over the set of container and element types (order-free).
+- **Ideal match** (lead, 0 = misses the point, 1 = a generic tracker of the right data, 2 = the key idea is there,
+  3 = matches the ideal): my-day 1, habit-squares 0, meal-week 0, job-hunt 1, budget-left 1, plants-photos 1,
+  weight-goal 1, coffee-sleep 2 (it compares nights with and without late coffee, which is the key idea), timetable 1,
+  routines 1. **Average 0.9.**
 - **The model's own gaps match the spec draft almost one to one:**
 
 | Prompt | Home screen (structure) | Gaps the model reported | Piece in `toolkit-v2-spec.md` that answers it |

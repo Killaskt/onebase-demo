@@ -1,0 +1,303 @@
+{
+  "prompt": "my class timetable for the week and what homework is due",
+  "reply": "Built School Week: home shows homework still to do, soonest due first with a tick box, then your timetable grouped by weekday. I assumed one weekly timetable that repeats, start times typed as text like 09:00, and homework tied to a class by its subject name. Tell me if you need anything different.",
+  "brief": "Shape: planner + collection (a weekly timetable plus homework with due dates). For a student. Records: classes (subject, weekday, start time, room) and homework (subject, title, due date, done). They are linked by the subject name, not a ref. Intents: see the week's classes by day, see what homework is still due and tick it off, add classes and homework. Screens: home (to-do count, due-soonest homework, timetable by day), classes, homework; tabs. Defaults: homework sorted by due date, done items hidden from home, weekday as a choice. Out of scope: reminders, class times as real clock times, term dates.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Reminders or notifications before homework is due",
+    "A real clock-time field for classes (start times are plain text)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "School Week",
+    "icon": "🎒",
+    "look": {
+      "hue": 290,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "description": "Your weekly class timetable and the homework still due.",
+    "minVersion": "0.5.0",
+    "needs": [
+      {
+        "slot": "classes",
+        "label": "Classes",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "weekday",
+            "kind": "choice",
+            "label": "Day",
+            "options": [
+              "Mon",
+              "Tue",
+              "Wed",
+              "Thu",
+              "Fri",
+              "Sat",
+              "Sun"
+            ]
+          },
+          {
+            "key": "starts",
+            "kind": "text",
+            "label": "Starts"
+          },
+          {
+            "key": "room",
+            "kind": "text",
+            "label": "Room"
+          }
+        ]
+      },
+      {
+        "slot": "homework",
+        "label": "Homework",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "title",
+            "kind": "text",
+            "label": "Task"
+          },
+          {
+            "key": "due",
+            "kind": "date",
+            "label": "Due"
+          },
+          {
+            "key": "done",
+            "kind": "boolean",
+            "label": "Done"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Week",
+        "icon": "🎒"
+      },
+      {
+        "screen": "add_class",
+        "label": "Classes",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "add_homework",
+        "label": "Homework",
+        "icon": "📚"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "School Week",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "homework",
+            "title": "Homework",
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "items": [
+              {
+                "label": "Still to do",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Add homework",
+            "to": "add_homework",
+            "style": "primary"
+          },
+          {
+            "type": "collection",
+            "slot": "homework",
+            "title": "Due soon",
+            "sort": {
+              "col": "due",
+              "dir": "asc"
+            },
+            "where": [
+              {
+                "col": "done",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "limit": 10,
+            "empty": "Nothing due. Enjoy!",
+            "template": {
+              "type": "line",
+              "title": "$row.title",
+              "subtitle": "$row.subject",
+              "value": "$row.due",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "done"
+                }
+              ]
+            }
+          },
+          {
+            "type": "collection",
+            "slot": "classes",
+            "title": "Timetable",
+            "sort": {
+              "col": "weekday",
+              "dir": "asc"
+            },
+            "groupBy": "weekday",
+            "empty": "No classes yet",
+            "template": {
+              "type": "line",
+              "title": "$row.subject",
+              "subtitle": "$row.room",
+              "value": "$row.starts"
+            }
+          }
+        ]
+      },
+      {
+        "id": "add_class",
+        "title": "Classes",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "classes",
+            "title": "Add a class",
+            "submit": "Add class",
+            "fields": [
+              {
+                "col": "subject",
+                "label": "Subject",
+                "placeholder": "Maths",
+                "suggest": true
+              },
+              {
+                "col": "weekday",
+                "label": "Day"
+              },
+              {
+                "col": "starts",
+                "label": "Starts",
+                "placeholder": "09:00"
+              },
+              {
+                "col": "room",
+                "label": "Room",
+                "placeholder": "B12",
+                "optional": true
+              }
+            ]
+          },
+          {
+            "type": "filter",
+            "slot": "classes",
+            "col": "weekday"
+          },
+          {
+            "type": "list",
+            "slot": "classes",
+            "title": "All classes",
+            "cols": {
+              "title": "subject",
+              "subtitle": "starts",
+              "value": "weekday"
+            },
+            "sort": {
+              "col": "weekday",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "add_homework",
+        "title": "Homework",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "homework",
+            "title": "Add homework",
+            "submit": "Add homework",
+            "fields": [
+              {
+                "col": "subject",
+                "label": "Subject",
+                "placeholder": "Maths",
+                "suggest": true
+              },
+              {
+                "col": "title",
+                "label": "Task",
+                "placeholder": "Exercise 4"
+              },
+              {
+                "col": "due",
+                "label": "Due"
+              }
+            ]
+          },
+          {
+            "type": "filter",
+            "slot": "homework",
+            "col": "due",
+            "periods": [
+              "all",
+              "week",
+              "month"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "homework",
+            "title": "All homework",
+            "cols": {
+              "title": "title",
+              "subtitle": "subject",
+              "value": "due"
+            },
+            "sort": {
+              "col": "due",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "edit": true,
+            "rule": true
+          }
+        ]
+      }
+    ]
+  }
+}

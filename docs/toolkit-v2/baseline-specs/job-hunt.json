@@ -1,0 +1,237 @@
+{
+  "prompt": "track my job applications: applied, interview, offer, rejected. remind me to follow up after a week",
+  "reply": "Built Job Hunt: home lists applications still waiting to hear back, oldest first, with how long each has waited and a \"Followed up\" button. You add applications in a short form, and an All tab lets you search, filter by stage and edit them. I assumed one row per application with a stage you change by editing it. Real reminders are not possible yet, so the waiting time stands in for them. Tell me what to change.",
+  "brief": "Shape: queue + log (things to work through, with stages). For a job seeker. Records: applications (company, role, status choice Applied/Interview/Offer/Rejected, applied date, followed-up time, notes). Intents: add an application, see who needs a follow-up, mark followed up, find or edit an application. Screens: home, add, all with tabs. Defaults: status Applied, date today. Out of scope: push reminders, automatic 7-day due dates.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A real reminder or notification after a week (the app cannot send notifications or compute a due date)",
+    "Showing only applications older than 7 days (no relative date filter)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Job Hunt",
+    "icon": "💼",
+    "look": {
+      "hue": 280,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "description": "Track job applications by stage and see who needs a follow-up.",
+    "minVersion": "0.5.0",
+    "needs": [
+      {
+        "slot": "applications",
+        "label": "Applications",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "company",
+            "kind": "text",
+            "label": "Company"
+          },
+          {
+            "key": "role",
+            "kind": "text",
+            "label": "Role"
+          },
+          {
+            "key": "status",
+            "kind": "choice",
+            "label": "Stage",
+            "options": [
+              "Applied",
+              "Interview",
+              "Offer",
+              "Rejected"
+            ],
+            "default": "Applied"
+          },
+          {
+            "key": "applied_at",
+            "kind": "date",
+            "label": "Applied on"
+          },
+          {
+            "key": "followed_up_at",
+            "kind": "datetime",
+            "label": "Followed up"
+          },
+          {
+            "key": "notes",
+            "kind": "text",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Waiting",
+        "icon": "⏳"
+      },
+      {
+        "screen": "all",
+        "label": "All",
+        "icon": "📋"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Job Hunt",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "applications",
+            "items": [
+              {
+                "label": "Applications",
+                "agg": "count"
+              },
+              {
+                "label": "Days since last applied",
+                "calc": "days_since",
+                "of": "applications",
+                "col": "applied_at"
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Add application",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "collection",
+            "slot": "applications",
+            "title": "Waiting to hear back",
+            "sort": {
+              "col": "applied_at",
+              "dir": "asc"
+            },
+            "where": [
+              {
+                "col": "status",
+                "op": "eq",
+                "value": "Applied"
+              }
+            ],
+            "limit": 20,
+            "empty": "Nothing waiting. Add an application.",
+            "template": {
+              "type": "card",
+              "title": "$row.company",
+              "subtitle": "$row.role",
+              "value": {
+                "calc": "elapsed",
+                "from": "applied_at",
+                "label": "waiting"
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Followed up",
+                  "op": "stamp",
+                  "target": "row",
+                  "cols": [
+                    "followed_up_at"
+                  ],
+                  "style": "secondary",
+                  "when": {
+                    "col": "followed_up_at",
+                    "op": "empty"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "New application",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "applications",
+            "title": "Add application",
+            "submit": "Save",
+            "then": "home",
+            "fields": [
+              {
+                "col": "company",
+                "label": "Company",
+                "placeholder": "Company name",
+                "suggest": true
+              },
+              {
+                "col": "role",
+                "label": "Role",
+                "placeholder": "Job title"
+              },
+              {
+                "col": "status",
+                "label": "Stage"
+              },
+              {
+                "col": "applied_at",
+                "label": "Applied on"
+              },
+              {
+                "col": "notes",
+                "label": "Notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "All applications",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "applications",
+            "cols": [
+              "company",
+              "role"
+            ],
+            "placeholder": "Search company or role"
+          },
+          {
+            "type": "filter",
+            "slot": "applications",
+            "col": "status"
+          },
+          {
+            "type": "list",
+            "slot": "applications",
+            "title": "Applications",
+            "cols": {
+              "title": "company",
+              "subtitle": "role",
+              "value": "status"
+            },
+            "sort": {
+              "col": "applied_at",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

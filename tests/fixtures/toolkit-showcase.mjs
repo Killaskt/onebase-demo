@@ -1,0 +1,150 @@
+// Toolkit v2 PR A (0.14.0): three hand-written showcase specs that use the new pieces, with the tables and rows they read.
+// They are test fixtures (installed by tests/e2e/toolkit-a.spec.mjs and tests/e2e/toolkit-shots.mjs), never part of the
+// gallery. Each is { id, spec, tables: [{ name, columns, rows }] } where `rows` are arrays in `columns` order. Dates are
+// relative to `today`, so the trends and rings always have a this week / this month and a last one to compare.
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const ago = (today, n) => ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - n));
+
+const col = (key, kind, extra = {}) => ({ key, kind, ...extra });
+
+// (a) "My day": a dashboard. No header, a grid of number tiles with trends, rings over three tables, a sideways scroller.
+function myDay(today) {
+  const spec = {
+    name: 'My day', icon: '🌤️', minVersion: '0.14.0',
+    needs: [
+      { slot: 'sleep', access: 'read', columns: [col('day', 'date'), col('hours', 'number')] },
+      { slot: 'spend', access: 'read', columns: [col('day', 'date'), col('amount', 'number', { format: 'currency' }), col('note', 'text')] },
+      { slot: 'moves', access: 'read', columns: [col('day', 'date'), col('minutes', 'number'), col('what', 'text')] },
+    ],
+    screens: [{
+      id: 'home', title: 'My day', header: 'none',
+      blocks: [
+        { type: 'stack', gap: 'xs', children: [
+          { type: 'text', text: 'My day', role: 'display' },
+          { type: 'text', text: '$now', role: 'caption' },
+        ] },
+        { type: 'grid', columns: 2, children: [
+          { type: 'number', surface: 'card', label: 'Sleep, this week', unit: 'h', value: { agg: 'avg', of: 'sleep', col: 'hours', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'avg', of: 'sleep', col: 'hours', period: 'week' } },
+          { type: 'number', surface: 'card', label: 'Spent, this month', better: 'down', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
+          { type: 'number', surface: 'card', label: 'Active minutes', unit: 'min', value: { agg: 'sum', of: 'moves', col: 'minutes', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'sum', of: 'moves', col: 'minutes', period: 'week' } },
+          { type: 'number', surface: 'card', label: 'Workouts', value: { agg: 'count', of: 'moves', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'count', of: 'moves', period: 'week' } },
+        ] },
+        { type: 'section', title: 'Goals', subtitle: 'How far along you are', children: [
+          { type: 'grid', columns: 3, children: [
+            { type: 'ring', label: 'Sleep', unit: 'h', size: 'md', value: { agg: 'latest', of: 'sleep', col: 'hours' }, goal: 8 },
+            { type: 'ring', label: 'Spend', size: 'md', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, goal: 400 },
+            { type: 'ring', label: 'Move', unit: 'min', size: 'md', value: { agg: 'sum', of: 'moves', col: 'minutes', range: { col: 'day', period: 'week' } }, goal: 150 },
+          ] },
+        ] },
+        { type: 'section', title: 'Latest spending', collapsible: true, children: [
+          { type: 'collection', slot: 'spend', layout: 'scroller', limit: 8, sort: { col: 'day', dir: 'desc' }, template: { type: 'stack', surface: 'card', gap: 'xs', children: [
+            { type: 'text', text: '$row.note', role: 'caption' },
+            { type: 'number', value: '$row.amount', size: 'md' },
+          ] } },
+        ] },
+      ],
+    }],
+  };
+  const sleep = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((i) => [ago(today, i), [7.5, 6.5, 8.2, 7, 6.8, 7.4, 8, 6.2, 6.9, 7.1, 6.4, 7.7, 6.6, 7.2][i]]);
+  const spend = [[0, 18.5, 'Lunch'], [1, 42, 'Groceries'], [3, 12.75, 'Coffee beans'], [5, 60, 'Gym'], [8, 25, 'Books'], [11, 33.4, 'Train'], [20, 90, 'Shoes'], [32, 120, 'Rent share']].map(([n, a, t]) => [ago(today, n), a, t]);
+  const moves = [[0, 40, 'Run'], [2, 30, 'Yoga'], [4, 55, 'Cycle'], [8, 45, 'Swim'], [10, 35, 'Run']].map(([n, m, w]) => [ago(today, n), m, w]);
+  return { id: 'tk-myday', spec, tables: [
+    { name: 'tk_sleep', columns: spec.needs[0].columns, rows: sleep },
+    { name: 'tk_spend', columns: spec.needs[1].columns, rows: spend },
+    { name: 'tk_moves', columns: spec.needs[2].columns, rows: moves },
+  ], bindings: { sleep: 'tk_sleep', spend: 'tk_spend', moves: 'tk_moves' } };
+}
+
+// (b) "Journal": long entries with tags. A tag filter and a search in a stack, a list with a one-line preview, a form with
+// a chip input and a textarea, and a reading screen that shows entries in full.
+function journal(today) {
+  const spec = {
+    name: 'Journal', icon: '📓', minVersion: '0.14.0',
+    needs: [
+      { slot: 'entries', access: 'write', columns: [col('day', 'date'), col('title', 'text'), col('body', 'longtext'), col('tags', 'tags')] },
+    ],
+    tabs: [{ screen: 'home', label: 'Entries', icon: '📓' }, { screen: 'read', label: 'Read', icon: '📖' }],
+    screens: [
+      { id: 'home', title: 'Journal', header: 'compact', blocks: [
+        { type: 'stack', gap: 'sm', children: [
+          { type: 'search', slot: 'entries', cols: ['title', 'body', 'tags'], placeholder: 'Search entries' },
+          { type: 'filter', slot: 'entries', col: 'tags' },
+        ] },
+        { type: 'list', slot: 'entries', title: 'Entries', cols: { title: 'title', subtitle: 'body', value: 'day' }, sort: { col: 'day', dir: 'desc' }, edit: true },
+        { type: 'button', label: 'New entry', to: 'write', style: 'primary' },
+      ] },
+      { id: 'write', title: 'New entry', blocks: [
+        { type: 'form', slot: 'entries', submit: 'Save entry', then: 'home', fields: [{ col: 'day' }, { col: 'title' }, { col: 'body', label: 'Entry' }, { col: 'tags', optional: true }] },
+      ] },
+      { id: 'read', title: 'Read', header: 'compact', blocks: [
+        { type: 'collection', slot: 'entries', sort: { col: 'day', dir: 'desc' }, limit: 10, template: { type: 'stack', surface: 'card', gap: 'sm', children: [
+          { type: 'row', children: [
+            { type: 'text', text: '$row.title', role: 'title', width: 3 },
+            { type: 'text', text: '$row.day', role: 'caption', width: 'fit', tone: 'muted' },
+          ] },
+          { type: 'text', text: '$row.body' },
+          { type: 'badge', value: '$row.tags', tone: 'accent' },
+        ] } },
+      ] },
+    ],
+  };
+  const rows = [
+    [0, 'A slow morning', 'Woke before the alarm and made coffee.\nNo phone until nine.\n\nWalked to the market and bought far too many plums.', ['home', 'slow']],
+    [1, 'Project check-in', 'Shipped the first version of the plan. Still unsure about the second half of the year.\n\nNeed to talk to Sam about scope.', ['work']],
+    [2, 'Long run', 'Ten kilometres along the river. Legs heavy at first, then it clicked around the fifth.', ['health', 'run']],
+    [4, 'Dinner with family', 'Mum made the soup again. We talked about the trip in spring.', ['home', 'family']],
+    [6, 'Reading notes', 'Finished the chapter on habits: small changes, tracked daily, beat big plans.', ['work', 'slow']],
+    [9, 'Rest day', 'Did nothing on purpose.', ['health']],
+  ].map(([n, t, b, tags]) => [ago(today, n), t, b, JSON.stringify(tags)]);
+  return { id: 'tk-journal', spec, tables: [{ name: 'tk_entries', columns: spec.needs[0].columns, rows }], bindings: { entries: 'tk_entries' } };
+}
+
+// (c) "Budget": a hero header with the month's total and its trend, a row of rings by bucket (one is over its goal),
+// sections (one collapsible) and a grid of tiles.
+function budget(today) {
+  const month = (n) => ({ agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' }, where: [{ col: 'bucket', op: 'eq', value: n }] });
+  const spec = {
+    name: 'Budget', icon: '💰', minVersion: '0.14.0',
+    needs: [
+      { slot: 'spend', access: 'write', columns: [col('day', 'date'), col('amount', 'number', { format: 'currency' }), col('note', 'text'), col('bucket', 'choice', { options: ['Needs', 'Wants', 'Savings'] })] },
+    ],
+    screens: [{
+      id: 'home', title: 'Budget', header: 'hero',
+      hero: { type: 'number', size: 'xl', better: 'down', label: 'Spent this month', format: 'currency', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
+      blocks: [
+        { type: 'section', title: 'Buckets', subtitle: 'This month against the plan', children: [
+          { type: 'row', gap: 'sm', children: [
+            { type: 'ring', label: 'Needs', size: 'md', value: month('Needs'), goal: 1200 },
+            { type: 'ring', label: 'Wants', size: 'md', value: month('Wants'), goal: 300 },
+            { type: 'ring', label: 'Savings', size: 'md', value: month('Savings'), goal: 500 },
+          ] },
+        ] },
+        { type: 'section', title: 'Numbers', children: [
+          { type: 'grid', columns: 2, children: [
+            { type: 'number', surface: 'sunk', label: 'Biggest spend', value: { agg: 'max', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } } },
+            { type: 'number', surface: 'sunk', label: 'Average spend', value: { agg: 'avg', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } } },
+          ] },
+          { type: 'divider' },
+          { type: 'text', text: 'Rings turn amber when a bucket goes over its plan.', role: 'caption' },
+        ] },
+        { type: 'section', title: 'Recent spending', collapsible: true, action: { type: 'button', label: 'Add', to: 'add', style: 'primary' }, children: [
+          { type: 'list', slot: 'spend', cols: { title: 'note', subtitle: 'bucket', value: 'amount' }, sort: { col: 'day', dir: 'desc' }, limit: 6 },
+        ] },
+      ],
+    }, {
+      id: 'add', title: 'Add spending', blocks: [
+        { type: 'form', slot: 'spend', submit: 'Save', then: 'home', fields: [{ col: 'day' }, { col: 'amount' }, { col: 'note' }, { col: 'bucket' }] },
+      ] }],
+  };
+  const spend = [
+    [0, 64.2, 'Groceries', 'Needs'], [1, 1100, 'Rent', 'Needs'], [2, 35, 'Phone', 'Needs'], [3, 140, 'Concert', 'Wants'],
+    [5, 90, 'New shoes', 'Wants'], [6, 24.5, 'Takeaway', 'Wants'], [7, 400, 'Savings pot', 'Savings'], [9, 52, 'Transport', 'Needs'],
+  ].map(([n, a, t, b]) => [ago(today, n), a, t, b]);
+  // Last month's rows too, so the hero trend has something to compare with.
+  const prev = new Date(today.getFullYear(), today.getMonth() - 1, 12);
+  spend.push([ymd(prev), 900, 'Rent', 'Needs'], [ymd(prev), 120, 'Dinner out', 'Wants'], [ymd(prev), 300, 'Savings pot', 'Savings']);
+  return { id: 'tk-budget', spec, tables: [{ name: 'tk_budget', columns: spec.needs[0].columns, rows: spend }], bindings: { spend: 'tk_budget' } };
+}
+
+export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today)];

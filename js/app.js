@@ -9,9 +9,10 @@ import { saveDraft, listDrafts, getDraft, deleteDraft, markInstalled, relTime } 
 import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
-import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, screensOf, blockAt, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
+import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, screensOf, blockAt, screenNodes, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
 import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
+import { tagAdd, tagRemove, tagKey, tagInput, commitPendingTags } from './tag-input.js';
 import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
@@ -694,23 +695,29 @@ function ifaceScreen() {
   const onFlow = live && live.screen === top.id;
   const liveTag = onFlow ? `<span class="flow-live" title="In progress"><span class="live-dot" aria-hidden="true"></span><span class="mono">${esc(fmtMinutes(live.minutes))}</span></span>` : '';
   // App look (S2): layout B. The root screen's header takes the app colour and the screen's first primary button.
+  // 0.14.0: screen.header picks the root header: band (today's, the default), compact (a plain title row), hero (the band
+  // with the screen's hero node in it) or none (a dashboard). Screens opened over another keep their back-arrow header.
   const look = normalizeLook(effectiveLook(iface));
+  const hk = stack.length === 1 && ['compact', 'hero', 'none'].includes(screen.header) ? screen.header : 'band';
   let lift = '';
   let skip = null;
-  if (look && stack.length === 1) {
+  if (look && stack.length === 1 && (hk === 'band' || hk === 'hero')) {
     // The screen's one primary button, wherever it is. With two or more, none is lifted (no guessing which is main).
     const found = (screen.blocks || []).map((b, i) => [i, liftedAction(b)]).filter(([, h]) => h);
     if (found.length === 1) { lift = found[0][1]; skip = new Set([`${screen.id}.${found[0][0]}`]); }
   }
-  const head = stack.length > 1
-    ? `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`
-    : `<div class="iface-head${look ? ' look-head' : ''}"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}${lift}</div>`;
   const tabs = ifaceTabs(iface, top, stack);
   const bar = activeBar(iface, top);
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true, skip });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true, skip, closed: new Set(v.tkClosed || []) });
+  let head;
+  if (stack.length > 1) head = `<div class="screen-head"><button class="nav-back" data-act="go" data-to="back" aria-label="Back">${ICON.back}</button><span class="screen-title">${esc(screen.title)}</span>${liveTag}</div>`;
+  else if (hk === 'none') head = '<div class="tk-head-gap" aria-hidden="true"></div>';
+  else if (hk === 'compact') head = `<div class="iface-head tk-head-compact"><h1 class="tk-head-title">${esc(screen.title)}</h1>${liveTag}</div>`;
+  else if (hk === 'hero') head = `<div class="iface-head tk-hero-head${look ? ' look-head' : ''}"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}${parts.hero ? `<div class="tk-hero">${parts.hero}</div>` : ''}${lift}</div>`;
+  else head = `<div class="iface-head${look ? ' look-head' : ''}"><p class="cap date-cap">${esc(dateCap())}</p><h1 class="large-title">${esc(screen.title)}</h1>${liveTag}${lift}</div>`;
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
   const body = look ? `<div class="look-body">${parts.main}</div>` : parts.main;
-  const html = `${saveBanner()}<main class="scroll iface-scroll ${look ? lookClasses(look) : ''} ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${body}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
+  const html = `${saveBanner()}<main class="scroll iface-scroll ${look ? lookClasses(look) : ''} ${hk !== 'band' && stack.length === 1 ? `tk-head-${hk}` : ''} ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${body}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
   return html;
 }
 
@@ -2023,7 +2030,7 @@ function render() {
   skipLogKeep = false;
   if (logForm) {
     logKeep = { ref: logForm.dataset.form, vals: {} };
-    logForm.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue || i.dataset.touched) logKeep.vals[i.name] = i.value; });
+    logForm.querySelectorAll('input[name]:not([data-tags-value])').forEach((i) => { if (i.value !== i.defaultValue || i.dataset.touched) logKeep.vals[i.name] = i.value; });
   }
   const lookSheetEl = state.sheet && state.sheet.kind === 'look' ? $app.querySelector('.look-scroll') : null;
   const lookTop = lookSheetEl ? lookSheetEl.scrollTop : 0;
@@ -2860,6 +2867,9 @@ const actions = {
     input.value = String(Math.round(v * 1000) / 1000);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   },
+  // Tags chip input (0.14.0): a suggestion adds a tag, a chip's x removes it. Edits the control in place.
+  'tag-add'(el) { tagAdd(el); },
+  'tag-remove'(el) { tagRemove(el); },
   // Choice, rating: pick one button of a radio group (the hidden input holds the value). No re-render, so focus stays.
   'radio-pick'(el) {
     const group = el.closest('[data-radios]');
@@ -3819,9 +3829,10 @@ function refreshSearched(ref) {
   const screen = screenById(iface.spec, top.id);
   if (!screen) return;
   const only = new Set();
-  (screen.blocks || []).forEach((b, i) => { if (b && b.slot === sb.slot && ['list', 'collection', 'stats', 'chart'].includes(b.type)) only.add(`${screen.id}.${i}`); });
+  // Wherever they sit on the screen: at top level or inside containers (0.14.0).
+  for (const { ref: bref, node: b } of screenNodes(iface.spec, screen.id)) if (b && b.slot === sb.slot && ['list', 'collection', 'stats', 'chart'].includes(b.type)) only.add(bref);
   if (!only.size) return;
-  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), only, tag: true });
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), only, tag: true, closed: new Set(v.tkClosed || []) });
   for (const [bref, html] of Object.entries(parts.blocks)) {
     const el = $app.querySelector(`[data-bref="${CSS.escape(bref)}"]`);
     if (el) el.outerHTML = html;
@@ -4238,6 +4249,13 @@ $app.addEventListener('click', (e) => {
 $app.addEventListener('toggle', (e) => {
   const d = e.target;
   if (d.matches && d.matches('details[data-fbinfo]') && state.sheet && state.sheet.kind === 'feedback') { state.sheet.info = d.open; return; }
+  // A collapsible section (0.14.0) stays as the person left it when the screen is drawn again.
+  if (d.matches && d.matches('details[data-tk]') && state.view && state.view.type === 'iface') {
+    const set = new Set(state.view.tkClosed || []);
+    if (d.open) set.delete(d.dataset.tk); else set.add(d.dataset.tk);
+    state.view.tkClosed = [...set];
+    return;
+  }
   if (!d.matches || !d.matches('details[data-plan]')) return;
   if (d.open) state.plans.add(d.dataset.plan); else state.plans.delete(d.dataset.plan);
 }, true);
@@ -4245,6 +4263,7 @@ $app.addEventListener('toggle', (e) => {
 $app.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
+  commitPendingTags(form); // a tag typed but not yet committed counts
   const kind = form.dataset.form;
   if (kind === 'key') { actions['key-save'](); return; }
   if (kind === 'own-key') { saveOwnKey(form); return; }
@@ -4306,6 +4325,7 @@ $app.addEventListener('change', (e) => {
 $app.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset && el.dataset.search) { onSearchInput(el); return; }
+  if (el.dataset && el.dataset.tagsInput !== undefined) { tagInput(el); return; }
   if (el.dataset && el.dataset.input === 'tv-search') { tableSearch(el); return; }
   if (el.dataset && el.dataset.calc && el.dataset.key) { onCalcInput(el); return; }
   if (el.dataset && el.dataset.input === 'look-hue' && state.sheet && state.sheet.kind === 'look') {
@@ -4367,6 +4387,7 @@ $app.addEventListener('keydown', (e) => {
     }
   }
   if (e.key === 'Enter' && el.dataset && el.dataset.search) { e.preventDefault(); el.blur(); return; } // "search" on a phone keyboard closes it
+  if (el.dataset && el.dataset.tagsInput !== undefined && tagKey(el, e)) return; // chip input: a comma or Enter adds a tag
   // Radio groups (choice, rating): arrow keys move the choice, like native radios.
   if (el.matches && el.matches('[role="radio"][data-act="radio-pick"]') && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
     const items = [...el.closest('[data-radios]').querySelectorAll('[role="radio"]')];
@@ -4441,6 +4462,7 @@ function watchKeyboard() {
   let n = 0;
   kbPoll = setInterval(() => { syncKeyboard(); if (++n >= 15) clearInterval(kbPoll); }, 100);
 }
+// (No commit on blur: the chips would move the Save button between press and release. A tag left typed is added on submit.)
 $app.addEventListener('focusout', watchKeyboard);
 $app.addEventListener('focusin', watchKeyboard);
 

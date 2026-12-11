@@ -217,3 +217,31 @@ How:
 - Record everything in docs/toolkit-v2-implementation.md (log entry, pieces marked built, any deviation from the spec
   with the reason) so Fable can review. Update PROJECT.md Status and Notion (/onebase-handoff, story S3).
 ```
+
+## PR A stage 2 log (drawing the new pieces)
+- Built: `js/render-toolkit.js` (all containers and elements), nested addressing (`blockAt`, `screenNodes`), tags chip input
+  (`js/tag-input.js`), long text textarea and one-line list clamp, My Base and import tags, header variants, tokens in `styles.css`.
+- Tests: `tests/unit/render-toolkit.test.mjs`, `tests/unit/toolkit-nested.test.mjs`, `tests/e2e/toolkit-a.spec.mjs`
+  (showcases in `tests/fixtures/toolkit-showcase.mjs`). Screenshots: `node tests/_shots/shots.mjs <port> <dir>` (not in the test run).
+- Deviations: trend tone is by direction only (up good, down bad); a tag typed but not committed is added on submit, not on blur
+  (blur commit moved the Save button between press and release); `header: none` affects root screens only (pushed screens keep
+  the back arrow); hero without a look uses a sunk band; the e2e 44px check covers the new pieces, not the existing form chrome
+  (date/title inputs and Save are 30-40px today).
+
+## PR A stage 3 log (better, lint, docs)
+- Built: `number.better` (`"up"` default, `"down"`): validator (`js/toolkit.js`), `trendView(raw, better)` in `js/render-toolkit.js`
+  (with `down`, a fall is good and a rise is bad; flat stays muted). The My day "Spent" tile and the Budget hero use `better: "down"`.
+  This replaces the stage 2 deviation "trend tone is by direction only".
+- Lint (`js/lint.js`, `lintToolkit`): grid with one child; row with more than 3 children that show text (text, number, badge,
+  ring); ring without goal; more than one number or ring in a hero; header `none` on the home screen with no text of role
+  display or title; section with no children. Each message says the fix. "More than one hero node" is read as: the one `hero`
+  node holds more than one number or ring (the spec allows one `hero` per screen).
+- `addMinVersion(spec)` (pure, `js/lint.js`): sets `minVersion` "0.14.0" when `FEATURES_0_14` are used and it is missing or lower;
+  returns the same object when nothing changes. The validator does not call it; PR D will, before validating.
+- Not in lint yet (their pieces are not built): heatmap, matrix, board, first-node section, duplicate-structure hint.
+- Tests: new `tests/unit/lint-toolkit.test.mjs` (13), plus `better` cases in `render-toolkit.test.mjs` and `toolkit-spec.test.mjs`.
+  Unit total 1657 (stage 2: 1642), all green.
+- Fix found in the screenshots: `.tk-hero .tk-trend { color: inherit }` hid the trend tone in a plain hero band (the Budget
+  hero's rising spend showed black). It now applies only to a coloured look band (`.tk-hero-head.look-head`).
+- E2E: 190 passed, 8 skipped, 2 failed (the known local-only floating-nav ~344 and ~376). Screenshots re-taken; My day "Spent"
+  (falling) is green, the Budget hero (rising) is red.

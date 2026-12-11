@@ -182,7 +182,7 @@ const TYPE_KEYS = {
   section: ['children', 'title', 'subtitle', 'action', 'collapsible', 'empty'],
   scroller: ['children', 'empty'],
   text: ['text', 'role'],
-  number: ['value', 'label', 'unit', 'format', 'size', 'trend'],
+  number: ['value', 'label', 'unit', 'format', 'size', 'trend', 'better'],
   badge: ['text', 'value'],
   icon: ['emoji', 'size'],
   ring: ['value', 'goal', 'label', 'unit', 'size'],
@@ -277,6 +277,7 @@ export function checkToolkitNode(n, at, env, tk) {
     optText(errs, at, 'unit', n.unit, UNIT_MAX);
     oneOf(errs, at, 'format', n.format, NUMBER_FORMATS);
     oneOf(errs, at, 'size', n.size, NUMBER_SIZES);
+    oneOf(errs, at, 'better', n.better, ['up', 'down']);
     return errs;
   }
   if (t === 'badge') {

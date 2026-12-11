@@ -57,6 +57,9 @@ describe('pure maths', () => {
     assert.deepEqual(trendView(12.4), { dir: 'up', tone: 'good', arrow: '▲', text: '+12%' });
     assert.deepEqual(trendView(-5), { dir: 'down', tone: 'bad', arrow: '▼', text: '-5%' });
     assert.deepEqual(trendView(0.2), { dir: 'flat', tone: 'muted', arrow: '▬', text: '0%' });
+    assert.deepEqual(trendView(12.4, 'down'), { dir: 'up', tone: 'bad', arrow: '▲', text: '+12%' });
+    assert.deepEqual(trendView(-5, 'down'), { dir: 'down', tone: 'good', arrow: '▼', text: '-5%' });
+    assert.equal(trendView(0, 'down').tone, 'muted');
     assert.equal(trendView(null), null);
     assert.equal(trendView(''), null);
     assert.equal(trendView('x'), null);
@@ -138,6 +141,12 @@ describe('elements', () => {
     assert.match(html([{ type: 'number', value: 0.5, format: 'percent' }]), /<span class="tk-number-value">0\.5%<\/span>/);
     assert.match(html([{ type: 'number', value: 3720, format: 'duration' }]), /<span class="tk-number-value">1:02:00<\/span>/);
     assert.match(html([{ type: 'number', value: { agg: 'max', of: 'spend', col: 'amount', where: [{ col: 'amount', op: 'gt', value: 999 }] } }]), /<span class="tk-number-value">—<\/span>/); // nothing to show
+  });
+  test('number: better "down" flips the trend tone', () => {
+    const t = (better) => html([{ type: 'number', value: 1, better, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } }]);
+    assert.match(t('down'), /tk-trend-bad" aria-label="Up \+138%"/);
+    assert.match(t('up'), /tk-trend-good" aria-label="Up \+138%"/);
+    assert.match(t(undefined), /tk-trend-good"/);
   });
   test('number: trend arrow and tone from the change', () => {
     const t = (extra) => html([{ type: 'number', value: 1, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', ...extra } }]);

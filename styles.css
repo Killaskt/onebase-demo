@@ -1342,7 +1342,8 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .tk-hero-head { gap: var(--sp-xs); --tk-label: var(--look-head-sub, var(--ink-2)); }
 .tk-hero-head:not(.look-head) { margin: calc(-1 * var(--sp-xs)) -28px var(--sp-md) calc(-1 * var(--tk-edge)); padding: calc(env(safe-area-inset-top, 0px) + var(--sp-lg)) 28px var(--sp-xl) var(--tk-edge); background: var(--sunk); border-radius: 0 0 var(--r-xl) var(--r-xl); }
 .tk-hero { margin-top: var(--sp-md); align-self: stretch; }
-.tk-hero .tk-trend, .tk-hero .tk-number-unit { color: inherit; }
+.tk-hero .tk-number-unit { color: inherit; }
+.tk-hero-head.look-head .tk-trend { color: inherit; } /* on a coloured look band the arrow follows the band's text; elsewhere the tone shows */
 .tk-hero .tk-role-caption { color: var(--tk-label); }
 
 /* Long text and tags in forms. */

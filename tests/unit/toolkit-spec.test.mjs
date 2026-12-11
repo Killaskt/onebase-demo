@@ -90,6 +90,7 @@ describe('elements: invalid, with exact messages', () => {
     [{ type: 'number', value: [1] }, `${B1}: value must be a number, a "$row.column" token, a calc or a table aggregate.`],
     [{ type: 'number', value: 1, format: 'money' }, `${B1}: format must be one of number, currency, percent, whole, duration.`],
     [{ type: 'number', value: 1, size: 'sm' }, `${B1}: size must be one of md, lg, xl.`],
+    [{ type: 'number', value: 1, better: 'left' }, `${B1}: better must be one of up, down.`],
     [{ type: 'number', value: 1, label: '' }, `${B1}: label must be text of 1 to 40 characters.`],
     [{ type: 'number', value: 1, unit: 'kilometres' }, `${B1}: unit must be text of 1 to 8 characters.`],
     [{ type: 'badge' }, `${B1}: a badge needs either "text" or "value".`],

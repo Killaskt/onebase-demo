@@ -26,7 +26,7 @@ function myDay(today) {
         ] },
         { type: 'grid', columns: 2, children: [
           { type: 'number', surface: 'card', label: 'Sleep, this week', unit: 'h', value: { agg: 'avg', of: 'sleep', col: 'hours', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'avg', of: 'sleep', col: 'hours', period: 'week' } },
-          { type: 'number', surface: 'card', label: 'Spent, this month', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
+          { type: 'number', surface: 'card', label: 'Spent, this month', better: 'down', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
           { type: 'number', surface: 'card', label: 'Active minutes', unit: 'min', value: { agg: 'sum', of: 'moves', col: 'minutes', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'sum', of: 'moves', col: 'minutes', period: 'week' } },
           { type: 'number', surface: 'card', label: 'Workouts', value: { agg: 'count', of: 'moves', range: { col: 'day', period: 'week' } }, trend: { calc: 'trend', agg: 'count', of: 'moves', period: 'week' } },
         ] },
@@ -111,7 +111,7 @@ function budget(today) {
     ],
     screens: [{
       id: 'home', title: 'Budget', header: 'hero',
-      hero: { type: 'number', size: 'xl', label: 'Spent this month', format: 'currency', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
+      hero: { type: 'number', size: 'xl', better: 'down', label: 'Spent this month', format: 'currency', value: { agg: 'sum', of: 'spend', col: 'amount', range: { col: 'day', period: 'month' } }, trend: { calc: 'trend', agg: 'sum', of: 'spend', col: 'amount', period: 'month' } },
       blocks: [
         { type: 'section', title: 'Buckets', subtitle: 'This month against the plan', children: [
           { type: 'row', gap: 'sm', children: [

@@ -61,6 +61,22 @@ coloured header), and Dark apps are dark in both modes.
   look", so it is a new version that history can undo. Cancel or Escape reverts. Tapping the scrim does nothing, so
   changes are never lost by accident. Save stores all five keys.
 
+## Design tokens (0.14.0, Toolkit v2)
+
+Specs name things; the numbers live only in `styles.css` (the "Toolkit v2: design tokens" block), so the design pass changes
+values there and no spec changes. The values are first guesses, and the design pass will tune them.
+
+- **Spacing steps** `--sp-none` (0), `--sp-xs` (4px), `--sp-sm` (8px), `--sp-md` (12px), `--sp-lg` (16px), `--sp-xl` (24px).
+  They are `calc(base * var(--sp-scale))`, and the app look's density sets the scale: `.look-roomy` 1.15, default 1,
+  `.look-compact` 0.85. A spec's `gap` and `pad` pick a step by name.
+- **Type roles** `--t-display`, `--t-title`, `--t-body`, `--t-caption` (text `role`), and `--t-number`, `--t-number-lg`,
+  `--t-number-xl` (number `size` md, lg, xl). Weight 600 at most (the 700 font is not bundled).
+- **Sizes** `--tk-tap` (44px, smallest touch target), `--tk-icon-sm/md/lg`, `--tk-ring-sm/md/lg`, `--tk-min-cell`, `--tk-edge`.
+- **Tones** set `--tk-tone` and the text colour from the palette every look and dark mode already redefine: `muted` is `--ink-2`,
+  `accent` is `--accent`, `good` is `--ok`, `warn` is `--signal-ink`, `bad` is `--danger` (`default` sets nothing). A trend takes
+  good or bad from its direction and the number's `better` (`up` default; `down` for spending or weight).
+- **Surfaces** `plain`, `card` (`--surface` + `--shadow`), `sunk` (`--sunk`), `accent` (`--accent`), with radius `--r-lg`.
+
 ## Status (2026-12-10)
 
 - **Released in 0.10.0** (merged from branch `claude/eager-mendel-xc3ns6`):

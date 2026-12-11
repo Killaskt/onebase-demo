@@ -39,12 +39,12 @@ export function ringGeometry(value, goal) {
   const ratio = Math.max(0, v) / g;
   return { pct: Math.min(100, ratio * 100), over: v > g, met: v >= g, value: v, goal: g };
 }
-// A trend (percent change) as { dir: up|down|flat, tone: good|bad|muted, arrow, text }; null when there is no change to show.
-export function trendView(raw) {
+// A trend (percent change; better "down" makes a fall good, for spending or weight) as { dir: up|down|flat, tone: good|bad|muted, arrow, text }; null when there is no change to show.
+export function trendView(raw, better = 'up') {
   if (isBlank(raw) || !Number.isFinite(Number(raw))) return null;
   const r = Math.round(Number(raw));
   const dir = r > 0 ? 'up' : r < 0 ? 'down' : 'flat';
-  return { dir, tone: dir === 'up' ? 'good' : dir === 'down' ? 'bad' : 'muted', arrow: dir === 'up' ? '▲' : dir === 'down' ? '▼' : '▬', text: percentChangeText(raw) };
+  return { dir, tone: dir === 'flat' ? 'muted' : (dir === 'up') === (better !== 'down') ? 'good' : 'bad', arrow: dir === 'up' ? '▲' : dir === 'down' ? '▼' : '▬', text: percentChangeText(raw) };
 }
 // Text with line breaks as paragraphs: blank lines split paragraphs, single line breaks stay as line breaks. Escaped.
 export function paragraphsHtml(s) {
@@ -85,7 +85,7 @@ function numberHtml(n, env) {
   const size = pick(n.size, NUMBER_SIZES, 'md');
   const text = figureText(res, n.format);
   const unit = n.unit ? `<span class="tk-number-unit">${esc(n.unit)}</span>` : '';
-  const trend = n.trend != null ? trendView(valueOf(n.trend, env).raw) : null;
+  const trend = n.trend != null ? trendView(valueOf(n.trend, env).raw, n.better) : null;
   const trendHtml = trend ? `<span class="tk-trend tk-trend-${trend.tone}" aria-label="${esc(`${trend.dir === 'up' ? 'Up' : trend.dir === 'down' ? 'Down' : 'Unchanged'} ${trend.text}`)}"><span aria-hidden="true">${trend.arrow}</span> ${esc(trend.text)}</span>` : '';
   const label = n.label ? `<span class="tk-number-label">${esc(n.label)}</span>` : '';
   const aria = `${n.label ? `${n.label}: ` : ''}${text || 'no value'}${n.unit ? ` ${n.unit}` : ''}`;

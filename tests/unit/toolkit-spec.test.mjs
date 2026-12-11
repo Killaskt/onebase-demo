@@ -226,7 +226,7 @@ describe('containers', () => {
   });
   test('inside a template a container holds only template nodes', () => {
     ok([coll({ type: 'stack', children: [{ type: 'toggle', col: 'done' }, { type: 'line', title: '$row.name' }, { type: 'action', label: 'Log', op: 'insert', target: 'ticks', set: { habit: '$row' } }] })]);
-    one([coll({ type: 'stack', children: [{ type: 'list', slot: 'habits', cols: { title: 'name' } }] })], `${TPL} › child 1: inside a template a stack can hold collection, card, line, toggle, stepper, action, timer, progress, stack, row, grid, section, scroller, text, number, badge, icon, ring, divider or spacer, not "list".`);
+    one([coll({ type: 'stack', children: [{ type: 'list', slot: 'habits', cols: { title: 'name' } }] })], `${TPL} › child 1: inside a template a stack can hold collection, card, line, toggle, stepper, action, timer, progress, stack, row, grid, section, scroller, text, number, badge, icon, ring, divider, spacer, heatmap, sparkline or backlinks, not "list".`);
   });
   test('children counts', () => {
     one([{ type: 'stack' }], `${B1}: a stack needs children: a list of 1 to 12 nodes.`);
@@ -348,7 +348,7 @@ describe('tags and longtext columns', () => {
   });
   test('an unknown kind lists the new ones', () => {
     const s = mk([]); s.needs[0].columns[0].kind = 'blob';
-    assert.deepEqual(validateSpec(s), ['Slot "habits", column "name": kind must be date, datetime, number, text, boolean, choice, duration or ref (from OneBase 0.14.0 also tags or longtext).']);
+    assert.deepEqual(validateSpec(s), ['Slot "habits", column "name": kind must be date, datetime, number, text, boolean, choice, duration or ref (from OneBase 0.14.0 also tags or longtext, from 0.15.0 also time or weekday).']);
   });
   test('a chart x or a stats sum does not take them', () => {
     one([{ type: 'stats', slot: 'ticks', items: [{ agg: 'sum', col: 'note' }] }], `${B1}: stat column "note" must be number.`);

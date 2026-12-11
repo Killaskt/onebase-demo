@@ -1208,6 +1208,7 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
   --t-number-xl: 600 56px/1 var(--font);
   /* Sizes of the new elements, and the smallest touch target. */
   --tk-tap: 44px;
+  --tk-heat-dflt: var(--signal); /* heatmap and calendar marks in an app with no look: OneBase's one amber */
   --tk-edge: 20px; /* the scroller's side gutter (.scroll), for a band that bleeds to the screen edge */
   --tk-icon-sm: 20px; --tk-icon-md: 28px; --tk-icon-lg: 40px;
   --tk-ring-sm: 56px; --tk-ring-md: 84px; --tk-ring-lg: 120px;
@@ -1767,3 +1768,120 @@ label.opt.model-pick { padding: 0; background: none; }
 .field.ro .ro-val b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 /* Base rows: a long title (Things OneBase couldn't do yet) wraps to two lines instead of being cut off. */
 .base-rows .base-row .item-title, .card .base-row .item-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+
+/* ---- Toolkit v2 (0.15.0): data-shaped pieces (matrix, board, calendar, heatmap, sparkline). Tokens only, no 700 weight. ---- */
+.tk-nav { display: flex; align-items: center; gap: var(--sp-xs); }
+.tk-nav-title { flex: 1 1 auto; min-width: 0; text-align: center; font: var(--t-body); font-weight: 600; }
+.tk-nav-btn, .tk-nav-now { flex: none; min-height: var(--tk-tap); min-width: var(--tk-tap); border: 0; border-radius: var(--r-md); background: var(--sunk); color: var(--ink); font: var(--t-title); display: inline-flex; align-items: center; justify-content: center; }
+.tk-nav-now { font: var(--t-caption); font-weight: 600; padding: 0 var(--sp-md); }
+.tk-nav-btn:active, .tk-nav-now:active { opacity: 0.7; }
+.tk-nav-btn:focus-visible, .tk-nav-now:focus-visible, .tk-mx-tap:focus-visible, .tk-bmv:focus-visible, .tk-cal-day:focus-visible, .tk-mx-scroll:focus-visible, .tk-board-cols:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* matrix: a table of cells; it scrolls sideways inside its own box when the columns do not fit */
+.tk-mx-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-x: contain; scrollbar-width: thin; border-radius: var(--r-md); }
+.tk-mx-grid { display: grid; grid-template-columns: minmax(0, 3.5rem) repeat(var(--mx-cols, 7), minmax(0, 1fr)); gap: calc(var(--sp-xs) / 2); }
+.tk-mx-corner { min-height: var(--tk-tap); position: sticky; left: 0; z-index: 1; }
+.tk-mx-colh, .tk-mx-rowh { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font: var(--t-caption); color: var(--ink-2); min-height: var(--tk-tap); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.tk-mx-colh small { font: var(--t-caption); font-variant-numeric: tabular-nums; }
+.tk-mx-rowh { overflow-wrap: normal; white-space: nowrap; align-items: flex-start; text-align: left; padding: 0 var(--sp-xs) 0 0; position: sticky; left: 0; z-index: 1; min-width: 0; overflow: hidden; }
+.tk-mx-rowh > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tk-mx-rowh small { color: var(--ink-3); }
+.tk-mx-now { color: var(--ink); font-weight: 600; }
+.tk-mx-colh.tk-mx-now, .tk-mx-rowh.tk-mx-now { background: var(--sunk); }
+.tk-mx-rowh.tk-mx-now { background: var(--sunk); }
+.tk-mx-cell { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: var(--sp-xs); min-width: var(--tk-tap); min-height: var(--tk-tap); padding: calc(var(--sp-xs) / 2); border: 0; border-radius: var(--r-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: inherit; font: var(--t-caption); text-align: left; overflow-wrap: break-word; hyphens: auto; min-width: 0; }
+.tk-mx-cell > * { min-width: 0; }
+.tk-mx-cell .tk-text, .tk-mx-cell .tline, .tk-mx-cell .tk-badges { font: var(--t-caption); }
+.tk-mx-cell .tk-text { min-width: 0; max-width: 100%; }
+.tk-mx-cell .tk-text p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; line-height: 1.2; }
+.tk-mx-cell.tk-mx-now { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
+.tk-mx-empty { background: var(--surface); }
+.tk-mx-tap { align-items: center; cursor: pointer; }
+.tk-mx-tap:active { transform: scale(0.96); }
+.tk-mx-empty.tk-mx-tap { color: var(--ink-3); font: var(--t-title); }
+.tk-mx-on.tk-mx-tap { background: color-mix(in srgb, var(--ok) 14%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 55%, var(--line)); color: var(--ok); align-items: center; text-align: center; }
+.tk-mx-on.tk-mx-tap .tk-icon { font-size: var(--tk-icon-md); }
+
+/* board: one column per option, side by side, scrolling sideways */
+.tk-board-cols { display: flex; gap: var(--sp-sm); overflow-x: auto; max-width: 100%; align-items: flex-start; scroll-snap-type: x proximity; overscroll-behavior-x: contain; padding-bottom: var(--sp-xs); scrollbar-width: none; }
+.tk-board-cols::-webkit-scrollbar { display: none; }
+.tk-bcol { flex: 0 0 min(78%, 17rem); scroll-snap-align: start; display: flex; flex-direction: column; gap: var(--sp-sm); padding: var(--sp-sm); border-radius: var(--r-lg); background: var(--sunk); min-width: 0; }
+.tk-bcol-h { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-sm); padding: 0 var(--sp-xs); }
+.tk-bcol-t { font: var(--t-caption); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.tk-bcol-n { font: var(--t-caption); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tk-bcol-body { display: flex; flex-direction: column; gap: var(--sp-sm); }
+.tk-bcol-empty { margin: 0; padding: var(--sp-md) var(--sp-xs); font: var(--t-caption); color: var(--ink-3); text-align: center; }
+.tk-bcard { display: flex; flex-direction: column; gap: var(--sp-xs); background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-md); padding: var(--sp-sm); min-width: 0; }
+.tk-bcard .card, .tk-bcard .tk-surface-card { box-shadow: none; background: none; padding: 0; border-radius: 0; }
+.tk-bcard .tcard, .tk-bcard .tcard-card { box-shadow: none; background: none; padding: 0; }
+.tk-bmove { display: flex; gap: var(--sp-xs); justify-content: space-between; border-top: 1px solid var(--line); padding-top: var(--sp-xs); }
+.tk-bmv { flex: 1 1 0; min-width: 0; min-height: var(--tk-tap); display: inline-flex; align-items: center; justify-content: flex-start; gap: var(--sp-xs); padding: 0 var(--sp-sm); border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: var(--t-caption); font-weight: 600; }
+.tk-bmv-next { justify-content: flex-end; }
+.tk-bmv-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tk-bmv:active { background: var(--sunk); }
+.tk-bmv-gap { flex: 1 1 0; }
+
+/* calendar: a month or week of day buttons, and the entries of the day picked */
+.tk-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--sp-xs); }
+.tk-cal-wd { text-align: center; font: var(--t-caption); color: var(--ink-3); }
+.tk-cal-day { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--sp-xs) / 2); min-height: var(--tk-tap); padding: 0; border: 0; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: var(--t-caption); }
+.tk-cal-week .tk-cal-day { min-height: calc(var(--tk-tap) * 1.5); }
+.tk-cal-n { font: var(--t-body); font-variant-numeric: tabular-nums; line-height: 1; }
+.tk-cal-out { color: var(--ink-3); background: transparent; box-shadow: none; }
+.tk-cal-today .tk-cal-n { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.tk-cal-sel { background: var(--ink); color: var(--on-ink); box-shadow: none; }
+.tk-cal-dot { width: calc(var(--sp-xs) * 1.5); height: calc(var(--sp-xs) * 1.5); border-radius: var(--r-pill); background: var(--tk-tone, var(--tk-heat, var(--accent))); }
+.tk-cal-sel .tk-cal-dot { background: var(--on-ink); }
+.tk-cal-count { min-width: 1.4em; padding: 0 var(--sp-xs); border-radius: var(--r-pill); background: color-mix(in srgb, var(--tk-tone, var(--tk-heat, var(--accent))) 22%, var(--surface)); font: var(--t-caption); font-weight: 600; line-height: 1.4; color: var(--ink); }
+.tk-cal-sel .tk-cal-count { background: color-mix(in srgb, var(--on-ink) 25%, transparent); color: var(--on-ink); }
+.tk-cal-day.tk-heat-1 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat, var(--accent))) 14%, var(--surface)); }
+.tk-cal-day.tk-heat-2 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat, var(--accent))) 30%, var(--surface)); }
+.tk-cal-day.tk-heat-3 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat, var(--accent))) 48%, var(--surface)); }
+.tk-cal-day.tk-heat-4 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat, var(--accent))) 66%, var(--surface)); color: var(--on-ink); }
+.tk-cal-day.tk-cal-sel { background: var(--ink); color: var(--on-ink); }
+.tk-cal-panel { display: flex; flex-direction: column; gap: var(--sp-sm); }
+.tk-cal-panel-h { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-md); }
+.tk-cal-panel-t { font: var(--t-title); }
+.tk-cal-item { display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow); border-radius: var(--r-md); padding: var(--sp-sm) var(--sp-md); min-width: 0; }
+.tk-cal-item .card, .tk-cal-item .tk-surface-card { box-shadow: none; background: none; padding: 0; }
+.tk-cal-plain { display: flex; align-items: baseline; gap: var(--sp-sm); min-height: var(--tk-tap); align-items: center; }
+.tk-cal-time { font: var(--t-caption); font-family: var(--mono); color: var(--ink-2); flex: none; }
+.tk-cal-title { font: var(--t-body); overflow-wrap: anywhere; }
+
+/* heatmap: a square per day, weeks side by side, the last column is this week. The colour is the app's accent (its look), or
+   OneBase amber when the app has no look, at stepped opacity over a faint neutral: more is always stronger, in dark mode too. */
+.tk-heat, .tk-calendar { --tk-heat: var(--tk-heat-dflt); }
+#app[data-look] .tk-heat, #app[data-look] .tk-calendar { --tk-heat: var(--accent); }
+.tk-heat { max-width: calc(var(--heat-weeks, 12) * 1.7rem); }
+.tk-heat-grid { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; grid-auto-columns: 1fr; gap: calc(var(--sp-xs) * 0.75); }
+.tk-heat-c { aspect-ratio: 1; border-radius: calc(var(--r-sm) / 2); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.tk-heat-c.tk-heat-1 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat)) 32%, transparent); }
+.tk-heat-c.tk-heat-2 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat)) 55%, transparent); }
+.tk-heat-c.tk-heat-3 { background: color-mix(in srgb, var(--tk-tone, var(--tk-heat)) 78%, transparent); }
+.tk-heat-c.tk-heat-4 { background: var(--tk-tone, var(--tk-heat)); }
+.tk-heat-c.tk-heat-future { background: transparent; }
+
+/* sparkline: a line over its own box, stretched to the width; the last point is a dot */
+.tk-spark { position: relative; width: 100%; height: 2.5rem; min-width: 4rem; }
+.tk-spark-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.tk-spark-line { stroke: var(--tk-tone, var(--accent)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tk-spark-area { fill: color-mix(in srgb, var(--tk-tone, var(--accent)) 14%, transparent); stroke: none; }
+.tk-spark-flat { stroke: var(--line-strong); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.tk-spark-dot { position: absolute; width: var(--sp-sm); height: var(--sp-sm); margin: calc(var(--sp-sm) / -2) 0 0 calc(var(--sp-sm) / -2); border-radius: var(--r-pill); background: var(--tk-tone, var(--accent)); box-shadow: 0 0 0 2px var(--surface); }
+
+/* ---- 0.15.0 stage 2: goal chart, backlinks, sheet screens ---- */
+.chart .goal-line { stroke: var(--ok); stroke-width: 1.2; stroke-dasharray: 2 3; }
+.chart .goal-label { fill: var(--ok); }
+.chart .proj-line { fill: none; stroke: var(--ink-2); stroke-width: 1.6; stroke-dasharray: 5 4; stroke-linecap: round; }
+.chart .proj-dot { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.6; }
+.chart-note { margin: var(--sp-sm) 0 0; font: var(--t-caption); color: var(--ink-2); }
+.tk-backlinks { display: flex; flex-direction: column; gap: var(--sp-xs); min-width: 0; }
+.tk-bl-title { display: flex; justify-content: space-between; gap: var(--sp-sm); margin: 0; font: var(--t-caption); font-weight: 600; color: var(--ink-2); }
+.tk-bl-more { font-weight: 400; color: var(--ink-3); }
+.tk-bl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-xs); }
+.tk-bl-item { min-width: 0; padding: var(--sp-xs) var(--sp-sm); border-radius: var(--r-sm); background: var(--sunk); font: var(--t-body); }
+.tk-bl-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-sheet { max-height: 88%; }
+.tk-sheet:focus { outline: none; }
+.tk-sheet-body { display: flex; flex-direction: column; gap: var(--sp-md); min-height: 0; overflow-y: auto; }
+.tk-backlinks .tk-empty { padding: 0; text-align: left; font: var(--t-caption); color: var(--ink-3); }

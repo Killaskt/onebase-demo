@@ -8,6 +8,7 @@
 // validateMapping() checks it strictly against the target table's real columns before anything is written.
 
 import { parseTags, formatTags } from './tags.js';
+import { parseTime, parseWeekday } from './times.js';
 
 export const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_ROWS = 50000;
@@ -265,10 +266,10 @@ export function inferColumns(headers, rows) {
 
 // A target (what the sheet and the AI are given): { interfaceId, name, table, columns: [{ name, kind }] }.
 export const targetKey = (t) => `${t.interfaceId}:${t.table}`;
-const KIND_AS = { number: 'number', date: 'date', datetime: 'date', boolean: 'bool', text: 'text', tags: 'text' };
+const KIND_AS = { number: 'number', date: 'date', datetime: 'date', boolean: 'bool', text: 'text', tags: 'text', time: 'text', weekday: 'text' };
 export const asFor = (kind) => KIND_AS[kind] || 'text';
 // Which `as` values a target column of this kind accepts.
-export const AS_FOR_KIND = { number: ['number'], date: ['date'], datetime: ['date'], boolean: ['bool'], text: ['text', 'number', 'date', 'bool'], tags: ['text'] };
+export const AS_FOR_KIND = { number: ['number'], date: ['date'], datetime: ['date'], boolean: ['bool'], text: ['text', 'number', 'date', 'bool'], tags: ['text'], time: ['text'], weekday: ['text', 'number'] };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -342,10 +343,10 @@ export function nameSimilarity(a, b) {
 }
 
 const TYPE_FIT = {
-  number: { number: 1, text: 0.3 },
+  number: { number: 1, text: 0.3, weekday: 0.3 },
   date: { date: 1, datetime: 1, text: 0.3 },
   boolean: { boolean: 1, text: 0.3, number: 0.2 },
-  text: { text: 1, tags: 0.6 }, // 0.14.0: a text column ("a, b" or a JSON list) can fill a tags column when the names match
+  text: { text: 1, tags: 0.6, time: 0.6, weekday: 0.5 }, // 0.15.0: time (09:30, 9pm) and weekday (Mon, Monday) read in from text; 0.14.0: a text column ("a, b" or a JSON list) can fill a tags column when the names match
 };
 const typeFit = (srcType, kind) => (TYPE_FIT[srcType] && TYPE_FIT[srcType][kind]) || 0;
 const MATCH_MIN = 0.45;
@@ -456,6 +457,9 @@ export function convertCell(v, as, dateFormat, kind) {
   if (isEmpty(v)) return null;
   // A tags column (0.14.0) stores a JSON list of labels; "a, b" and a JSON list both read in. Nothing readable gives null.
   if (kind === 'tags' && as === 'text') return formatTags(parseTags(Array.isArray(v) ? v : String(v)));
+  // A time of day (0.15.0) is stored as HH:MM and a weekday as 1 to 7 (Monday first); a cell neither can read is a bad cell.
+  if (kind === 'time') { const t = parseTime(Array.isArray(v) ? '' : v); return t === null ? undefined : t; }
+  if (kind === 'weekday') { const d = parseWeekday(Array.isArray(v) ? '' : v); return d === null ? undefined : d; }
   if (as === 'text') return typeof v === 'string' ? v.trim() : String(v);
   if (as === 'number') { const n = parseNumber(v); return n === null ? undefined : n; }
   if (as === 'bool') { const b = parseBool(v); return b === null ? undefined : b; }

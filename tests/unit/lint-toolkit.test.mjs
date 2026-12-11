@@ -53,6 +53,9 @@ describe('lint: toolkit shapes', () => {
     const s = mk([{ type: 'stack', children: [{ type: 'section', title: 'S', children: [{ type: 'ring', value: 1 }] }] }]);
     assert.match(lintSpec(s, { shapes: ['calculator'] }).join('\n'), /a ring has no goal/);
   });
+  test('the showcase specs validate', () => {
+    for (const sc of showcases()) assert.deepEqual(validateSpec(sc.spec), [], sc.spec.name);
+  });
   test('the showcase specs lint clean', () => {
     for (const sc of showcases()) assert.deepEqual(lintSpec(sc.spec, { shapes: ['calculator'] }), [], sc.spec.name);
   });

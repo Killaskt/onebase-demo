@@ -4,12 +4,15 @@ import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
 import { validateLook } from './look.js';
-import { MIN_VERSION_TOOLKIT, TOOLKIT_TYPES, ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, nodeValues, checkToolkitNode, checkValue } from './toolkit.js';
+import { MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, TOOLKIT_TYPES, ELEMENT_TYPES, DATA_ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, isDerivedValue, nodeValues, checkToolkitNode, checkValue, checkDateValue } from './toolkit.js';
 
 // The column kinds before Toolkit v2 (tool params keep exactly these).
+const MATRIX_LIKE = ['matrix', 'board', 'calendar']; // data-shaped containers: whole-table pieces, never inside a template
 const KINDS_0_13 = ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration'];
 // Toolkit v2 (0.14.0): "tags" (a JSON array of labels in a text column, js/tags.js) and "longtext" (notes, line breaks kept).
-export const KINDS = [...KINDS_0_13, 'tags', 'longtext'];
+export const KINDS_0_14 = [...KINDS_0_13, 'tags', 'longtext'];
+// Toolkit v2 (0.15.0): "time" (HH:MM text, js/times.js) and "weekday" (1 to 7, Monday first).
+export const KINDS = [...KINDS_0_14, 'time', 'weekday'];
 // Phase 2a (0.5.0) section A: form field controls, choice limits, durations.
 export const MIN_VERSION_2A = '0.5.0';
 export const FIELD_CONTROLS = ['stepper', 'rating', 'slider'];
@@ -81,6 +84,23 @@ export const FEATURES_0_14 = [
   { name: 'tags columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'tags') },
   { name: 'long text columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'longtext') },
 ];
+// Features that need OneBase 0.15.0 (Toolkit v2, data-shaped pieces). Like the 0.14 ones, the validator refuses a spec that
+// uses one without "minVersion": "0.15.0" or later.
+export const FEATURES_0_15 = [
+  { name: 'time columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'time') },
+  { name: 'weekday columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'weekday') },
+  { name: 'matrix', uses: (spec) => anyNode(spec, (n) => n.type === 'matrix') },
+  { name: 'board', uses: (spec) => anyNode(spec, (n) => n.type === 'board') },
+  { name: 'calendar', uses: (spec) => anyNode(spec, (n) => n.type === 'calendar') },
+  { name: 'heatmap', uses: (spec) => anyNode(spec, (n) => n.type === 'heatmap') },
+  { name: 'sparkline', uses: (spec) => anyNode(spec, (n) => n.type === 'sparkline') },
+  { name: 'update actions', uses: (spec) => anyNode(spec, (n) => n.type === 'action' && n.op === 'update') },
+  { name: 'backlinks', uses: (spec) => anyNode(spec, (n) => n.type === 'backlinks') },
+  { name: 'sheet screens', uses: (spec) => Array.isArray(spec && spec.screens) && spec.screens.some((s) => s && typeof s === 'object' && s.present != null) },
+  { name: 'goal and projection charts', uses: (spec) => anyNode(spec, (n) => n.type === 'chart' && (n.goal != null || n.projection != null || n.by != null)) },
+  { name: 'derived values', uses: (spec) => anyNode(spec, (n) => nodeValues(n).some(isDerivedValue) || (n.type === 'collection' && n.sort != null && typeof n.sort === 'object' && n.sort.by !== undefined)) },
+];
+export const isDataSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_DATA) >= 0;
 // Does this spec ask for OneBase 0.14.0 or later?
 export const isToolkitSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_TOOLKIT) >= 0;
 // Features that need OneBase 0.7.0: agent tools (the in-app agent chat).
@@ -180,6 +200,7 @@ export function walkNodes(spec, fn) {
     if (!n || typeof n !== 'object' || depth > 16) return;
     fn(n);
     if (n.template) go(n.template, depth + 1);
+    if (n.type === 'matrix' && n.cell) go(n.cell, depth + 1);
     if (n.groupTemplate) go(n.groupTemplate, depth + 1);
     if (sectionAction(n)) go(n.action, depth + 1);
     if (Array.isArray(n.children)) for (const c of n.children) go(c, depth + 1);
@@ -202,6 +223,16 @@ export function allNodes(spec) {
       if (n.groupTemplate) go(n.groupTemplate, screen, `${addr}/g`, rows, true, depth + 1);
       return;
     }
+    // 0.15.0: a matrix draws its `cell` (/c) and a board or calendar its `template` (/t) once per row of the slot.
+    if (n.type === 'matrix' || n.type === 'board' || n.type === 'calendar') {
+      const t = n.type === 'matrix' ? n.cell : n.template;
+      if (t) go(t, screen, `${addr}/${n.type === 'matrix' ? 'c' : 't'}`, [...rows, n.slot], true, depth + 1);
+      return;
+    }
+    if (n.type === 'backlinks') { // 0.15.0: drawn once per row of slot `of`
+      if (n.template) go(n.template, screen, `${addr}/t`, [...rows, n.of], true, depth + 1);
+      return;
+    }
     const tpl = inTemplate || n.type === 'card' || n.type === 'line';
     if (sectionAction(n)) go(n.action, screen, `${addr}/a`, rows, tpl, depth + 1);
     if (Array.isArray(n.children)) n.children.forEach((c, i) => go(c, screen, `${addr}/${i}`, rows, tpl, depth + 1));
@@ -219,7 +250,8 @@ export function refsTo(spec, of, enclosing) {
   const need = needOf(spec, of);
   return need && Array.isArray(need.columns) ? need.columns.filter((c) => c && c.kind === 'ref' && c.to === enclosing) : [];
 }
-export const ACTION_OPS = ['insert', 'delete', 'stamp', 'finish', 'start'];
+export const PRESENTS = ['page', 'sheet']; // 0.15.0: how a screen opens (a sheet slides up over the screen it was opened from)
+export const ACTION_OPS = ['insert', 'delete', 'stamp', 'finish', 'start', 'update'];
 // Slice 4 (0.4.1) phase 1b: tokens $last.col and $group, groupBy on collections, minimal `when`.
 export const WHEN_OPS = ['empty', 'notEmpty', 'eq'];
 export const MIN_VERSION_1B = '0.4.1';
@@ -239,6 +271,7 @@ export function countNodes(node, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 16) return 1;
   let n = 1;
   if (node.template) n += countNodes(node.template, depth + 1);
+  if (node.type === 'matrix' && node.cell) n += countNodes(node.cell, depth + 1);
   if (node.groupTemplate) n += countNodes(node.groupTemplate, depth + 1);
   if (sectionAction(node)) n += countNodes(node.action, depth + 1);
   if (Array.isArray(node.children)) for (const c of node.children) n += countNodes(c, depth + 1);
@@ -256,7 +289,9 @@ export function nodeAt(spec, addr) {
   const slots = [];
   let group = null;
   for (const seg of rest) {
-    if (node.type === 'collection' && seg === 't' && node.template) { slots.push(node.slot); node = node.template; }
+    if ((node.type === 'collection' || node.type === 'board' || node.type === 'calendar') && seg === 't' && node.template) { slots.push(node.slot); node = node.template; }
+    else if (node.type === 'backlinks' && seg === 't' && node.template) { slots.push(node.of); node = node.template; }
+    else if (node.type === 'matrix' && seg === 'c' && node.cell) { slots.push(node.slot); node = node.cell; }
     else if (node.type === 'collection' && seg === 'g' && node.groupTemplate && node.groupBy) { group = node; node = node.groupTemplate; }
     else if (seg === 'a' && sectionAction(node)) node = node.action;
     else if ((node.type === 'card' || node.type === 'line' || isContainerType(node.type)) && /^\d+$/.test(seg) && Array.isArray(node.children) && node.children[Number(seg)]) node = node.children[Number(seg)];
@@ -339,7 +374,7 @@ export function rowSlotsOf(spec, screenId) {
   const out = [];
   for (const { node, rows, inTemplate } of allNodes(spec)) {
     if (node.open !== screenId) continue;
-    const slot = node.type === 'list' && !inTemplate ? node.slot : isToolkitType(node.type) && rows.length ? rows[rows.length - 1] : null;
+    const slot = (node.type === 'list' || node.type === 'board' || node.type === 'calendar') && !inTemplate ? node.slot : isToolkitType(node.type) && rows.length ? rows[rows.length - 1] : null;
     if (slot != null && !out.includes(slot)) out.push(slot);
   }
   return out;
@@ -499,6 +534,8 @@ export function kindsFit(want, have) {
   // can be bound to them; a text need can also read a long text column.
   if (want === 'tags' || want === 'longtext') return have === 'text';
   if (want === 'text' && have === 'longtext') return true;
+  if (want === 'time') return have === 'text'; // 0.15.0: HH:MM text
+  if (want === 'weekday') return have === 'number'; // 0.15.0: 1 to 7
   if (want === 'duration') return have === 'number'; // a duration is stored as whole seconds
   return want === 'ref' && have === 'number'; // a boolean fits only a boolean column
 }
@@ -537,7 +574,7 @@ export function validateSpec(spec) {
     for (const c of n.columns) {
       if (!c || !validIdent(c.key)) { errs.push(`Slot "${n.slot}": each column needs a key.`); continue; }
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
-      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean, choice, duration or ref (from OneBase 0.14.0 also tags or longtext).`);
+      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean, choice, duration or ref (from OneBase 0.14.0 also tags or longtext, from 0.15.0 also time or weekday).`);
       if (c.whole != null && typeof c.whole !== 'boolean') errs.push(`Slot "${n.slot}", column "${c.key}": whole must be true or false.`);
       else if (c.whole === true && c.kind !== 'number') errs.push(`Slot "${n.slot}", column "${c.key}": whole only applies to a number column.`);
       if (c.kind === 'choice') {
@@ -651,6 +688,8 @@ export function validateSpec(spec) {
           }
           if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && (isTextish(wc.kind) || wc.kind === 'longtext')) errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
           if (isNumeric(wc.kind) && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for ${wc.kind} column "${w.col}" must be a number.`);
+          if (wc.kind === 'weekday' && !(numVal && Number.isInteger(w.value) && w.value >= 1 && w.value <= 7)) errs.push(`${at}: where value for weekday column "${w.col}" must be a number from 1 (Monday) to 7 (Sunday).`);
+          if (wc.kind === 'time' && !(typeof w.value === 'string' && /^\d{2}:\d{2}$/.test(w.value))) errs.push(`${at}: where value for time column "${w.col}" must look like 09:30.`);
           if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
           if (DATE_KINDS.includes(wc.kind) && numVal) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
         }
@@ -718,7 +757,7 @@ export function validateSpec(spec) {
   };
   const checkText = (v, what, at, env) => {
     if (v == null) return;
-    if (isAggValue(v)) { errs.push(...checkValue(v, env, tk, at, what)); return; } // 0.14.0 table aggregate
+    if (isAggValue(v) || isDerivedValue(v)) { errs.push(...checkValue(v, env, tk, at, what)); return; } // 0.14.0 table aggregate, 0.15.0 derived values
     if (isCalcObj(v)) { checkCalc(v, what, at, env); return; }
     if (typeof v !== 'string') { errs.push(`${at}: ${what} must be text or a token.`); return; }
     if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
@@ -857,8 +896,18 @@ export function validateSpec(spec) {
       }
       checkWhereRange(n, at, col);
       if (n.sort != null) {
-        if (typeof n.sort !== 'object' || Array.isArray(n.sort)) errs.push(`${at}: sort needs col and dir.`);
-        else {
+        if (typeof n.sort !== 'object' || Array.isArray(n.sort)) errs.push(`${at}: sort needs col and dir (or by and dir).`);
+        else if (n.sort.by !== undefined) {
+          // 0.15.0: sort by a value worked out for each row (next_due, days_left, a ratio, a "$row.column" token).
+          const sv = n.sort.by;
+          if (n.sort.col !== undefined) errs.push(`${at}: sort takes col or by, not both.`);
+          const xk = Object.keys(n.sort).filter((k) => !['by', 'dir'].includes(k));
+          if (xk.length && n.sort.col === undefined) errs.push(`${at}: sort has no ${xk.map((k) => `"${k}"`).join(', ')} (it takes by and dir).`);
+          if (!['asc', 'desc'].includes(n.sort.dir)) errs.push(`${at}: sort.dir must be asc or desc.`);
+          if (n.groupBy != null) errs.push(`${at}: sort by a value doesn't combine with groupBy.`);
+          if (!(isDerivedValue(sv) || (typeof sv === 'string' && /^\$row\.[A-Za-z_]/.test(sv)))) errs.push(`${at}: sort.by must be a "$row.column" token or a derived value (next_due, days_left, ratio, left), worked out for each row.`);
+          else errs.push(...checkValue(sv, { ...env, rows: [...env.rows, n.slot], tdepth: env.tdepth + 1 }, tk, at, 'sort by'));
+        } else {
           col(n.sort.col, null, 'sort column');
           if (!['asc', 'desc'].includes(n.sort.dir)) errs.push(`${at}: sort.dir must be asc or desc.`);
         }
@@ -906,7 +955,8 @@ export function validateSpec(spec) {
       kids.forEach((c, i) => {
         const cat = `${at} › child ${i + 1}`;
         // 0.14.0: a card also holds any element or container; a line also holds elements.
-        const tkOk = c && typeof c === 'object' && (t === 'card' ? isToolkitType(c.type) : ELEMENT_TYPES.includes(c.type));
+        if (c && typeof c === 'object' && MATRIX_LIKE.includes(c.type)) { errs.push(`${cat}: a ${c.type} draws a whole table, so it can't sit inside a collection template or card. Put it on the screen, in a stack, section or grid.`); return; }
+        const tkOk = c && typeof c === 'object' && (t === 'card' ? isToolkitType(c.type) && !MATRIX_LIKE.includes(c.type) : ELEMENT_TYPES.includes(c.type) || DATA_ELEMENT_TYPES.includes(c.type));
         if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type) && !CHILD_ALSO[t].includes(c.type) && !tkOk) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}" (also ${CHILD_ALSO[t].join(', ')}; from OneBase 0.14.0 also ${t === 'card' ? 'any element or container' : 'elements'}).`); return; }
         checkNode(c, cat, { ...env, tdepth: env.tdepth + 1, level: env.level + 1 });
       });
@@ -1021,6 +1071,21 @@ export function validateSpec(spec) {
       const rs = rowSlotOf(env, at, `${n.op} of "row"`);
       if (!rs) return;
       if (n.op === 'delete' && !canDelete(rs.need.access)) errs.push(`${at}: delete needs delete access on slot "${rs.need.slot}".`);
+      if (n.op === 'update') {
+        if (!canWrite(rs.need.access)) errs.push(`${at}: update needs write access on slot "${rs.need.slot}".`);
+        if (!n.set || typeof n.set !== 'object' || Array.isArray(n.set) || !Object.keys(n.set).length) errs.push(`${at}: update needs set: an object of the columns to change, like {"stage": "Interview"}.`);
+        else {
+          for (const [k, v] of Object.entries(n.set)) {
+            const c = rs.cols[k];
+            if (!c) errs.push(`${at}: set "${k}" is not a column of slot "${rs.need.slot}".`);
+            else if (c.kind === 'ref') errs.push(`${at}: update never changes a link ("${k}" is a ref column).`);
+            else if (typeof v === 'string' && /^\$last(\.|$)/.test(v)) errs.push(`${at}: "${k}": $last only works when adding a row, not in update.`);
+            else checkSetValue(at, k, c, v, env, rs);
+          }
+          if (rs.need.flow && [rs.need.flow.start, rs.need.flow.end].some((k) => k in n.set)) errs.push(`${at}: update never changes the start or end of a flow (use finish).`);
+        }
+        return;
+      }
       if (n.op === 'finish') {
         if (!rs.need.flow) errs.push(`${at}: slot "${rs.need.slot}" has no flow to finish.`);
         if (!canWrite(rs.need.access)) errs.push(`${at}: finish needs write access on slot "${rs.need.slot}".`);
@@ -1266,6 +1331,19 @@ export function validateSpec(spec) {
       if (b.groupBy === 'month' && xc && !DATE_KINDS.includes(xc.kind)) errs.push(`${at}: groupBy month needs a date x column.`);
       if (b.groupBy && !b.agg) errs.push(`${at}: a grouped chart needs agg.`);
       if (xc && isTextish(xc.kind) && !b.groupBy) errs.push(`${at}: a text x column needs groupBy "value".`);
+      // 0.15.0: a goal line, and a dashed projection of the trend to a date.
+      if (b.goal != null || b.projection != null || b.by != null) {
+        const genv = { screenId, rows: [], tdepth: 0, level: 0 };
+        if (b.kind !== 'line' || b.groupBy) errs.push(`${at}: goal and projection draw on a line chart that isn't grouped (kind "line", no groupBy).`);
+        if (b.goal != null) errs.push(...checkValue(b.goal, genv, tk, at, 'goal', { numeric: true }));
+        if (b.projection != null && b.projection !== true) errs.push(`${at}: projection must be true.`);
+        if (b.projection === true) {
+          if (b.goal == null) errs.push(`${at}: a projection needs a goal to aim at.`);
+          if (b.by == null) errs.push(`${at}: a projection needs "by", the date to project to (like "2027-03-01").`);
+          else errs.push(...checkDateValue(b.by, genv, tk, at, 'by'));
+          if (xc && !DATE_KINDS.includes(xc.kind)) errs.push(`${at}: a projection needs a date x column.`);
+        } else if (b.by != null) errs.push(`${at}: by only applies with "projection": true.`);
+      }
     }
     if (b.type === 'list') {
       if (!b.cols || typeof b.cols !== 'object') { errs.push(`${at}: list needs cols.`); return; }
@@ -1344,6 +1422,15 @@ export function validateSpec(spec) {
       sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`, sc.id));
       // 0.14.0: the header style, and the one node a "hero" header shows in its band.
       if (sc.header != null && !HEADERS.includes(sc.header)) errs.push(`${label}: header must be one of ${HEADERS.join(', ')}.`);
+      if (sc.present != null) {
+        if (!PRESENTS.includes(sc.present)) errs.push(`${label}: present must be one of ${PRESENTS.join(', ')}.`);
+        else if (sc.present === 'sheet') {
+          if (sc.id === spec.screens[0].id) errs.push(`${label}: the home screen can't be a sheet.`);
+          if (Array.isArray(spec.tabs) && spec.tabs.some((t) => t && t.screen === sc.id)) errs.push(`${label}: a tab can't be a sheet.`);
+          if (spec.needs.some((nd) => nd && nd.flow && nd.flow.screen === sc.id)) errs.push(`${label}: a flow's screen can't be a sheet.`);
+          if (sc.header != null || sc.hero != null) errs.push(`${label}: a sheet draws its own title, so it takes no header or hero.`);
+        }
+      }
       if (sc.header === 'hero' && sc.hero == null) errs.push(`${label}: header "hero" needs a hero node (usually a number).`);
       if (sc.hero != null) {
         if (sc.header !== 'hero') errs.push(`${label}: hero needs "header": "hero".`);
@@ -1373,6 +1460,11 @@ export function validateSpec(spec) {
   if (!toolkitSpec) {
     const used = FEATURES_0_14.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
     if (used.length) errs.push(`This interface uses ${used.join(', ')}, which need OneBase ${MIN_VERSION_TOOLKIT}. Add "minVersion": "${MIN_VERSION_TOOLKIT}" to the spec.`);
+  }
+  // 0.15.0 pieces (time and weekday columns, matrix, board, calendar, heatmap, sparkline) need "minVersion": "0.15.0".
+  if (!isDataSpec(spec)) {
+    const used = FEATURES_0_15.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
+    if (used.length) errs.push(`This interface uses ${used.join(', ')}, which need OneBase ${MIN_VERSION_DATA}. Add "minVersion": "${MIN_VERSION_DATA}" to the spec.`);
   }
   return errs;
 }

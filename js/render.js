@@ -5,9 +5,12 @@ import { timerView, elapsedSeconds } from './timers.js';
 import { parseExpr, evalExpr } from './expr.js';
 import { hasTagCond, parseTags, formatTags, tagsText, allTags } from './tags.js';
 import { tagsFieldHtml } from './tag-input.js';
+import { parseTime, fmtTime, parseWeekday, weekdayName, WEEKDAY_NAMES } from './times.js';
 import { resolveValue, trendValue } from './values.js';
-import { isAggValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
+import { dayNumber, dayString, project } from './derived.js';
+import { isAggValue, isDerivedValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
+import { matrixCell, axisCond } from './render-data.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -53,6 +56,8 @@ export function fmt(v, meta, opts = {}) {
   if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
   if (meta && meta.kind === 'tags') return tagsText(v) || '—'; // 0.14.0: the tags as plain "a, b" text
+  if (meta && meta.kind === 'time') return fmtTime(v) || '—'; // 0.15.0: HH:MM
+  if (meta && meta.kind === 'weekday') return weekdayName(v) || '—'; // 0.15.0: 1 to 7 as Mon to Sun
   if (meta && meta.kind === 'duration') { const d = fmtDuration(v); return d === '' ? String(v) : d; }
   if (meta && meta.kind === 'number' && meta.format === 'stars') return fmtStars(v, meta.max);
   if (meta && meta.kind === 'date') return fmtDate(v);
@@ -404,6 +409,17 @@ export function sliderRow(d, value, id) {
 function durationRow(d, value, req = '') {
   return `<label class="row field"><span class="field-label">${esc(d.label)}</span><input type="text" name="${esc(d.key)}" value="${esc(value)}" placeholder="${esc(d.placeholder || 'min or m:ss')}" autocomplete="off" autocapitalize="off" ${req}></label>`;
 }
+// A time of day (0.15.0): the phone's own time picker; the value is HH:MM.
+function timeRow(d, value, req = '') {
+  const v = value === '' || value == null ? '' : fmtTime(value);
+  return `<label class="row field"><span class="field-label">${esc(d.label)}</span><input type="time" name="${esc(d.key)}" value="${esc(v)}" ${req}></label>`;
+}
+// A weekday (0.15.0): one select, Monday first; the value is 1 to 7. `pre` (1 to 7) is selected when there is no value.
+function weekdayRow(d, value, req = '', pre = null) {
+  const cur = parseWeekday(value) ?? (value === '' || value == null ? pre : null);
+  const blank = d.optional || cur === null ? `<option value=""${cur === null ? ' selected' : ''}></option>` : '';
+  return `<label class="row field"><span class="field-label">${esc(d.label)}</span><select name="${esc(d.key)}" ${req}>${blank}${WEEKDAY_NAMES.map((n, i) => `<option value="${i + 1}"${cur === i + 1 ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
 // One field of the edit sheet, from editFields(). Uses the same controls as the forms.
 export function editFieldRow(f, value) {
   const id = `ef-${f.key}`;
@@ -413,6 +429,8 @@ export function editFieldRow(f, value) {
   if (f.kind === 'number' && f.control === 'rating') return ratingRow(d, value, id);
   if (f.kind === 'number' && f.control === 'slider') return sliderRow(d, value, id);
   if (f.kind === 'duration') return durationRow(d, value);
+  if (f.kind === 'time') return timeRow(d, value);
+  if (f.kind === 'weekday') return weekdayRow(d, value);
   if (f.kind === 'tags') return tagsFieldHtml({ key: f.key, label: f.label }, parseTags(value), f.used || [], id);
   if (f.kind === 'longtext') return longRow(d, value, id);
   let input;
@@ -502,6 +520,8 @@ function formBlock(b, ref, h, ctx) {
     }
     if (meta.kind === 'choice') return choiceRow(d, startVal(f), id);
     if (meta.kind === 'duration') return durationRow(d, startVal(f), req);
+    if (meta.kind === 'time') return timeRow(d, startVal(f), req);
+    if (meta.kind === 'weekday') return weekdayRow(d, startVal(f), req, ((new Date().getDay() + 6) % 7) + 1);
     if (meta.kind === 'tags') return tagsFieldHtml({ key: f.col, label: f.label || colLabel(meta), placeholder: f.placeholder }, [], usedTags(h, b.slot, f.col), id);
     if (meta.kind === 'longtext') return longRow(d, '', id, req);
     if (Array.isArray(f.options) && f.options.length) {
@@ -596,6 +616,42 @@ function lineChart(points, yMeta) {
   </svg>`;
 }
 
+// 0.15.0: a line over time with a goal line and, when asked, a dashed projection of the trend to a date. The x axis is by
+// date (a gap of a week is a gap), from the first point to the later of the last point and the projection date.
+// points: [{ x: 'YYYY-MM-DD...', y }]; goal: number | null; proj: { day, value } | null.
+export function goalChart(points, yMeta, goal, proj) {
+  const W = 320, H = 170, L = 8, R = 8, Tp = 18, B = 22;
+  const days = points.map((p) => dayNumber(p.x));
+  const ok = days.every((d) => d !== null);
+  const dayOf = (i) => (ok ? days[i] : i);
+  const x0 = dayOf(0);
+  let x1 = dayOf(points.length - 1);
+  if (proj && ok) x1 = Math.max(x1, proj.day);
+  if (!(x1 > x0)) x1 = x0 + 1;
+  const ys = points.map((p) => Number(p.y));
+  const all = [...ys, ...(Number.isFinite(goal) ? [goal] : []), ...(proj ? [proj.value] : [])];
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const X = (d) => L + ((d - x0) / (x1 - x0)) * (W - L - R);
+  const Y = (v) => Tp + (1 - (v - lo) / (hi - lo)) * (H - Tp - B);
+  const f = (n) => n.toFixed(1);
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${f(X(dayOf(i)))},${f(Y(ys[i]))}`).join(' ');
+  const last = points.length - 1;
+  const dots = points.map((p, i) => `<circle cx="${f(X(dayOf(i)))}" cy="${f(Y(ys[i]))}" r="${i === last ? 3.5 : 2}" class="${i === last ? 'dot strong last' : 'dot'}"/>`).join('');
+  const goalLine = Number.isFinite(goal) ? `<line x1="${L}" x2="${W - R}" y1="${f(Y(goal))}" y2="${f(Y(goal))}" class="goal-line"/><text x="${W - R}" y="${f(Y(goal) - 5)}" text-anchor="end" class="ax-label goal-label">Goal ${esc(fmt(goal, yMeta))}</text>` : '';
+  const projLine = proj ? `<path d="M${f(X(dayOf(last)))},${f(Y(ys[last]))} L${f(X(proj.day))},${f(Y(proj.value))}" class="proj-line"/><circle cx="${f(X(proj.day))}" cy="${f(Y(proj.value))}" r="3.5" class="proj-dot"/>` : '';
+  const lx = Math.min(Math.max(X(dayOf(last)), 18), W - 18);
+  const lastLabel = `<text x="${f(lx)}" y="${f(Y(ys[last]) - 8)}" text-anchor="middle" class="pt-label">${esc(fmt(ys[last], yMeta))}</text>`;
+  const endText = ok ? fmtDate(dayString(x1)) : fmtDate(points[last].x);
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart chart-goal" role="img" aria-label="${esc(proj ? 'Trend chart with goal and projection' : 'Trend chart with goal')}">
+    <line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="axis"/>
+    ${goalLine}<path d="${path}" class="line"/>${projLine}${dots}${lastLabel}
+    <text x="${L}" y="${H - 6}" class="ax-label">${esc(fmtDate(points[0].x))}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax-label">${esc(endText)}</text>
+  </svg>`;
+}
+
 function barChart(rows, yMeta, xIsDate) {
   const max = Math.max(...rows.map((r) => Number(r.v)), 0) || 1;
   return `<div class="bars">${rows.map((r) => `<div class="bar-row">
@@ -603,6 +659,27 @@ function barChart(rows, yMeta, xIsDate) {
       <span class="bar-track"><span class="bar-fill" style="width:${Math.max(2, (Number(r.v) / max) * 100).toFixed(1)}%"></span></span>
       <span class="bar-val">${esc(fmt(r.v, yMeta, { decimals: !Number.isInteger(Number(r.v)) }))}</span>
     </div>`).join('')}</div>`;
+}
+
+// The goal chart and the sentence under it ("On track: heading for 71.2 by 1 Mar, goal 70").
+function goalChartBody(b, rows, yMeta, h, ctx) {
+  const cache = new Map();
+  const g = b.goal != null ? resolveValue(b.goal, h, [], ctx, cache) : null;
+  const goal = g && g.raw !== null && g.raw !== '' && Number.isFinite(Number(g.raw)) ? Number(g.raw) : null;
+  let proj = null;
+  let note = '';
+  if (b.projection === true) {
+    const by = resolveValue(b.by, h, [], ctx, cache);
+    const byDay = dayNumber(by.raw);
+    const p = byDay === null ? null : project(rows.map((r) => ({ day: dayNumber(r.x), y: Number(r.y) })).filter((r) => r.day !== null), byDay, goal);
+    if (p) {
+      proj = { day: byDay, value: p.value };
+      const when = fmtDate(dayString(byDay));
+      note = `Heading for ${fmt(p.value, yMeta)} by ${when}.`;
+      if (goal !== null && p.onTrack !== null) note += p.onTrack ? ` On track for the goal of ${fmt(goal, yMeta)}.` : ` ${fmt(Math.abs(p.gap), yMeta)} from the goal of ${fmt(goal, yMeta)}.`;
+    } else note = 'Add a few more entries on different days to see where this is heading.';
+  }
+  return `${goalChart(rows, yMeta, goal, proj)}${note ? `<p class="chart-note">${esc(note)}</p>` : ''}`;
 }
 
 function chartBlock(b, h, ctx) {
@@ -627,6 +704,7 @@ function chartBlock(b, h, ctx) {
     rows = rows.slice(-(b.limit || 30));
     if (!rows.length) body = '<p class="empty">No data yet.</p>';
     else if (b.kind === 'bar') body = barChart(rows.slice(-12).map((r) => ({ g: r.x, v: r.y })), yMeta, DATE_KINDS.includes(xMeta.kind));
+    else if (b.goal != null || b.projection === true) body = goalChartBody(b, rows, yMeta, h, ctx);
     else body = lineChart(rows, yMeta);
   }
   return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<div class="card pad">${body}</div></section>`;
@@ -875,7 +953,7 @@ const groupLabel = (g) => (g.value === null || g.value === undefined || g.value 
 // Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
 function nodeText(v, h, rc, ctx, cache, badge = false) {
   if (v == null || v === '') return '';
-  if (isAggValue(v)) return resolveValue(v, h, rc, ctx, cache || new Map()).text; // 0.14.0 table aggregate
+  if (isAggValue(v) || isDerivedValue(v)) return resolveValue(v, h, rc, ctx, cache || new Map()).text; // 0.14.0 table aggregate, 0.15.0 derived values
   if (isCalcObj(v)) {
     const r = evalCalc(v, h, rc, ctx, cache || new Map());
     if (!r || r.text === '') return '';
@@ -1061,6 +1139,21 @@ function progressHtml(n, h, rc, ctx, cache) {
 }
 
 // -- loading rows: one query per collection level --
+// Rows sorted by a value worked out for each row (sort: {by, dir}, 0.15.0), the empty ones last, ties in row order.
+// Plain `rows` are { id, values }; `limit` keeps the first rows after sorting.
+const SORT_FETCH_MAX = 1000;
+export function sortRowsByValue(rows, n, h, ctx, limit, cache = new Map()) {
+  const mul = n.sort.dir === 'desc' ? -1 : 1;
+  const blank = (k) => k === null || k === undefined || k === '' || (typeof k === 'number' && !Number.isFinite(k));
+  const keyed = rows.map((r, i) => ({ r, i, k: resolveValue(n.sort.by, h, [{ slot: n.slot, id: r.id, values: r.values }], ctx, cache).raw }));
+  keyed.sort((a, b) => {
+    const ab = blank(a.k), bb = blank(b.k);
+    if (ab || bb) return ab && bb ? a.i - b.i : ab ? 1 : -1;
+    const c = typeof a.k === 'number' && typeof b.k === 'number' ? a.k - b.k : String(a.k) < String(b.k) ? -1 : String(a.k) > String(b.k) ? 1 : 0;
+    return c === 0 ? a.i - b.i : c * mul;
+  });
+  return keyed.slice(0, limit).map((x) => x.r);
+}
 function loadCollection(n, h, ctx, parentIds, enclosing) {
   const slot = n.slot;
   const need = h.need(slot);
@@ -1077,7 +1170,8 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
   for (const c of extraConds(n, h, ctx)) { conds.push(c.sql); params.push(...c.params); }
   // groupBy (section 12) is the same single query, ordered by the group first.
   const gc = n.groupBy && h.meta(slot, n.groupBy) ? `${h.C(slot, n.groupBy)} ASC, ` : '';
-  const order = typeof n.reorder === 'string' && h.meta(slot, n.reorder) ? orderBy(h, slot, n.reorder) : gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
+  const byValue = !!n.sort && n.sort.by !== undefined;
+  const order = byValue ? 'rowid ASC' : typeof n.reorder === 'string' && h.meta(slot, n.reorder) ? orderBy(h, slot, n.reorder) : gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
   const toRow = (r) => { const { __rid, __n, ...values } = r; return { id: Number(__rid), values }; };
   const out = new Map();
   if (sc) {
@@ -1086,16 +1180,19 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
     const refC = h.C(slot, sc.ref);
     conds.unshift(`${refC} IN (${ids.map(() => '?').join(', ')})`);
     params.unshift(...ids);
-    const rows = cq(`SELECT * FROM (SELECT ${sel}, ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${order}) AS "__n" FROM ${h.T(slot)} WHERE ${conds.join(' AND ')}) WHERE "__n" <= ? ORDER BY "__n"`, [...params, limit]);
+    const rows = byValue
+      ? cq(`SELECT ${sel} FROM ${h.T(slot)} WHERE ${conds.join(' AND ')} ORDER BY ${refC}, rowid ASC LIMIT ?`, [...params, SORT_FETCH_MAX])
+      : cq(`SELECT * FROM (SELECT ${sel}, ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${order}) AS "__n" FROM ${h.T(slot)} WHERE ${conds.join(' AND ')}) WHERE "__n" <= ? ORDER BY "__n"`, [...params, limit]);
     for (const r of rows) {
       const key = String(r[sc.ref]);
       if (!out.has(key)) out.set(key, []);
       out.get(key).push(toRow(r));
     }
+    if (byValue) { const vc = new Map(); for (const [k, list] of out) out.set(k, sortRowsByValue(list, n, h, ctx, limit, vc)); }
     return out;
   }
-  const rows = cq(`SELECT ${sel} FROM ${h.T(slot)} ${andWhere(conds)} ORDER BY ${order} LIMIT ?`, [...params, limit]);
-  out.set('*', rows.map(toRow));
+  const rows = cq(`SELECT ${sel} FROM ${h.T(slot)} ${andWhere(conds)} ORDER BY ${order} LIMIT ?`, [...params, byValue ? SORT_FETCH_MAX : limit]);
+  out.set('*', byValue ? sortRowsByValue(rows.map(toRow), n, h, ctx, limit) : rows.map(toRow));
   return out;
 }
 // Fetch every nested collection of a template for all rows of this level at once, then go one level down.
@@ -1212,6 +1309,15 @@ function tkEnv(h, ctx, rc, cache) {
     whenOk: (w) => whenOk(w, rc, h),
     child: (c, addr) => childHtml(c, addr, h, ctx, rc, cache),
     action: (n, addr) => sectionActionHtml(n, addr, rc, ctx),
+    ...rowHooks(h, ctx, rc, cache),
+  };
+}
+// 0.15.0: matrix cells, board cards and calendar entries are nodes drawn once per row of a slot. `row` draws one with that
+// row enclosing it; `prep` batches the calcs and nested collections its template holds, as a collection does.
+function rowHooks(h, ctx, rc, cache) {
+  return {
+    row: (c, addr, row) => childHtml(c, addr, h, ctx, [...rc, row], cache),
+    prep: (tpl, rows, slot) => { batchCalcs(tpl, rows, slot, h, ctx, cache); prefetch(tpl, rows, slot, h, ctx, cache); },
   };
 }
 const buttonAttrs = (b) => (b.action ? `data-act="flow-${esc(b.action)}" data-slot="${esc(b.slot)}"` : `data-act="go" data-to="${esc(b.to)}"`);
@@ -1424,6 +1530,15 @@ function insertRow(h, slot, vals, iface = null) {
   }
 }
 
+// Put back what an update action changed (Undo): `prev` is { column: value } as the action returned it.
+export function restoreRowValues(iface, slot, id, prev) {
+  const h = helpers(iface);
+  writable(iface, slot);
+  const keys = Object.keys(prev || {}).filter((k) => h.meta(slot, k));
+  if (!keys.length || !validId(id)) return;
+  run(`UPDATE ${h.T(slot)} SET ${keys.map((k) => `${h.C(slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...keys.map((k) => prev[k]), Number(id)]);
+}
+
 // Run an action. insert, start, stamp and finish write here; delete is only resolved (the app confirms it, then
 // uses js/rows.js). Returns { op, table, ... }. Throws Errors with a message fit to show.
 //   extra.group           { value } the group an action inside a groupTemplate was tapped in ($group)
@@ -1457,6 +1572,20 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
     const withSeconds = `${now}:${String(currentNow().getSeconds()).padStart(2, '0')}`;
     run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map((k) => (secs.has(k) ? withSeconds : now)), last.id]);
     return { op: 'stamp', table: b.table };
+  }
+  if (node.op === 'update') {
+    // 0.15.0: set columns of the enclosing row. Returns what the columns held before, so the app can offer Undo.
+    if (!last) throw new Error('There is no row to update here.');
+    const b = writable(iface, last.slot);
+    const vals = insertValues(iface, h, last.slot, node.set, env);
+    const keys = [...vals.keys()];
+    if (!keys.length) throw new Error('Nothing to update.');
+    const cur = query(`SELECT ${keys.map((k) => `${h.C(last.slot, k)} AS ${qi(k)}`).join(', ')} FROM ${h.T(last.slot)} WHERE rowid = ?`, [last.id])[0];
+    if (!cur) throw new Error('That row no longer exists.');
+    const prev = Object.fromEntries(keys.map((k) => [k, cur[k] === undefined ? null : cur[k]]));
+    const changed = keys.filter((k) => String(prev[k] ?? '') !== String(vals.get(k) ?? ''));
+    if (changed.length) run(`UPDATE ${h.T(last.slot)} SET ${changed.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...changed.map((k) => vals.get(k)), last.id]);
+    return { op: 'update', table: b.table, slot: last.slot, id: last.id, prev, changed: changed.length > 0, label: node.label };
   }
   if (node.op === 'finish') {
     if (node.target === 'row') {
@@ -1634,6 +1763,7 @@ export function renderScreenParts(iface, screenId, opts = {}) {
     whenOk: () => true,
     child: (c, addr) => nested(c, addr, cache),
     action: (n, addr) => sectionActionHtml(n, addr, [], ctx),
+    ...rowHooks(h, ctx, [], cache),
   });
   function nested(c, addr, cache) {
     if (!c || typeof c !== 'object') return '';
@@ -1714,6 +1844,16 @@ export function typedValue(v, meta, f, label) {
   if (meta.kind === 'duration') {
     const n = parseDuration(v);
     if (n === null) throw new Error(`${label} must look like mm:ss, h:mm:ss or a number of minutes.`);
+    return n;
+  }
+  if (meta.kind === 'time') {
+    const t = parseTime(v);
+    if (t === null) throw new Error(`${label} must be a time like 09:30.`);
+    return t;
+  }
+  if (meta.kind === 'weekday') {
+    const n = parseWeekday(v);
+    if (n === null) throw new Error(`${label} must be a weekday (Monday to Sunday).`);
     return n;
   }
   if (meta.kind === 'choice') {
@@ -1819,6 +1959,8 @@ export function editFields(iface, slot, id) {
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
     else if (c.kind === 'duration') value = fmtDuration(raw);
     else if (c.kind === 'tags') value = tagsText(raw);
+    else if (c.kind === 'time') value = fmtTime(raw);
+    else if (c.kind === 'weekday') value = parseWeekday(raw) === null ? '' : String(parseWeekday(raw));
     // The first form field for this column on any screen decides how it is edited (options, control, min, max, step...).
     const ff = fieldSettings(iface.spec, slot, c.key);
     const d = fieldDesc(ff, c, true);
@@ -1849,6 +1991,68 @@ export function updateRow(iface, slot, id, formData) {
   }
   if (!sets.length) throw new Error('Nothing to change.');
   run(`UPDATE ${h.T(slot)} SET ${sets.join(', ')} WHERE rowid = ?`, [...vals, Number(id)]);
+  return { table: h.table(slot) };
+}
+
+// ---- 0.15.0: the data-shaped pieces write through these ----
+
+// A board with move: true: move one card to another option of its column (an UPDATE of that one column).
+export function moveBoardCard(iface, addr, rowId, option) {
+  const hit = nodeAt(iface.spec, addr);
+  const n = hit && hit.node;
+  if (!n || n.type !== 'board' || n.move !== true) throw new Error('That board can no longer move cards.');
+  const h = helpers(iface);
+  const b = writable(iface, n.slot);
+  const meta = h.meta(n.slot, n.col);
+  if (!meta || !Array.isArray(meta.options) || !meta.options.includes(option)) throw new Error('That column is no longer on the board.');
+  if (!validId(rowId)) throw new Error('That card no longer exists.');
+  const cur = query(`SELECT ${h.C(n.slot, n.col)} AS v FROM ${h.T(n.slot)} WHERE rowid = ?`, [Number(rowId)])[0];
+  if (!cur) throw new Error('That card no longer exists.');
+  if (cur.v === option) return { table: b.table, moved: false };
+  run(`UPDATE ${h.T(n.slot)} SET ${h.C(n.slot, n.col)} = ? WHERE rowid = ?`, [option, Number(rowId)]);
+  return { table: b.table, moved: true };
+}
+
+// A tap on a matrix cell with add: "toggle". An empty cell gets a row with just its x and y; a filled one returns the
+// ids of its rows for the app to delete (with the usual Undo). -> { op: 'added', table } | { op: 'remove', slot, ids, label }
+export function matrixTap(iface, addr, xi, yi, ctx = {}) {
+  const c = matrixCell(iface, addr, xi, yi, { iface, filters: ctx.filters || {}, now: ctx.now || null, screenId: ctx.screenId });
+  if (c.node.add !== 'toggle') throw new Error('That table does not toggle rows.');
+  const h = helpers(iface);
+  const b = writable(iface, c.slot);
+  const conds = [axisCond(h, c.slot, c.xa, c.xi), axisCond(h, c.slot, c.ya, c.yi)];
+  const ids = query(`SELECT rowid AS id FROM ${h.T(c.slot)} WHERE ${conds.map((x) => x.sql).join(' AND ')} ORDER BY rowid`, conds.flatMap((x) => x.params)).map((r) => Number(r.id));
+  if (ids.length) return { op: 'remove', slot: c.slot, ids, label: c.label };
+  const vals = new Map();
+  for (const [k, v] of Object.entries(c.fixed)) vals.set(k, typedValue(String(v), h.meta(c.slot, k), null, k));
+  insertRow(h, c.slot, vals, iface);
+  return { op: 'added', table: b.table, label: c.label };
+}
+
+// The fields of the "add" sheet a matrix cell or a calendar day opens: every column of the slot except the ones the tap fixed.
+export function addRowFields(iface, slot, fixed = {}) {
+  const h = helpers(iface);
+  const fields = h.need(slot).columns.filter((c) => c.kind !== 'ref' && !(c.key in fixed)).map((c) => {
+    const ff = fieldSettings(iface.spec, slot, c.key);
+    const d = fieldDesc(ff, c, true);
+    return { ...d, label: ff && ff.label ? ff.label : c.label || colLabel(c), value: c.kind === 'boolean' ? '0' : '', ...(c.kind === 'tags' ? { used: usedTags(h, slot, c.key) } : {}) };
+  });
+  return { slot, label: slotLabel(iface, slot), table: h.table(slot), fields };
+}
+// Save the add sheet: one INSERT. The fixed values and the typed ones go through the same checks as a form.
+export function addRowFromSheet(iface, slot, formData, fixed = {}) {
+  const h = helpers(iface);
+  writable(iface, slot);
+  const vals = new Map();
+  for (const c of h.need(slot).columns) {
+    if (c.kind === 'ref') continue;
+    const fixedHere = c.key in fixed;
+    const v = fixedHere ? String(fixed[c.key]) : String(formData.get(c.key) ?? '').trim();
+    if (c.kind === 'boolean') { vals.set(c.key, isTrue(v) ? 1 : 0); continue; }
+    if (v === '') continue;
+    vals.set(c.key, typedValue(v, c, fixedHere ? null : fieldSettings(iface.spec, slot, c.key), c.label || colLabel(c)));
+  }
+  insertRow(h, slot, vals, iface);
   return { table: h.table(slot) };
 }
 

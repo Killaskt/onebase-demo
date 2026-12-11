@@ -11,8 +11,9 @@ import {
   tableLabel, usageLine, activityGrid, activityLine, backupAge, needsBackupNudge, nudgeText, hasRealData, freeUsage, refill,
   ownCost, maskKey, findLookalikes, lookalikeText, lockedColumn, linkWarning, lastAddedText, PERIODS, readableWhen, dateInputType,
 } from './base.js';
-import { tableStats, activityValues, tableRows, tableSummary, sortOptions, distinctValues, fieldStats, addedColumn, linkColumns, getEntry, tableInfo, tagColumns, tagValues } from './base-data.js';
+import { tableStats, activityValues, tableRows, tableSummary, sortOptions, distinctValues, fieldStats, addedColumn, linkColumns, getEntry, tableInfo, tagColumns, tagValues, timeColumns } from './base-data.js';
 import { parseTags } from './tags.js';
+import { fmtTime, weekdayName, parseWeekday, WEEKDAY_NAMES } from './times.js';
 import { tagsFieldHtml } from './tag-input.js';
 
 // Where the last backup time is kept (this phone only, like the key; a backup file never holds it).
@@ -221,8 +222,8 @@ export function exploreScreen({ now = new Date(), icons = new Map() } = {}) {
 // ---------- one table ----------
 
 // The label, sub line and value of one entry in the list, from its columns.
-function entryParts(row, info, links, addedCol, tagCols = new Set()) {
-  const data = info.filter((c) => !lockedColumn(c) && !links.has(c.name) && !tagCols.has(c.name));
+function entryParts(row, info, links, addedCol, tagCols = new Set(), tw = new Map()) {
+  const data = info.filter((c) => !lockedColumn(c) && !links.has(c.name) && !tagCols.has(c.name) && !tw.has(c.name));
   const text = data.find((c) => c.kind === 'text' && row[c.name] != null && row[c.name] !== '');
   const numCol = data.find((c) => c.kind === 'number');
   const title = text ? String(row[text.name]) : `Entry ${row.__rid}`;
@@ -233,7 +234,7 @@ function entryParts(row, info, links, addedCol, tagCols = new Set()) {
     if (lockedColumn(c) || tagCols.has(c.name) || c.name === addedCol || (text && c.name === text.name) || (numCol && c.name === numCol.name)) continue;
     const v = row[c.name];
     if (v == null || v === '') continue;
-    sub.push(`${c.name.replace(/_/g, ' ')} ${readableWhen(v)}`);
+    sub.push(`${c.name.replace(/_/g, ' ')} ${tw.get(c.name) === 'weekday' ? weekdayName(v, false) : tw.get(c.name) === 'time' ? fmtTime(v) : readableWhen(v)}`);
   }
   // Tags (0.14.0) show as chips under the entry, not as their stored JSON.
   const tags = [...tagCols].flatMap((c) => parseTags(row[c]));
@@ -258,6 +259,7 @@ function entriesPanel(v, now) {
   const info = tableInfo(table);
   const links = linkColumns(table);
   const tagCols = tagColumns(table);
+  const tw = timeColumns(table);
   const added = addedColumn(info);
   const state = { q: v.q, sort: v.sort, period: v.period, filter: v.filter };
   const r = tableRows(table, state, { now });
@@ -267,7 +269,7 @@ function entriesPanel(v, now) {
   // A field filter for the first text column with a handful of values.
   let field = '';
   for (const c of info) {
-    if (lockedColumn(c) || c.kind !== 'text' || links.has(c.name) || tagCols.has(c.name)) continue;
+    if (lockedColumn(c) || c.kind !== 'text' || links.has(c.name) || tagCols.has(c.name) || tw.has(c.name)) continue;
     const vals = distinctValues(table, c.name);
     if (!vals || vals.length < 2) continue;
     const cur = v.filter && v.filter.col === c.name ? String(v.filter.value) : '\u0000all';
@@ -278,7 +280,7 @@ function entriesPanel(v, now) {
   const sorts = sortOptions(info, links);
   const sort = `<label class="chip-select"><span class="sr-only">Sort</span><select data-change="tv-sort">${sorts.map((o) => opt(o.id, o.label, v.sort || 'newest')).join('')}</select></label>`;
   const list = r.rows.map((row) => {
-    const p = entryParts(row, info, links, added, tagCols);
+    const p = entryParts(row, info, links, added, tagCols, tw);
     return `<button class="row item tap entry-row" type="button" data-act="entry-open" data-rid="${esc(String(row.__rid))}"><span class="item-main"><span class="item-title">${esc(p.title)}</span>${p.sub ? `<span class="item-sub">${esc(p.sub)}</span>` : ''}${p.tags.length ? `<span class="tk-badges tv-tags">${p.tags.map((t) => `<span class="tk-badge">${esc(t)}</span>`).join('')}</span>` : ''}</span>${p.value ? `<span class="item-value">${esc(p.value)}</span>` : ''}</button>`;
   }).join('');
   const shown = r.rows.length < r.matching ? `${fmtCount(r.rows.length)} of ${fmtCount(r.matching)} shown` : `${fmtCount(r.matching)} shown`;
@@ -291,7 +293,7 @@ function entriesPanel(v, now) {
     <div class="sheet-actions tv-actions"><button class="btn" type="button" data-act="table-csv">${I.download}Export CSV</button><button class="btn primary" type="button" data-act="table-ask">${I.agent}Ask about this</button></div>`;
 }
 
-const KIND_WORD = { number: 'Number', text: 'Text', date: 'Date', datetime: 'Date and time', boolean: 'Yes or no', tags: 'Tags' };
+const KIND_WORD = { number: 'Number', text: 'Text', date: 'Date', datetime: 'Date and time', boolean: 'Yes or no', tags: 'Tags', time: 'Time of day', weekday: 'Weekday' };
 function fieldsPanel(table) {
   const rows = fieldStats(table).map((f) => `<div class="row item"><span class="item-main"><span class="item-title">${esc(f.name.replace(/_/g, ' '))}</span>
       <span class="item-sub">${f.locked ? 'Entry number · set by OneBase, can\'t be changed' : `${esc(f.links ? `Links to ${tableLabel(f.links)}` : KIND_WORD[f.kind] || 'Text')} · filled in ${esc(fmtCount(f.filled))} of ${esc(fmtCount(f.total))}`}</span></span></div>`).join('');
@@ -315,6 +317,7 @@ export function entrySheet(s) {
   const info = tableInfo(s.table);
   const links = linkColumns(s.table);
   const tagCols = tagColumns(s.table);
+  const tw = timeColumns(s.table);
   const field = (c) => {
     const id = `ef-${c.name}`;
     const name = c.name.replace(/_/g, ' ');
@@ -328,6 +331,9 @@ export function entrySheet(s) {
     if (lockedColumn(c)) return `<div class="row field ro"><span class="field-label">${esc(name)}</span><span class="ro-val"><b>${esc(String(row[c.name] ?? row.__rid))}</b> · can't be changed</span></div>`;
     const stored = row[c.name] == null ? '' : String(row[c.name]);
     const v = s.values && c.name in s.values ? s.values[c.name] : stored;
+    // 0.15.0: a time of day edits in the phone's time picker, a weekday in a list (Monday first); both keep their stored shape.
+    if (tw.get(c.name) === 'time') return `<label class="row field" for="${esc(id)}"><span class="field-label">${esc(name)}</span><input id="${esc(id)}" name="${esc(c.name)}" type="time" value="${esc(fmtTime(v))}" data-orig="${esc(stored)}" autocomplete="off"></label>`;
+    if (tw.get(c.name) === 'weekday') { const cur = parseWeekday(v); return `<label class="row field" for="${esc(id)}"><span class="field-label">${esc(name)}</span><select id="${esc(id)}" name="${esc(c.name)}" data-orig="${esc(stored)}"><option value=""${cur === null ? ' selected' : ''}></option>${WEEKDAY_NAMES.map((d, i) => `<option value="${i + 1}"${cur === i + 1 ? ' selected' : ''}>${d}</option>`).join('')}</select></label>`; }
     // Dates edit in the phone's own date / date-and-time picker when that keeps the stored shape; a value with a time zone
     // stays text. Either way the readable form ("9 Dec, 18:05") sits under the field name. data-orig lets Save skip fields nobody touched (stored as they were).
     const type = c.kind === 'number' || links.has(c.name) ? 'text' : dateInputType(stored, c.kind);

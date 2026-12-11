@@ -248,3 +248,54 @@ How:
 
 ### 2026-12-11: PR A reviewed by the lead and merged into the dev branch
 Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-only floating-nav failures, screenshots checked (spending −35% now shows the good tone via `better: "down"`). Merged `claude/toolkit-pr-a` into `claude/eager-mendel-xc3ns6`; PR to main next (standing approval: merge on green CI). Next: PR B.
+
+## PR B stage 1 log (0.15.0: data-shaped pieces)
+- Built: column kinds `time` (TEXT "HH:MM") and `weekday` (INTEGER 1-7, Monday first) in the validator, storage, forms
+  (`<input type="time">` / a weekday select), My Base display and edit, CSV export (weekday written by name) and import
+  (`convertCell`: `9am`, `9.30`, `Fri` read in; unreadable cells are bad cells). My Base and import find them through app
+  bindings like tags, not the SQL type. Containers `matrix`, `board`, `calendar`; elements `heatmap`, `sparkline`.
+  Matrix and calendar have `nav` (previous/next; view state `nav:<addr>`, selected day `sel:<addr>`).
+- New files: `js/times.js`, `js/data-shapes.js` (pure date/axis/grid/series maths), `js/render-data.js` (drawing). All in `sw.js` FILES.
+  Version 0.15.0; `FEATURES_0_15` makes `addMinVersion` and the validator require minVersion 0.15.0.
+- Lint: writable matrix without `add`, date-axis matrix without `nav`, writable board without `move`, board/calendar with no way
+  to add rows. Wrong column kinds (heatmap on a non-date, board on a non-choice, matrix axis kind) are validator errors.
+- Deviations: `matrix.add` also accepts `"toggle"` (one tap adds or removes a row, with Undo); calendar `nav` is on by default
+  and it has `add: true` (opens the add sheet for the picked day); board shows an "Other" column for unknown values and moves
+  with prev/next buttons through `moveBoardCard` (an internal UPDATE; the spec `update` action is stage 2); heatmap/sparkline
+  `scope` also takes `"parent"`; matrix limits 7 columns x 12 rows, scrolls sideways inside its own box (min cell 60px) with a
+  sticky row header, so a 7-day matrix scrolls a little at 390px; heatmap uses divs, ink-toned.
+- Tests: `times` (5), `data-shapes` (17), `toolkit-data` validator/lint (33), `render-data` against sql.js (9), plus the
+  showcase fixtures (habits, job hunt, timetable, plans, trends) validated and lint-clean in `lint-toolkit.test.mjs`.
+  e2e `tests/e2e/toolkit-b.spec.mjs` (10: five showcases, light and dark). Unit total 1722, all green; golden regression green.
+- Fix found in the screenshots: matrix row headers wrapped letter by letter and cells broke words ("Math/s"); row headers are now
+  nowrap and cells have a 3.75rem minimum.
+- Not in this stage (stage 2): `update` action, backlinks, sheets, chart goal/projection, derived values, sort-by-value.
+
+## PR B stage 2 log (0.15.0: behaviour pieces)
+- Built: `update` action (`target: "row"`, validated against the table, no ref/flow columns, write access; undo toast "Updated"
+  through `restoreRowValues`); `backlinks` element (in a template, newest first, `limit` 1-20 default 5, "+N more", `empty` text,
+  default template of the first text column); screens with `present: "sheet"` (stack entries, close by button, backdrop and
+  Escape, focus on open, a form `then` closes the sheet first); line-chart `goal` and `projection` (goal line, dashed projection,
+  plain-words sentence under the chart); derived values `ratio`, `left`, `next_due`, `days_left`, `projection` (pure maths in
+  new `js/derived.js`, in `sw.js` FILES; UTC dates; no value instead of NaN or Infinity); sort by value `sort: {by, dir}`
+  (empty values last, ties keep row order).
+- Design fixes: matrix grid is `minmax(0,1fr)` columns so 7 columns fit 390px with no sideways scroll; heatmap and calendar use
+  the app accent at 4 stepped opacities over a faint neutral empty cell (dark mode: stronger is brighter); apps with no look use
+  OneBase amber through `--tk-heat-dflt`.
+- Lint: sheet with more than 8 blocks, backlinks limit above 10, projection chart limit below 5 (my own additions). All in
+  `FEATURES_0_15`, so `addMinVersion` covers them.
+- Deviations: `update` only on the enclosing row (no matching-rows target); `backlinks` only inside a template; `goal` and
+  `projection` only on ungrouped line charts (donut/area/scatter and bar `stack` not built); matrix cell tap width relaxed to
+  36px (height 44) so 7 columns fit, with the e2e check relaxed for `.tk-mx-cell` only; derived values work in toolkit nodes,
+  card text and `sort.by`, not in stats items; the sheet has no focus trap beyond focusing the dialog.
+- Tests: `derived` (18), `toolkit-stage2` (40; validator, update + undo, backlinks, sheet, derived, sort, goal chart, lint);
+  slice4 and toolkit-spec updated for the new file and message. Unit total 1780, all green. e2e `toolkit-b.spec.mjs` 17.
+  Screenshots in the session scratchpad `pr-b/`.
+- Fixes found in screenshots: timetable cell words broke letter by letter (now nowrap ellipsis, 11px); matrix sticky headers
+  showed tinted blocks in looked apps (removed); garden card subtitle showed raw `$row.every` (fixture uses a text child).
+- Not done: builder prompt (PR D).
+
+### 2026-12-11: PR B reviewed by the lead
+Stages 1 and 2 reviewed: unit 1780 pass, e2e green except the known local-only floating-nav failure, screenshots checked at 390 px in light and dark (matrix fits, heatmap uses the accent, sheet, backlinks and the projection chart draw well). Accepted: matrix cells are 36 px wide (above the 24 px WCAG minimum; 44 px tall), with the width check relaxed only in this PR's own new e2e test.
+For the design pass (3d): `days_left` shows "-6" for overdue; show "6 days overdue" instead.
+Process note: after a squash merge, base the next PR's worktree on the new `main`, or carry commits over with a cherry-pick (a plain merge conflicts on every file because the squash leaves no shared history).

@@ -5,6 +5,7 @@ import { query, run, batch, qi, validIdent, userTables, columns, rowCount, kindO
 import { editGuard, periodStart, dayKey, lockedColumn } from './base.js';
 import { installedInterfaces } from './rows.js';
 import { tagsText, allTags } from './tags.js';
+import { weekdayName } from './times.js';
 
 const day10 = (col) => `substr(CAST(${qi(col)} AS TEXT), 1, 10)`;
 const DATEISH = (c) => kindOf(c.type) === 'date' || kindOf(c.type) === 'datetime';
@@ -123,6 +124,21 @@ export function tagColumns(table, interfaces = installedInterfaces()) {
   return out;
 }
 
+// The columns of a table that apps bind as a time of day or a weekday (0.15.0): Map name -> 'time' | 'weekday'. A time is
+// stored as HH:MM text, a weekday as a whole number 1 to 7 (Monday first); the table view shows "09:30" and "Mon", the edit
+// sheet uses the phone's time picker and a weekday list, and Export CSV writes the weekday as its name.
+export function timeColumns(table, interfaces = installedInterfaces()) {
+  const out = new Map();
+  for (const i of interfaces) {
+    for (const n of (i.spec && Array.isArray(i.spec.needs) ? i.spec.needs : [])) {
+      const b = i.bindings && i.bindings[n.slot];
+      if (!b || b.table !== table) continue;
+      for (const c of n.columns || []) if (c && (c.kind === 'time' || c.kind === 'weekday') && b.columns && validIdent(b.columns[c.key])) out.set(b.columns[c.key], c.kind);
+    }
+  }
+  return out;
+}
+
 // Every tag used in a tags column, most used first (the chip input's suggestions).
 export function tagValues(table, col) {
   if (!validIdent(table) || !validIdent(col)) return [];
@@ -208,7 +224,8 @@ export function tableCsvRows(table, state = {}, { now = new Date() } = {}) {
   const w = whereFor(table, info, state, now);
   const rows = query(`SELECT * FROM ${qi(table)}${w.sql}${orderFor(info, state.sort)}`, w.params);
   const tags = tagColumns(table);
-  return { header: info.map((c) => c.name), rows: rows.map((r) => info.map((c) => (tags.has(c.name) ? tagsText(r[c.name]) : r[c.name]))) };
+  const tw = timeColumns(table);
+  return { header: info.map((c) => c.name), rows: rows.map((r) => info.map((c) => (tags.has(c.name) ? tagsText(r[c.name]) : tw.get(c.name) === 'weekday' ? weekdayName(r[c.name], false) : r[c.name]))) };
 }
 
 // Summary tiles over what is shown: entries, and for the first number column its average and highest.
@@ -216,7 +233,8 @@ export function tableSummary(table, state = {}, { now = new Date(), interfaces =
   const info = tableInfo(table);
   const w = whereFor(table, info, state, now);
   const links = linkColumns(table, interfaces);
-  const numCol = info.find((c) => !lockedColumn(c) && !links.has(c.name) && c.kind === 'number' && validIdent(c.name));
+  const tw = timeColumns(table, interfaces);
+  const numCol = info.find((c) => !lockedColumn(c) && !links.has(c.name) && !tw.has(c.name) && c.kind === 'number' && validIdent(c.name));
   const tiles = [];
   const n = Number(query(`SELECT COUNT(*) AS n FROM ${qi(table)}${w.sql}`, w.params)[0].n);
   // Short labels so three tiles fit at phone width; `of` is the small second line (the period or the field).
@@ -243,8 +261,9 @@ export function fieldStats(table, interfaces = installedInterfaces()) {
   const total = rowCount(table);
   const parents = linkColumns(table, interfaces);
   const tags = tagColumns(table, interfaces);
+  const tw = timeColumns(table, interfaces);
   return info.filter((c) => validIdent(c.name)).map((c) => ({
-    name: c.name, kind: tags.has(c.name) ? 'tags' : c.kind, locked: lockedColumn(c), total,
+    name: c.name, kind: tags.has(c.name) ? 'tags' : tw.get(c.name) || c.kind, locked: lockedColumn(c), total,
     filled: Number(query(`SELECT COUNT(*) AS n FROM ${qi(table)} WHERE ${qi(c.name)} IS NOT NULL AND CAST(${qi(c.name)} AS TEXT) <> ''`)[0].n),
     links: parents.get(c.name) || null,
   }));

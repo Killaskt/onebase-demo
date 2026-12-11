@@ -1,6 +1,7 @@
-# Toolkit v2: exact spec shapes (DRAFT for Shaz's approval, step 2)
+# Toolkit v2: exact spec shapes (approved 2026-12-11)
 
-Status: draft written 2026-12-11 by the lead (Claude Code). Nothing here is built. Once approved, this file is the
+Status: approved by Shaz 2026-12-11 with three additions (tags, long text, backlinks) and photos moved to a later PR.
+Nothing here is built yet; each piece is marked as built in `docs/toolkit-v2-implementation.md`. Once approved, this file is the
 contract that the validator (`js/spec.js`), renderer (`js/render.js`), lint (`js/lint.js`) and builder prompt
 (`js/agent.js` SYSTEM) implement. The brief and the reasons behind it are in `docs/toolkit-v2.md`.
 
@@ -91,6 +92,7 @@ Pixel values (scaled by density: roomy ×1.15, compact ×0.85): `xs` 4, `sm` 8, 
 {"type":"sparkline","of":slot,"x":dateCol,"y"?:col,"agg"?,"bucket"?:"day|week|month","range"?,"where"?,"scope"?}
 {"type":"heatmap","of":slot,"col":dateCol,"weeks"?:4-26,"value"?:{"agg","col"},"where"?,"scope"?}   // a GitHub-style square per day
 {"type":"field","col":col,"label"?}                             // edit one column of the enclosing row in place (text, choice, date, number)
+{"type":"backlinks","of":slot,"ref":refCol,"template"?:node,"limit"?,"empty"?}  // rows of `of` whose ref points at the enclosing row ("mentioned in"); PR B
 {"type":"divider"} {"type":"spacer","size"?:"sm|md|lg"}
 ```
 
@@ -100,8 +102,13 @@ Cut from the earlier draft, as covered by the above: `chip` (a badge, or a filte
 
 ### New column kinds
 
-`"time"` (HH:MM, for timetables), `"weekday"` (1–7, Monday first; repeating weekly entries) and `"photo"` (the id of a
-picture kept on the device, see Photos).
+- `"tags"`: several labels per row ("work, health"), stored as a JSON array of strings in a text column. A form shows
+  chips with an add box that suggests tags already used. `filter` on a tags column shows a chip per tag; `where` gains
+  `{"col","op":"has","value"}`; a `badge` of a tags column shows one chip per tag. (PR A)
+- `"longtext"`: notes and journal entries. A multi-line box in forms; a `text` element shows it as paragraphs; in a list
+  `subtitle` it shows a one-line preview. Line breaks kept, no markdown. (PR A)
+- `"time"` (HH:MM, for timetables) and `"weekday"` (1–7, Monday first; repeating weekly entries). (PR B)
+- `"photo"`: later PR (see Photos).
 
 ## Value sources (VALUE)
 
@@ -156,7 +163,11 @@ user's table schema, so a dashboard app declares read-only slots on tables other
   The baseline ran without it, so my-day's baseline is "no data to show". The after run must use it, and my-day's
   baseline should be rerun with it for a fair comparison (about 5¢).
 
-## Photos
+## Photos (moved to a later PR, Shaz 2026-12-11)
+
+Use case: progress photos and "my stuff" collections (plants, recipes, wardrobe, wine, books, home inventory). Not
+needed by the ten north-star prompts (plants works with an icon), and it brings storage and backup-size work, so it is
+its own PR right after Toolkit v2. `image`, the `photo` kind and `photo_gallery` wait for it.
 
 A `photo` column holds an id. Pictures are downscaled on the device (as photo import does today) and kept in a local
 store next to the database, never sent anywhere. Backups include them, so backup size and the 30-day nudge copy have to
@@ -221,9 +232,10 @@ Today's `list`, `form`, `stats`, `chart`, `collection`, `card`, `line`, `calcula
 | timetable | Yes: `matrix` (weekday × hour) on `weekday` and `time` columns, a due list | — |
 | routines | Yes: routine cards with `start` + `copy` | — |
 
-## Open points for Shaz
+## Decisions (Shaz, 2026-12-11)
 
-1. Approve or trim the lists. My cuts from the first draft: `chip`, `avatar`, `empty`, `link` (all covered elsewhere).
-2. Photos are the heaviest piece because of storage and backup size. Keep them in v2, or move them to a later PR?
-3. Pager navigation waits for the swipe-gestures PR. OK?
-4. Free builds model: decided by the four-arm test at the end.
+1. Lists approved, with the cuts (`chip`, `avatar`, `empty`, `link`) and three additions: `tags`, `longtext`, `backlinks`.
+2. Photos: a later PR, right after Toolkit v2.
+3. Swipe gestures (and `nav: "pager"`) after Toolkit v2. The in-screen `pager` container stays in PR C.
+4. Free builds model: still decided by the four-arm test at the end.
+5. PR A may start.

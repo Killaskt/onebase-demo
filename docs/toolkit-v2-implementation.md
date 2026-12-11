@@ -20,10 +20,10 @@ The brief is `docs/toolkit-v2.md`; the contract (exact spec shapes) is `docs/too
 | Step | What | Gate |
 | --- | --- | --- |
 | 1 | Baseline: ten north-star prompts on today's build (Sonnet), scored, with screenshots | Shaz OK for cost (given 2026-12-11) |
-| 2 | Final lists and exact spec shapes (`docs/toolkit-v2-spec.md`) | Shaz approves |
-| 3a | PR A, 0.14.0, foundations: shared attributes, `stack` `row` `grid` `section` `scroller`, `collection.layout`, elements `text` `number` `badge` `icon` `ring` `divider` `spacer`, VALUE grammar (table aggregates + `trend`), screen `header`, minVersion gating, lint basics | Shaz merges |
-| 3b | PR B, 0.15.0, data structures: `matrix` `board` `calendar` `heatmap` `sparkline`, `time` + `weekday` kinds, `update` action, sheet screens, chart `goal` / `projection` / new kinds, `left` `next_due` `days_left` `projection` `ratio` | Shaz merges |
-| 3c | PR C, 0.16.0: photos (if kept), `pager`, `copy` on start, `insight`, `open` app | Shaz merges |
+| 2 | Final lists and exact spec shapes (`docs/toolkit-v2-spec.md`) | Approved 2026-12-11 |
+| 3a | PR A, 0.14.0, foundations: shared attributes, `stack` `row` `grid` `section` `scroller`, `collection.layout`, elements `text` `number` `badge` `icon` `ring` `divider` `spacer`, VALUE grammar (table aggregates + `trend`), screen `header`, column kinds `tags` + `longtext`, design tokens, minVersion gating, lint basics. No prompt change, so no server step | Shaz merges |
+| 3b | PR B, 0.15.0, data structures: `matrix` `board` `calendar` `heatmap` `sparkline`, `time` + `weekday` kinds, `update` action, `backlinks`, sheet screens, chart `goal` / `projection` / new kinds, `left` `next_due` `days_left` `projection` `ratio` | Shaz merges |
+| 3c | PR C, 0.16.0: `pager`, `copy` on start, `insight`, `open` app | Shaz merges |
 | 3d | Design pass (after 3c, before the prompt rewrite): tune token values and each new piece's look against screenshots of the ten north-star apps; move today's blocks from hard-coded px onto the same tokens, with before/after screenshots of every gallery app (the parked S2 M6 item) | Shaz approves the look |
 | 4 | PR D: `js/components.js` expansions, builder prompt rewritten as principles + 5-6 varied examples picked per request, new prompt hashes deployed first, lint grown, eval `schema` for my-day | Shaz merges; server hash before merge |
 | 5 | Four-arm test (Haiku/Sonnet × full toolkit/prebuilt-first) and the after run; gallery rebuilt from the north-star set | Shaz OK for cost (~$1.50), then approves the gallery |
@@ -75,6 +75,14 @@ rerun, screenshots), shipped with `/onebase-release`. Notion updated after each 
   `CHROME_PATH=/opt/pw-browsers/chromium`.
 - Baseline scored; sheet, report and the ten specs saved under `docs/toolkit-v2/`. Stopped for Shaz's step-2 approval.
 
+### 2026-12-11: step 2 approved (Shaz)
+
+- Lists approved with three additions: `tags` and `longtext` (PR A) and `backlinks` (PR B), for "Obsidian for your
+  life" (tagging, journals, "mentioned in").
+- Photos moved to their own PR right after Toolkit v2 (use case: progress photos and collections).
+- Swipe gestures after Toolkit v2.
+- PR A may start. Handoff prompt for the agent doing it: "Handoff prompt: PR A" below.
+
 ## Deviations from the spec
 
 None yet.
@@ -117,3 +125,49 @@ None yet.
 | coffee-sleep | 2 × stats, button, list, note | no correlation; no time of the last coffee | `insight`, `time` kind |
 | timetable | stats, button, 2 × cards | no clock-time field; no reminders | `time` + `weekday` kinds, `matrix` (reminders later) |
 | routines | stats, button, list | can't start a workout from a routine | `copy` on `start` |
+
+## Handoff prompt: PR A (paste into a new agent session)
+
+```
+You are building OneBase Toolkit v2, PR A (0.14.0, "foundations"). Work from branch claude/eager-mendel-xc3ns6.
+Read in order: CLAUDE.md; docs/toolkit-v2-implementation.md (plan, engineering approach, log); docs/toolkit-v2-spec.md
+(the approved contract: build exactly the PR A pieces); then only the code a step needs (js/spec.js validator,
+js/render.js renderer, js/lint.js, styles.css, js/look.js; grep, don't read the big files whole).
+In Notion read the Handoff page (427416da20ab81c88db4d08334fffd48) top section and story S3 (433416da20ab81d0a37dda27045db940).
+Follow CLAUDE.md's hard rules. Merging needs Shaz's explicit OK.
+
+PR A scope (and nothing else):
+- Design tokens in styles.css: --sp-xs..--sp-xl, --t-display/--t-title/--t-body/--t-caption/--t-number, tones mapped
+  to the existing look palette, scaled by density; about today's values. New pieces use only tokens (no new raw px).
+  Do not restyle existing blocks (that is the later design pass, step 3d).
+- Shared attributes: gap, pad, surface, tone, align, width (row child), span (grid child), when, open.
+- Containers: stack, row, grid, section, scroller. collection gains layout (stack|row|grid|scroller) + columns, and
+  its template may be any node.
+- Elements: text, number, badge, icon, ring, divider, spacer.
+- VALUE grammar: literals and $row tokens, today's calc unchanged (child rollups gain range), table aggregates
+  {agg, of, col, where, range, scope}, and calc "trend".
+- Screen header: band | compact | hero (+ hero node) | none.
+- Column kinds: tags (JSON array text; chips in forms; filter chips; where op "has"; badge per tag) and longtext
+  (multi-line field; paragraphs in text; one-line preview in list subtitle).
+- minVersion 0.14.0 for every new piece; lint adds it when missing. Lint basics: grid of one, row with more than 3
+  text elements, ring without goal, more than one hero, header none on home without title text.
+- Version 0.14.0 everywhere (/onebase-release lists the places), new JS files in sw.js.
+- NOT in PR A: builder prompt changes (the model learns the pieces in PR D), sparkline, heatmap, matrix, board,
+  calendar, backlinks, photos, pager.
+
+How:
+- You are the lead. Use /onebase-delegate: Opus subagents (model "opus"), each in its own git worktree and e2e port,
+  with a Definition of Done; suggested split: (1) validator + VALUE grammar + kinds with unit tests, (2) renderer +
+  tokens + CSS with e2e, after (1) lands; (3) lint + showcase specs + docs. Review every diff yourself, rerun the tests,
+  look at the screenshots.
+- Pure core, thin DOM: value resolution, layout normalisation and tag parsing are pure functions with unit tests.
+- Regression: a unit test proves every existing gallery and seed spec renders identical HTML to before.
+- Showcase: 2-3 hand-written specs using the new pieces (a my-day dashboard grid of numbers and rings, a journal with
+  tags and long text, a budget with hero number), drawn in e2e at Pixel 7, light and dark; check no horizontal scroll
+  (scrollWidth) and 44 px tap targets. Save screenshots for Shaz.
+- Tests: npm run test:unit green; e2e green except floating-nav ~344/~376 (local-only). Playwright here may need
+  CHROME_PATH=/opt/pw-browsers/chromium.
+- Then: open the PR to main with /onebase-release (no server step needed), watch CI, stop for Shaz's merge OK.
+- Record everything in docs/toolkit-v2-implementation.md (log entry, pieces marked built, any deviation from the spec
+  with the reason) so Fable can review. Update PROJECT.md Status and Notion (/onebase-handoff, story S3).
+```

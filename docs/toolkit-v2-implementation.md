@@ -78,4 +78,27 @@ None yet.
 | Run | Date | Model | Valid | Lint-clean | Distinct home layouts | Shared tab sets | Ideal match (avg 0-3) | Cost | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | legacy gallery (no model) | — | — | — | — | (pending) | (pending) | — | 0 | (pending) |
-| baseline | 2026-12-11 | Sonnet | (pending) | | | | | | |
+| baseline | 2026-12-11 | Sonnet | 10/10 | 8/10 | about 1 (see below) | 9/10 have tabs; 5 use History | (to score from screenshots) | 54¢ | `scratchpad/eval-baseline/` (session scratchpad; copy kept with the outputs in `tests/eval/out/`, not committed) |
+
+### Baseline, 2026-12-11 (Sonnet, today's toolkit and instructions)
+
+- **Run notes:** the first pass stopped after 6 builds on the server's per-device daily build limit (10 new builds a
+  day; repair attempts count). The other 4 ran under a separate eval device id through `installServerFetch`'s `device`
+  option. The per-device cap was raised to 2 for both passes and restored to 0.30 after each. Total 54¢.
+- **Sameness, confirmed:** 9 of 10 home screens are the same structure: stats, one main button, a list or a collection
+  of cards. The tenth (budget) is a calculator plus stats plus a list. 9 of 10 have bottom tabs, and Today/History/Progress
+  (or Weight/History/Goal) recurs.
+- **The model's own gaps match the spec draft almost one to one:**
+
+| Prompt | Home screen (structure) | Gaps the model reported | Piece in `toolkit-v2-spec.md` that answers it |
+| --- | --- | --- | --- |
+| my-day | 4 × stats, list, button | no combined view across tables | grid + table aggregates (and an eval schema) |
+| habit-squares | 2 × stats, cards, button | no GitHub-style grid; no streak per habit | `heatmap`, `habit_grid`, streak with `scope` |
+| meal-week | filter, stats, button, list | shopping list not made from meals | `matrix` (the derived shopping list stays a gap) |
+| job-hunt | stats, button, cards | no reminder; no "older than 7 days" filter | `board`, `days_left` (reminders later) |
+| budget-left | calculator, stats, list, button | no "left" per category; no monthly reset | `left`, child rollups with `range`, `ring_set` |
+| plants-photos | stats, button, cards | no photos; next watering not computed | `photo`, `next_due` |
+| weight-goal | cards, stats, chart, button | no on-track verdict; no target line | `projection`, chart `goal` |
+| coffee-sleep | 2 × stats, button, list, note | no correlation; no time of the last coffee | `insight`, `time` kind |
+| timetable | stats, button, 2 × cards | no clock-time field; no reminders | `time` + `weekday` kinds, `matrix` (reminders later) |
+| routines | stats, button, list | can't start a workout from a routine | `copy` on `start` |

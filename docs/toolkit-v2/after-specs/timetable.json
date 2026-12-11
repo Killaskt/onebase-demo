@@ -1,0 +1,272 @@
+{
+  "prompt": "my class timetable for the week and what homework is due",
+  "reply": "I built Timetable: a week grid of your classes with today highlighted, and under it the homework still to do, soonest due first, with a Done button on each. I assumed classes repeat every week, run between 8:00 and 16:00, and that homework has a subject, a task and a due date. Tell me if you want different hours or more details.",
+  "brief": "Shape: planner. The user wants a weekly class timetable and the homework due soon, for a student. Records: classes (subject, weekday, time, room) and homework (subject, task, due date, done), kept separate. Intents: see this week's classes, see what homework is due next, add homework, mark it done, add a class. Home: a weekday-by-hour matrix, since classes sit on days and times, then homework due soon sorted by days left with a Done action. Other screens: two add sheets. Defaults: homework starts not done, and the timetable runs 8:00 to 16:00. Out of scope: reminders and grades.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A reminder before homework is due"
+  ],
+  "uses": {
+    "tabs": false,
+    "filter": false,
+    "range": false,
+    "edit": false
+  },
+  "spec": {
+    "name": "Timetable",
+    "icon": "🎒",
+    "description": "Your weekly classes and the homework due soon.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 250,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "classes",
+        "label": "Classes",
+        "access": "write",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "dow",
+            "kind": "weekday",
+            "label": "Day"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "label": "Time"
+          },
+          {
+            "key": "room",
+            "kind": "text",
+            "label": "Room"
+          }
+        ]
+      },
+      {
+        "slot": "homework",
+        "label": "Homework",
+        "access": "write",
+        "columns": [
+          {
+            "key": "subject",
+            "kind": "text",
+            "label": "Subject"
+          },
+          {
+            "key": "task",
+            "kind": "text",
+            "label": "Task"
+          },
+          {
+            "key": "due",
+            "kind": "date",
+            "label": "Due"
+          },
+          {
+            "key": "done",
+            "kind": "boolean",
+            "label": "Done",
+            "default": 0
+          }
+        ]
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Timetable",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "matrix",
+            "slot": "classes",
+            "x": {
+              "col": "dow",
+              "by": "weekday"
+            },
+            "y": {
+              "col": "at",
+              "by": "hour",
+              "from": 8,
+              "to": 16
+            },
+            "today": true,
+            "add": true,
+            "cell": {
+              "type": "stack",
+              "gap": "none",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "$row.subject",
+                  "role": "caption"
+                },
+                {
+                  "type": "text",
+                  "text": "$row.room",
+                  "role": "caption",
+                  "tone": "muted"
+                }
+              ]
+            }
+          },
+          {
+            "type": "section",
+            "title": "Homework due",
+            "action": {
+              "type": "button",
+              "label": "Add homework",
+              "to": "add_homework",
+              "style": "primary"
+            },
+            "children": [
+              {
+                "type": "collection",
+                "slot": "homework",
+                "limit": 10,
+                "where": [
+                  {
+                    "col": "done",
+                    "op": "eq",
+                    "value": 0
+                  }
+                ],
+                "sort": {
+                  "by": {
+                    "calc": "days_left",
+                    "to": "$row.due"
+                  },
+                  "dir": "asc"
+                },
+                "empty": "No homework due",
+                "template": {
+                  "type": "row",
+                  "children": [
+                    {
+                      "type": "stack",
+                      "gap": "none",
+                      "width": 1,
+                      "children": [
+                        {
+                          "type": "text",
+                          "text": "$row.subject",
+                          "role": "body"
+                        },
+                        {
+                          "type": "text",
+                          "text": "$row.task",
+                          "role": "caption",
+                          "tone": "muted"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "number",
+                      "width": "fit",
+                      "unit": "days",
+                      "value": {
+                        "calc": "days_left",
+                        "to": "$row.due"
+                      }
+                    },
+                    {
+                      "type": "action",
+                      "width": "fit",
+                      "label": "Done",
+                      "op": "update",
+                      "target": "row",
+                      "set": {
+                        "done": 1
+                      },
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Add a class",
+            "to": "add_class",
+            "style": "link"
+          }
+        ]
+      },
+      {
+        "id": "add_class",
+        "title": "New class",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "classes",
+            "title": "Class",
+            "submit": "Add class",
+            "then": "back",
+            "fields": [
+              {
+                "col": "subject",
+                "label": "Subject",
+                "suggest": true
+              },
+              {
+                "col": "dow",
+                "label": "Day"
+              },
+              {
+                "col": "at",
+                "label": "Time"
+              },
+              {
+                "col": "room",
+                "label": "Room",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "add_homework",
+        "title": "New homework",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "homework",
+            "title": "Homework",
+            "submit": "Add homework",
+            "then": "back",
+            "fields": [
+              {
+                "col": "subject",
+                "label": "Subject",
+                "suggest": true
+              },
+              {
+                "col": "task",
+                "label": "Task"
+              },
+              {
+                "col": "due",
+                "label": "Due"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

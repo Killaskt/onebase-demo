@@ -86,12 +86,13 @@ function numberHtml(n, env) {
   const res = valueOf(n.value, env);
   const size = pick(n.size, NUMBER_SIZES, 'md');
   const text = figureText(res, n.format);
-  const unit = n.unit ? `<span class="tk-number-unit">${esc(n.unit)}</span>` : '';
+  const unitText = res.meta && res.meta.phrase && !n.format ? '' : n.unit; // "6 days overdue" already says its unit
+  const unit = unitText ? `<span class="tk-number-unit">${esc(unitText)}</span>` : '';
   const trend = n.trend != null ? trendView(valueOf(n.trend, env).raw, n.better) : null;
   const trendHtml = trend ? `<span class="tk-trend tk-trend-${trend.tone}" aria-label="${esc(`${trend.dir === 'up' ? 'Up' : trend.dir === 'down' ? 'Down' : 'Unchanged'} ${trend.text}`)}"><span aria-hidden="true">${trend.arrow}</span> ${esc(trend.text)}</span>` : '';
   const label = n.label ? `<span class="tk-number-label">${esc(n.label)}</span>` : '';
-  const aria = `${n.label ? `${n.label}: ` : ''}${text || 'no value'}${n.unit ? ` ${n.unit}` : ''}`;
-  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-number tk-size-${size}" role="group" aria-label="${esc(aria)}">${label}<span class="tk-number-main"><span class="tk-number-value">${esc(text || '—')}</span>${unit}</span>${trendHtml}</div>`;
+  const aria = `${n.label ? `${n.label}: ` : ''}${text || 'no value'}${unitText ? ` ${unitText}` : ''}`;
+  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-number tk-size-${size}${unitText !== n.unit ? ` tk-phrase${Number(res.raw) < 0 ? ' tk-phrase-late' : ''}` : ''}" role="group" aria-label="${esc(aria)}">${label}<span class="tk-number-main"><span class="tk-number-value">${esc(text || '—')}</span>${unit}</span>${trendHtml}</div>`;
 }
 
 // One chip, or (a tags column) one chip per tag.

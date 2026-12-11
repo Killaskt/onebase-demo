@@ -138,7 +138,10 @@ export function derivedValue(v, h, rc, ctx, cache = new Map()) {
   if (v.calc === 'days_left') {
     const to = sub(v.to);
     const n = daysLeft(to.raw, todayOf(ctx));
-    return n === null ? { raw: null, text: '', meta: { kind: 'number' } } : { raw: n, text: calcFmt(n, null), meta: { kind: 'number' } };
+    if (n === null) return { raw: null, text: '', meta: { kind: 'number' } };
+    // Design pass 3d: overdue and today read as words ("6 days overdue", "due today"); raw stays the signed number (sorting, tone).
+    if (n <= 0) return { raw: n, text: n === 0 ? 'due today' : `${calcFmt(-n, null)} ${n === -1 ? 'day' : 'days'} overdue`, meta: { kind: 'number', phrase: true } };
+    return { raw: n, text: calcFmt(n, null), meta: { kind: 'number' } };
   }
   // projection
   const meta = (v.y && h.meta(v.of, v.y)) || { kind: 'number' };

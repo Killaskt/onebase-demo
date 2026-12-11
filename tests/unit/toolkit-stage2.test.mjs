@@ -258,6 +258,15 @@ describe('derived values: resolved against the database', () => {
     assert.equal(val(iface, { calc: 'days_left', to: '$now' }).raw, 0);
     assert.equal(val(iface, { calc: 'days_left', to: { agg: 'max', of: 'plants', col: 'last' } }).raw, null); // empty table
   });
+  test('days_left reads as words when it is today or overdue (design pass 3d), and stays a plain count otherwise', async () => {
+    await fresh(); makeTables();
+    const iface = iface0();
+    assert.equal(val(iface, { calc: 'days_left', to: '2026-06-11' }).text, '6 days overdue');
+    assert.equal(val(iface, { calc: 'days_left', to: '2026-06-16' }).text, '1 day overdue');
+    assert.equal(val(iface, { calc: 'days_left', to: '2026-06-17' }).text, 'due today');
+    assert.equal(val(iface, { calc: 'days_left', to: '2026-06-19' }).text, '2');
+    assert.equal(val(iface, { calc: 'days_left', to: '2026-06-11' }).raw, -6); // sorting and tone still see the signed number
+  });
   test('projection from the data: where the weight trend lands by a date', async () => {
     await fresh(); makeTables();
     const iface = iface0();

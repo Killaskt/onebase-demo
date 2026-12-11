@@ -1,0 +1,225 @@
+{
+  "prompt": "my houseplants with a photo of each and when each one needs water next",
+  "reply": "I built Plants: the home screen lists your plants thirstiest first with the days left until each needs water and a Watered button, and a second tab lets you browse and edit them all. I assumed each plant has a watering rhythm in days (7 by default) and a spot in your home. I couldn't add photos because there is no image column or piece yet, so there is a notes field for now. Tell me what to change.",
+  "brief": "Shape: collection + planner. For someone with houseplants who wants to know what needs water next. Records: plants (name, spot, last watered, days between waterings, notes). Intents: see what is thirstiest, mark a plant watered, add a plant, edit a plant. Home: plants sorted by days left until the next watering, each with a Watered button; the add form is a sheet. Other screens: All plants (editable list) as a tab, and the add sheet. Defaults: water every 7 days. Out of scope: photos, because there is no image column or piece.",
+  "errors": [],
+  "lint": [
+    "Screen \"all\", block 1: the history list has no filter. Add a \"filter\" block for slot \"plants\" (a text column for chips, or a date column with periods)."
+  ],
+  "gaps": [
+    "A photo for each plant (no image column or picture piece exists yet)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Plants",
+    "icon": "🪴",
+    "description": "Your houseplants, thirstiest first, with when each needs water next.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "plants",
+        "label": "Plants",
+        "access": "write",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Plant"
+          },
+          {
+            "key": "spot",
+            "kind": "text",
+            "label": "Spot"
+          },
+          {
+            "key": "last_watered",
+            "kind": "date",
+            "label": "Last watered"
+          },
+          {
+            "key": "every_days",
+            "kind": "number",
+            "label": "Water every (days)",
+            "whole": true,
+            "default": 7
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Water",
+        "icon": "💧"
+      },
+      {
+        "screen": "all",
+        "label": "All plants",
+        "icon": "🪴"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Plants",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add plant",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "limit": 50,
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every_days"
+                }
+              },
+              "dir": "asc"
+            },
+            "empty": "No plants yet. Add your first one.",
+            "template": {
+              "type": "card",
+              "surface": "card",
+              "layout": "column",
+              "children": [
+                {
+                  "type": "row",
+                  "justify": "between",
+                  "children": [
+                    {
+                      "type": "stack",
+                      "gap": "xs",
+                      "children": [
+                        {
+                          "type": "text",
+                          "text": "$row.name",
+                          "role": "title"
+                        },
+                        {
+                          "type": "text",
+                          "text": "$row.spot",
+                          "role": "caption",
+                          "tone": "muted"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "number",
+                      "width": "fit",
+                      "unit": "days",
+                      "label": "until water",
+                      "value": {
+                        "calc": "days_left",
+                        "to": {
+                          "calc": "next_due",
+                          "from": "last_watered",
+                          "every": "every_days"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "action",
+                  "label": "Watered",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "last_watered": "$now"
+                  },
+                  "style": "secondary"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "All plants",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "list",
+            "slot": "plants",
+            "title": "Plants",
+            "cols": {
+              "title": "name",
+              "subtitle": "spot",
+              "value": "every_days"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 200,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "New plant",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "plants",
+            "title": "New plant",
+            "submit": "Add plant",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name"
+              },
+              {
+                "col": "spot",
+                "optional": true,
+                "suggest": true
+              },
+              {
+                "col": "last_watered"
+              },
+              {
+                "col": "every_days",
+                "control": "stepper",
+                "min": 1,
+                "step": 1
+              },
+              {
+                "col": "notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

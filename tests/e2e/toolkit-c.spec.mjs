@@ -31,7 +31,7 @@ async function checks(page, label) {
       if (!r.width || !r.height || cs.visibility === 'hidden' || el.closest('[hidden]')) continue;
       // Controls on the pages that are scrolled out of view are not on screen to tap.
       // Today's form block and back button (not part of this PR) set their own sizes.
-      if (el.closest('form') || el.classList.contains('nav-back')) continue;
+      if (el.classList.contains('nav-back')) continue; // 3d: form inputs are 44px now, so they are checked too
       if (el.closest('.tk-page') && (r.right < 0 || r.left > window.innerWidth)) continue;
       if (r.height < 43.5 || r.width < 43.5) out.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]} "${(el.textContent || '').trim().slice(0, 20)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }

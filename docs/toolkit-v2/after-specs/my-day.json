@@ -1,0 +1,342 @@
+{
+  "prompt": "one screen for my day: how I slept, what I spent this week, my workouts this week and my habits for today",
+  "reply": "Built Today, one screen with four cards: last night's sleep, this week's spending, this week's workouts and the habits ticked today. Each card opens the app that fills it. I assumed \"this week\" means Monday to now and that you want to look here, not log here, so it only reads your data. Tell me if you want different figures.",
+  "brief": "Shape: dashboard over tables the person already fills (read slots on sleep, spending, workouts, habit_ticks). For someone who wants one glance at their day. Records: one night per row, spends, workouts, habit ticks per day. Intents: see last night's sleep, this week's spending, this week's workouts, which habits are ticked today. Home: no header, a greeting, then four cards stacked, each leading with its figure and a small trend, each opening the app that fills that table. Other screens: none. Defaults: week ranges, today for habits, spending trend where down is good. Out of scope: ticking habits or logging here (read only).",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Ticking habits or logging sleep and spending from this screen (it only reads your tables)"
+  ],
+  "uses": {
+    "tabs": false,
+    "filter": false,
+    "range": false,
+    "edit": false
+  },
+  "spec": {
+    "name": "Today",
+    "icon": "☀️",
+    "description": "Sleep, spending, workouts and habits for your day on one screen.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 250,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "sleep",
+        "label": "Sleep",
+        "access": "read",
+        "columns": [
+          {
+            "key": "night",
+            "kind": "date",
+            "label": "Night"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours"
+          },
+          {
+            "key": "quality",
+            "kind": "number",
+            "label": "Quality"
+          }
+        ]
+      },
+      {
+        "slot": "spending",
+        "label": "Spending",
+        "access": "read",
+        "columns": [
+          {
+            "key": "date",
+            "kind": "date",
+            "label": "Date"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "category",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      },
+      {
+        "slot": "workouts",
+        "label": "Workouts",
+        "access": "read",
+        "columns": [
+          {
+            "key": "started_at",
+            "kind": "datetime",
+            "label": "Started"
+          },
+          {
+            "key": "kind",
+            "kind": "text",
+            "label": "Kind"
+          },
+          {
+            "key": "minutes",
+            "kind": "number",
+            "label": "Minutes"
+          }
+        ]
+      },
+      {
+        "slot": "habit_ticks",
+        "label": "Habit ticks",
+        "access": "read",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "habit",
+            "kind": "text",
+            "label": "Habit"
+          }
+        ]
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Today",
+        "header": "none",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "Your day",
+            "role": "display"
+          },
+          {
+            "type": "stack",
+            "gap": "md",
+            "children": [
+              {
+                "type": "stack",
+                "surface": "card",
+                "gap": "sm",
+                "pad": "md",
+                "open": {
+                  "app": "sleep"
+                },
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "😴 Sleep",
+                    "role": "title"
+                  },
+                  {
+                    "type": "number",
+                    "label": "Last night",
+                    "unit": "h",
+                    "size": "xl",
+                    "value": {
+                      "agg": "latest",
+                      "of": "sleep",
+                      "col": "hours"
+                    },
+                    "trend": {
+                      "calc": "trend",
+                      "agg": "avg",
+                      "of": "sleep",
+                      "col": "hours",
+                      "period": "week"
+                    },
+                    "better": "up"
+                  },
+                  {
+                    "type": "sparkline",
+                    "of": "sleep",
+                    "x": "night",
+                    "y": "hours",
+                    "agg": "avg",
+                    "bucket": "day",
+                    "range": {
+                      "col": "night",
+                      "period": "last7"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "stack",
+                "surface": "card",
+                "gap": "sm",
+                "pad": "md",
+                "open": {
+                  "app": "spending"
+                },
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "💸 Spending",
+                    "role": "title"
+                  },
+                  {
+                    "type": "number",
+                    "label": "This week",
+                    "size": "xl",
+                    "format": "currency",
+                    "value": {
+                      "agg": "sum",
+                      "of": "spending",
+                      "col": "amount",
+                      "range": {
+                        "col": "date",
+                        "period": "week"
+                      }
+                    },
+                    "trend": {
+                      "calc": "trend",
+                      "agg": "sum",
+                      "of": "spending",
+                      "col": "amount",
+                      "period": "week"
+                    },
+                    "better": "down"
+                  },
+                  {
+                    "type": "sparkline",
+                    "of": "spending",
+                    "x": "date",
+                    "y": "amount",
+                    "agg": "sum",
+                    "bucket": "day",
+                    "range": {
+                      "col": "date",
+                      "period": "last7"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "stack",
+                "surface": "card",
+                "gap": "sm",
+                "pad": "md",
+                "open": {
+                  "app": "workouts"
+                },
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "🏋️ Workouts",
+                    "role": "title"
+                  },
+                  {
+                    "type": "row",
+                    "justify": "between",
+                    "children": [
+                      {
+                        "type": "number",
+                        "label": "This week",
+                        "unit": "workouts",
+                        "size": "xl",
+                        "value": {
+                          "agg": "count",
+                          "of": "workouts",
+                          "range": {
+                            "col": "started_at",
+                            "period": "week"
+                          }
+                        }
+                      },
+                      {
+                        "type": "number",
+                        "label": "Minutes",
+                        "unit": "min",
+                        "size": "lg",
+                        "value": {
+                          "agg": "sum",
+                          "of": "workouts",
+                          "col": "minutes",
+                          "range": {
+                            "col": "started_at",
+                            "period": "week"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "heatmap",
+                    "of": "workouts",
+                    "col": "started_at",
+                    "weeks": 4
+                  }
+                ]
+              },
+              {
+                "type": "stack",
+                "surface": "card",
+                "gap": "sm",
+                "pad": "md",
+                "open": {
+                  "app": "habit_ticks"
+                },
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "✅ Habits today",
+                    "role": "title"
+                  },
+                  {
+                    "type": "number",
+                    "label": "Ticked today",
+                    "size": "lg",
+                    "value": {
+                      "agg": "count",
+                      "of": "habit_ticks",
+                      "range": {
+                        "col": "day",
+                        "period": "today"
+                      }
+                    }
+                  },
+                  {
+                    "type": "collection",
+                    "slot": "habit_ticks",
+                    "sort": {
+                      "col": "habit",
+                      "dir": "asc"
+                    },
+                    "range": {
+                      "col": "day",
+                      "period": "today"
+                    },
+                    "limit": 20,
+                    "empty": "Nothing ticked yet today",
+                    "template": {
+                      "type": "line",
+                      "title": "$row.habit"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

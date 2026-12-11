@@ -1,0 +1,220 @@
+{
+  "prompt": "plan my meals for the week, breakfast lunch and dinner each day, and make my shopping list from it",
+  "reply": "I built Meal Week: a week grid with breakfast, lunch and dinner for each day, where you tap a cell to fill in the dish, and a Shopping tab with items grouped by category that you tick off as you buy. I assumed one dish per meal slot and that you add shopping items yourself while planning. The app can't turn dishes into ingredients automatically, so tell me if you'd like it arranged differently.",
+  "brief": "Shape: planner + checklist. Why: the user wants meals planned per day and a shopping list that comes from the plan. For one person or a household planning a week of food. Records: meals (day, meal choice, dish) and shopping items (name, quantity, category, bought). Intents: fill a day's breakfast, lunch or dinner; see the whole week; add what the dishes need to the shopping list; tick items off in the shop. Home: a week_planner, days by breakfast/lunch/dinner, tap a cell to fill it. Second tab: shopping list grouped by category with one-tap ticks and a quick add. Defaults: bought starts at 0; no targets. Out of scope: automatic ingredient lists from dishes (no recipe data), so items are added by hand.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Generating the shopping list automatically from the planned meals (dishes have no ingredient data to read)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": false,
+    "edit": false
+  },
+  "spec": {
+    "name": "Meal Week",
+    "icon": "🍽️",
+    "description": "Plan breakfast, lunch and dinner for the week, with a shopping list alongside.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 55,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "meals",
+        "label": "Planned meals",
+        "access": "write",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "meal",
+            "kind": "choice",
+            "label": "Meal",
+            "options": [
+              "Breakfast",
+              "Lunch",
+              "Dinner"
+            ]
+          },
+          {
+            "key": "dish",
+            "kind": "text",
+            "label": "Dish"
+          }
+        ]
+      },
+      {
+        "slot": "shopping",
+        "label": "Shopping list",
+        "access": "write",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Item"
+          },
+          {
+            "key": "category",
+            "kind": "choice",
+            "label": "Category",
+            "options": [
+              "Produce",
+              "Dairy",
+              "Meat & fish",
+              "Pantry",
+              "Frozen",
+              "Bakery",
+              "Other"
+            ]
+          },
+          {
+            "key": "qty",
+            "kind": "number",
+            "label": "Quantity",
+            "whole": true,
+            "default": 1
+          },
+          {
+            "key": "bought",
+            "kind": "boolean",
+            "label": "Bought",
+            "default": 0
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Week",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "shopping",
+        "label": "Shopping",
+        "icon": "🛒"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Meal Week",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "week_planner",
+            "slot": "meals",
+            "day": "day",
+            "slotCol": "meal",
+            "show": "dish"
+          },
+          {
+            "type": "note",
+            "text": "Tap a cell to set the dish. Add what you need to buy on the Shopping tab."
+          }
+        ]
+      },
+      {
+        "id": "shopping",
+        "title": "Shopping list",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "shopping",
+            "items": [
+              {
+                "label": "Items",
+                "agg": "count"
+              },
+              {
+                "label": "Left to buy",
+                "agg": "count",
+                "where": [
+                  {
+                    "col": "bought",
+                    "op": "eq",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "shopping",
+            "sort": {
+              "col": "category",
+              "dir": "asc"
+            },
+            "groupBy": "category",
+            "empty": "Nothing on the list yet.",
+            "groupTemplate": {
+              "type": "card",
+              "title": "$group",
+              "children": [
+                {
+                  "type": "action",
+                  "label": "+ Item",
+                  "op": "insert",
+                  "target": "shopping",
+                  "set": {
+                    "category": "$group",
+                    "bought": 0
+                  },
+                  "style": "link"
+                }
+              ]
+            },
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "value": "$row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "bought"
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "slot": "shopping",
+            "title": "Add an item",
+            "submit": "Add",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Item",
+                "suggest": true
+              },
+              {
+                "col": "category",
+                "label": "Category"
+              },
+              {
+                "col": "qty",
+                "label": "Quantity",
+                "control": "stepper",
+                "min": 1,
+                "step": 1,
+                "optional": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

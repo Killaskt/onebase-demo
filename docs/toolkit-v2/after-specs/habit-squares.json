@@ -1,0 +1,71 @@
+{
+  "prompt": "habit tracker with those squares like github, tap to tick off today and show my streaks",
+  "reply": "Built Habits: a week of one-tap ticks for each habit (tap again to undo), with a streak and a GitHub-style square map under each one. I assumed five starter habits (Exercise, Read, Meditate, Drink water, Sleep early) and about 16 weeks of squares; tell me your real habits and I will swap them in.",
+  "brief": "Shape: log of daily ticks. The user wants GitHub-style squares, a one-tap tick for today, and streaks, so a habit_grid fits exactly. For someone building daily habits. Records: one row per tick, with a day and a habit (choice). Intents: tick today in one tap, undo a tick, see consistency in the squares, keep each streak going. Home: habit_grid with a week of one-tap ticks, then a streak and heatmap per habit. No other screens, no tabs, no list or chart: the squares are the history. Defaults: starter habits Exercise, Read, Meditate, Water, Sleep early; the user edits the options. Out of scope: reminders, weekly targets.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A reminder to tick off habits each evening"
+  ],
+  "uses": {
+    "tabs": false,
+    "filter": false,
+    "range": false,
+    "edit": false
+  },
+  "spec": {
+    "name": "Habits",
+    "icon": "✅",
+    "description": "Tick off each habit once a day and watch the squares and streaks grow.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 145,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "habit_ticks",
+        "label": "Habit ticks",
+        "access": "write",
+        "columns": [
+          {
+            "key": "habit",
+            "kind": "choice",
+            "label": "Habit",
+            "options": [
+              "Exercise",
+              "Read",
+              "Meditate",
+              "Drink water",
+              "Sleep early"
+            ]
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Habits",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "habit_grid",
+            "slot": "habit_ticks",
+            "habit": "habit",
+            "col": "day",
+            "weeks": 16
+          }
+        ]
+      }
+    ]
+  }
+}

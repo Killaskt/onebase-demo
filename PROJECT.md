@@ -82,6 +82,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 - **Story S2, App look:** M1–M5 shipped in 0.10.0.
   - Parked: M4b (role colours, only if the watch item shows a need) and M6 (screenshot comparison, once the design settles).
   - See docs/app-look.md.
+- **Proposed 2026-12-11, not started: Toolkit v2** (docs/toolkit-v2.md): layout pieces, base elements and data binding the agent composes freely, today's blocks kept as shortcuts; tested with the ten north-star prompts in `tests/eval/prompts.mjs`. Notion story S3. Shaz put it ahead of the native app; its order against swipe gestures is his call.
 - **Next (order set by Shaz 2026-12-10):** swipe gestures (swipe between tabs, swipe the agent sheet down, swipe the drawer, swipe back). Done: agent button (0.12.1), My Base (0.13.0). Later: builder grid/matrix (open question). An Expo trial is ticketed (Notion Story; web PWA and the Expo app supported side by side for about 3 months past MVP), not started. The name "Agent" stays for now.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there. Coding agents start with `CLAUDE.md` and the skills in `.claude/skills/`.

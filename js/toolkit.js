@@ -47,7 +47,7 @@ export const WIDTH_MAX = 4;
 export const SPAN_MAX = 4;
 export const TEXT_MAX = 500;
 export const LABEL_MAX = 40;
-export const UNIT_MAX = 8;
+export const UNIT_MAX = 16; // 0.18.0 polish: was 8; the renderer cuts a long unit with an ellipsis
 export const SECTION_TITLE_MAX = 60;
 export const SECTION_SUBTITLE_MAX = 120;
 export const BADGE_TEXT_MAX = 40;
@@ -298,7 +298,7 @@ const TYPE_KEYS = {
   section: ['children', 'title', 'subtitle', 'action', 'collapsible', 'empty'],
   scroller: ['children', 'empty'],
   pager: ['pages'],
-  insight: ['a', 'b', 'bucket', 'lag', 'range', 'title'],
+  insight: ['a', 'b', 'bucket', 'lag', 'range', 'title', 'empty'],
   text: ['text', 'role'],
   number: ['value', 'label', 'unit', 'format', 'size', 'trend', 'better'],
   badge: ['text', 'value'],
@@ -311,7 +311,7 @@ const TYPE_KEYS = {
   calendar: ['slot', 'col', 'view', 'mark', 'template', 'nav', 'add', 'where', 'empty'],
   heatmap: ['of', 'col', 'weeks', 'value', 'where', 'scope'],
   backlinks: ['of', 'ref', 'template', 'limit', 'empty', 'where'],
-  sparkline: ['of', 'x', 'y', 'agg', 'bucket', 'range', 'where', 'scope'],
+  sparkline: ['of', 'x', 'y', 'agg', 'bucket', 'range', 'where', 'scope', 'empty'],
 };
 const MAX_CHILDREN = { stack: CONTAINER_MAX_CHILDREN, row: ROW_MAX_CHILDREN, grid: GRID_MAX_CHILDREN, section: CONTAINER_MAX_CHILDREN, scroller: CONTAINER_MAX_CHILDREN, pager: CONTAINER_MAX_CHILDREN };
 // What a container may hold inside a template (card children, line, plus every toolkit node). At screen level it holds
@@ -499,6 +499,7 @@ function checkInsight(n, at, tk) {
   if (n.lag != null && n.lag !== 0 && n.lag !== 1) errs.push(`${at}: lag must be 0 (same ${n.bucket || 'day'}) or 1 (b the ${n.bucket || 'day'} after a).`);
   if (n.range != null && !isInt(n.range, INSIGHT_RANGE[0], INSIGHT_RANGE[1])) errs.push(`${at}: range must be a whole number of days from ${INSIGHT_RANGE[0]} to ${INSIGHT_RANGE[1]}.`);
   optText(errs, at, 'title', n.title, 60);
+  optText(errs, at, 'empty', n.empty, EMPTY_MAX); // 0.18.0 polish: optional; without it the insight says "Not enough entries yet"
   return errs;
 }
 
@@ -639,7 +640,7 @@ function checkDataElement(n, at, env, tk) {
     else if (!['date', 'datetime'].includes(c.kind)) errs.push(`${at}: a ${t} needs a date or datetime column for ${what} (one per day), "${key}" is ${c.kind}.`);
   };
   if (t === 'backlinks') return checkBacklinks(n, at, env, tk, os);
-  errs.push(...tk.checkWhereRange({ where: n.where, range: n.range }, at, n.of));
+  errs.push(...tk.checkWhereRange({ where: n.where, range: t === 'sparkline' ? sparkRange(n) : n.range }, at, n.of));
   errs.push(...checkDataScope(n, at, env, tk, os));
   if (t === 'heatmap') {
     dateCol(n.col, 'col');
@@ -667,9 +668,36 @@ function checkDataElement(n, at, env, tk) {
   if (n.agg != null && !SPARK_AGGS.includes(n.agg)) errs.push(`${at}: agg must be one of ${SPARK_AGGS.join(', ')}.`);
   else if (n.agg != null && n.agg !== 'count' && n.y == null) errs.push(`${at}: agg "${n.agg}" needs "y", a number column of slot "${n.of}" (count needs none).`);
   oneOf(errs, at, 'bucket', n.bucket, SPARK_BUCKETS_LIST);
+  optText(errs, at, 'empty', n.empty, EMPTY_MAX);
   return errs;
+}
+
+// 0.18.0 polish: a sparkline already looks back a fixed number of buckets, so a bare period word ("last30") in `range` is read as
+// that period on its own x column instead of failing the build; an object is left as it is.
+const RANGE_WORDS = ['today', 'week', 'month', 'year', 'last7', 'last30', 'last90']; // = PERIODS in spec.js
+export function sparkRange(n) {
+  return typeof n.range === 'string' && RANGE_WORDS.includes(n.range) && typeof n.x === 'string' ? { col: n.x, period: n.range } : n.range;
 }
 
 function checkDataNode(n, at, env, tk) {
   return DATA_CONTAINER_TYPES.includes(n.type) ? checkDataContainer(n, at, env, tk) : checkDataElement(n, at, env, tk);
+}
+
+// ---------- 0.18.0 polish: plain words on a person-facing screen ----------
+// Words a person never needs to read: they belong to the builder, not to the app ("Nothing matches this rule", "Writes to
+// eval_meals"). Whole words, any case; "record" only as a noun after a determiner ("this record"), because "Record weight" is a
+// good button. Tokens ("$row.company", "{amount}") are not text and are skipped.
+const BANNED_RE = /\b(rules?|slots?|tables?|fields?|specs?|schemas?|records)\b|\b(?:a|an|the|this|that|each|every|your|new|no|any|one)\s+(record)\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/i;
+export function bannedWord(text) {
+  if (typeof text !== 'string') return null;
+  const clean = text.replace(/\$[A-Za-z_][\w.]*|\{[^{}]*\}/g, ' ');
+  const m = BANNED_RE.exec(clean);
+  const w = m ? (m[1] || m[2] || m[3]).toLowerCase() : null;
+  if (w && /^slots?$/.test(w) && /\b(grid|week|day|time|calendar|schedule|timetable|planner|class|lesson)\b/i.test(clean)) return null; // a time slot in a timetable is everyday
+  return w;
+}
+// The empty text to show: the builder's own when it is plain, else ours ("Tap + to add one" only where rows can be added).
+export function plainEmpty(text, writable, fallback = null) {
+  if (typeof text === 'string' && text.trim() && !bannedWord(text)) return text;
+  return fallback || (writable ? 'Nothing here yet. Tap + to add one.' : 'Nothing here yet.');
 }

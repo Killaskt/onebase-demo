@@ -15,7 +15,7 @@ import {
   heatmapGrid, bucketKeys, sparkSeries, sparkPath, ymd, parseDay, weekTitle, MONTH_NAMES,
   HEATMAP_DEFAULT_WEEKS, SPARK_BUCKETS,
 } from './data-shapes.js';
-import { BACKLINKS_DEFAULT } from './toolkit.js';
+import { BACKLINKS_DEFAULT, sparkRange, plainEmpty } from './toolkit.js';
 
 const nowOf = (ctx) => ctx.now || currentNow();
 const navOffset = (ctx, addr) => { const n = Number(ctx.filters && ctx.filters[`nav:${addr}`]); return Number.isInteger(n) && Math.abs(n) <= 520 ? n : 0; };
@@ -95,7 +95,7 @@ export function matrixHtml(n, addr, env) {
   };
   const body = ys.map((yi) => `<div class="tk-mx-rowh${hi(ya, yi)}" role="rowheader"><span>${esc(ya.labels[yi])}</span>${ya.subs[yi] ? `<small>${esc(ya.subs[yi])}</small>` : ''}</div>${xs.map((xi) => cellHtml(xi, yi)).join('')}`).join('');
   const nav = n.nav === true && dated ? navBar(addr, weekTitle(dated.keys), 'week', navOffset(ctx, addr) !== 0) : '';
-  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '';
+  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
   return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-matrix">${nav}<div class="tk-mx-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><div class="tk-mx-grid" role="grid" style="--mx-cols:${xs.length}${xs.length <= 5 ? ";--mx-rowh:4.5rem" : ""}"><div class="tk-mx-corner" role="presentation"></div>${colH}${body}</div></div>${empty}</div>`;
 }
 
@@ -144,7 +144,7 @@ export function boardHtml(n, addr, env) {
     }).join('');
     return `<section class="tk-bcol" aria-label="${esc(c.option)}, ${plural(c.rows.length, 'card', 'cards')}"><header class="tk-bcol-h"><span class="tk-bcol-t">${esc(c.option)}</span><span class="tk-bcol-n">${c.rows.length}</span></header><div class="tk-bcol-body">${cards || '<p class="tk-bcol-empty">Nothing here</p>'}</div></section>`;
   }).join('');
-  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '';
+  const empty = !rows.length && n.empty ? `<p class="empty tk-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
   return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-board"><div class="tk-board-cols" tabindex="0" role="group" aria-label="Board, scrolls sideways">${colHtml}</div>${empty}</div>`;
 }
 
@@ -201,7 +201,7 @@ export function calendarHtml(n, addr, env) {
   const addBtn = n.add === true ? `<button type="button" class="btn tk-act tk-cal-add" data-act="cal-add" data-node="${esc(addr)}" data-day="${esc(sel)}">Add</button>` : '';
   const title = grid.title;
   const nav = n.nav === false ? `<div class="tk-nav"><span class="tk-nav-title">${esc(title)}</span></div>` : navBar(addr, title, week ? 'week' : 'month', off !== 0);
-  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-calendar tk-cal-${week ? 'week' : 'month'}">${nav}<div class="tk-cal-grid" role="group" aria-label="${esc(title)}">${head}${days}</div><div class="tk-cal-panel"><div class="tk-cal-panel-h"><span class="tk-cal-panel-t">${esc(selTitle)}</span>${addBtn}</div>${list || `<p class="empty tk-empty">${esc(n.empty || 'Nothing on this day.')}</p>`}</div></div>`;
+  return `<div class="tk ${sharedClasses(n, true).join(' ')} tk-calendar tk-cal-${week ? 'week' : 'month'}">${nav}<div class="tk-cal-grid" role="group" aria-label="${esc(title)}">${head}${days}</div><div class="tk-cal-panel"><div class="tk-cal-panel-h"><span class="tk-cal-panel-t">${esc(selTitle)}</span>${addBtn}</div>${list || `<p class="empty tk-empty">${esc(n.empty ? plainEmpty(n.empty, false, 'Nothing on this day.') : 'Nothing on this day.')}</p>`}</div></div>`;
 }
 
 // ---------- heatmap ----------
@@ -236,7 +236,7 @@ export function sparklineHtml(n, addr, env) {
   const agg = n.y ? (n.agg || 'sum') : 'count';
   const keys = bucketKeys(bucket, now);
   const expr = agg === 'count' ? 'COUNT(*)' : `${agg.toUpperCase()}(${h.C(n.of, n.y)})`;
-  const conds = [...scopeConditions(n, h, ctx, rc), ...extraConds({ slot: n.of, where: n.where, range: n.range }, h, ctx), dayRange(h, n.of, n.x, keys[0], ymd(now))];
+  const conds = [...scopeConditions(n, h, ctx, rc), ...extraConds({ slot: n.of, where: n.where, range: sparkRange(n) }, h, ctx), dayRange(h, n.of, n.x, keys[0], ymd(now))];
   const rows = cq(`SELECT ${bucketSql(h, n.of, n.x, bucket)} AS "b", ${expr} AS "v" FROM ${h.T(n.of)} ${andWhere(conds.map((c) => c.sql))} GROUP BY 1`, conds.flatMap((c) => c.params));
   const series = sparkSeries(new Map(rows.filter((r) => r.b && r.v !== null).map((r) => [r.b, Number(r.v)])), keys, agg);
   const p = sparkPath(series, 100, 32);
@@ -247,7 +247,8 @@ export function sparklineHtml(n, addr, env) {
   const body = p.line
     ? `<svg class="tk-spark-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="tk-spark-area" d="${p.area}"/><path class="tk-spark-line" d="${p.line}" vector-effect="non-scaling-stroke" fill="none"/></svg><span class="tk-spark-dot" style="left:${p.last.x}%;top:${(p.last.y / 32) * 100}%"></span>`
     : `<svg class="tk-spark-svg" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="tk-spark-flat" d="M3 16L97 16" vector-effect="non-scaling-stroke" fill="none"/></svg>`;
-  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-spark" role="img" aria-label="${esc(aria)}">${body}</div>`;
+  const none = !have.length && typeof n.empty === 'string' && n.empty.trim() ? `<p class="tk-spark-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
+  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-spark" role="img" aria-label="${esc(aria)}">${body}</div>${none}`;
 }
 
 

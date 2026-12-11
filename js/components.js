@@ -71,7 +71,7 @@ function checkFigure(o, ctx, what) {
   needValue(o, 'value', ctx, what);
   needValue(o, 'trend', ctx, what, { optional: true });
   optText(o, 'label', ctx, what);
-  optText(o, 'unit', ctx, what, 8);
+  optText(o, 'unit', ctx, what, 16); // 0.18.0 polish: was 8
   if (o.format != null && !['number', 'currency', 'percent', 'whole', 'duration'].includes(o.format)) ctx.errs.push(`${ctx.at}: ${what} format must be one of number, currency, percent, whole, duration.`);
   if (o.better != null && !['up', 'down'].includes(o.better)) ctx.errs.push(`${ctx.at}: ${what} better must be "up" or "down".`);
 }

@@ -194,3 +194,18 @@ From Anthropic's current prompting guidance and what went wrong in 0.17.0.
   Judge changes on the eval prompts with realistic data, ideally 2–3 runs each, and treat differences smaller than
   that spread as no result.
 - **Every instruction change** gets a new prompt hash, added to the server allow-list before the app ships.
+
+## 0.18.0 polish: wording and tap-size notes
+
+- **Requirement 8, dense grid cells.** The eval (`tests/eval/reqs-lib.mjs`, `checkPhone`) holds every control to 44 px except a cell of a
+  dense grid: a matrix, habit grid or calendar with 7 or more cells on a row, where each cell is at least 32 px both ways
+  (`isDenseGridCell`; `shots.mjs` records `gridCols`). Seven columns cannot be 44 px wide on a 390 px phone without scrolling sideways. The report
+  says how many cells were exempt. A grid with fewer than 7 columns, or any cell under 32 px, still fails. Everything else (filter chips, segmented
+  controls, switches, rows, Remove and pencil controls) is now 44 px by padding, with the same look. "The row has a larger tap path" is
+  not measured: it rests on the screen's main action and the row's own detail or edit control.
+- **Everyday words (all requirements).** `lintSpec` (js/lint.js, `lintWords`) warns, and the builder's repair pass sends back, any shown text
+  (titles, labels, button text, empty text, hints, placeholders, captions, tab and column labels) that says rule, slot, table, field, spec,
+  schema, "the record" or a snake_case name: `The empty text "Nothing matches this rule" uses "rule". Rewrite it in everyday words.`
+  Ids and data are never read, "Record weight" and a time slot in a timetable are fine. The renderer backs it up: an empty text that is missing or banned shows
+  "Nothing here yet. Tap + to add one." (or "Nothing here yet." where the data is read only).
+

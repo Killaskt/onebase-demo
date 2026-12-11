@@ -13,7 +13,7 @@ import { resolveValue, percentChangeText } from './values.js';
 import { parseTags } from './tags.js';
 import { matrixHtml, boardHtml, calendarHtml, heatmapHtml, sparklineHtml, backlinksHtml } from './render-data.js';
 import { insightHtml } from './render-insight.js';
-import { SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, GRID_ASPECTS, NUMBER_SIZES, ICON_SIZES, RING_SIZES, SPACER_SIZES, PAGER_MAX_PAGES, isContainerType } from './toolkit.js';
+import { SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, GRID_ASPECTS, NUMBER_SIZES, ICON_SIZES, RING_SIZES, SPACER_SIZES, PAGER_MAX_PAGES, isContainerType, plainEmpty } from './toolkit.js';
 
 const pick = (v, list, dflt = null) => (list.includes(v) ? v : dflt);
 const isBlank = (v) => v === null || v === undefined || v === '';
@@ -162,7 +162,7 @@ function cellHtml(c, html, parent) {
 
 function containerHtml(n, addr, env) {
   const kids = (Array.isArray(n.children) ? n.children : []).map((c, i) => cellHtml(c, env.child(c, `${addr}/${i}`), n.type)).join('');
-  if (!kids) return n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '';
+  if (!kids) return n.empty ? `<p class="empty tk-empty">${esc(plainEmpty(n.empty, false))}</p>` : '';
   const cls = sharedClasses(n, true);
   if (n.type === 'stack') return `<div class="tk ${cls.join(' ')} tk-stack">${kids}</div>`;
   if (n.type === 'row') {
@@ -207,7 +207,7 @@ function pagerHtml(n, addr, env) {
 
 function sectionHtml(n, addr, env) {
   const kids = (Array.isArray(n.children) ? n.children : []).map((c, i) => cellHtml(c, env.child(c, `${addr}/${i}`), 'section')).join('');
-  const body = kids || (n.empty ? `<p class="empty tk-empty">${esc(n.empty)}</p>` : '');
+  const body = kids || (n.empty ? `<p class="empty tk-empty">${esc(plainEmpty(n.empty, false))}</p>` : '');
   if (!body) return '';
   const cls = sharedClasses(n, true);
   const titles = `<span class="tk-section-titles"><span class="tk-section-title" role="heading" aria-level="3">${esc(n.title)}</span>${n.subtitle ? `<span class="tk-section-sub">${esc(n.subtitle)}</span>` : ''}</span>`;

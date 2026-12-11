@@ -697,3 +697,29 @@ Tooling only: no app code under `js/` changed, no version bump, no model called.
   specs and on the saved ones, each screen check on synthetic measurements, seeds (reproducible, date-relative,
   alias and kind mapping, graceful skips, refs, month bounds), the summary and report, the comparison and its spread, the
   CLI options. None needs a browser or network.
+
+### 0.18.0 polish log
+
+Renderer and validator fixes from the Haiku/Sonnet/Opus comparison run (`docs/toolkit-v2/v18-run.md`). Builder system prompts are unchanged
+(hashes haiku ca2f40f4, sonnet 84e5eabf, opus 6887ed3e). Re-scored with the saved specs, no model call: sonnet-run1 requirement 8 20% to 100%, all
+automatic checks 80% to 90%; haiku-run1 requirement 8 20% to 100%, all checks 75% to 86%.
+
+- **Rows (`.tline`).** Title over subtitle, one line each with an ellipsis; the days or value figure in its own centred column; the controls
+  after it, dropping to a second line when the text would get under 72 px (haiku-run1 job-hunt). `.item-value` and `.tcard-value` use the app font, not mono.
+- **Figures.** Every number tile outside a row (card stack, grid cell, section, hero) fits its figure to its width and never wraps
+  (`.tk-number[style*="--tk-chars"]`, container query, per-size maximum). Currency text is `$136.00` everywhere; a negative is `-$8.00` (was `$-8.00`).
+- **Table names.** No "Writes to" or "Saves to" beside a form button, none in the add and edit sheet headers (toasts keep "Saved to").
+- **Validator.** A number or stat_tiles unit may be 1 to 16 characters (`UNIT_MAX`), cut with an ellipsis. `insight` and `sparkline` take an optional `empty`
+  (an insight keeps its own "Not enough yet" sentence otherwise); a sparkline `range` may be a bare period word (`"last30"`). The saved opus-run1
+  coffee-sleep spec now validates with no errors. haiku-run2 meal-week no longer fails on units but would still fail on two other hard errors:
+  a boolean column `default: false` and a collection `limit` over 50.
+- **Board.** The next column peeks in and the scrolling edge fades (scroll-driven mask, left once scrolled, none at the end; browsers without it keep the peek).
+- **Plain words.** "Ranking rule / Edit ranking rule / Nothing matches this rule" are now "Showing ... up to N", "Change" and "Nothing here yet."; the banned-word
+  lint and the empty-text fallback are described in `docs/build-instructions.md`.
+- **Tap targets.** Filter chips, segmented controls, switches and compact rows reach 44 px (padding; chips and switches draw their pill in `::before`).
+  The req-8 grid exemption is in `docs/build-instructions.md`.
+- **Tests.** `tests/unit/v18-polish.test.mjs` (validator, fit CSS and markup, money, plain words, banned words, req-8 exemption),
+  `tests/e2e/v18-polish.spec.mjs` (390 px, light and dark: row layout, money tile fit, no table name, board fade), golden render fixture regenerated
+  (only the removed hints and the new ranking-bar words changed). Unit 2088.
+- **Not done.** Matrix cells narrower than 44 px stay (exempt in the eval only); "larger tap path" is not machine-checked.
+

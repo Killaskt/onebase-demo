@@ -2,7 +2,7 @@
 // problems; an empty list means nothing to improve. Used for the one repair pass.
 import { screensOf, allBlocks, allNodes, canWrite, canDelete, compareVersions, FEATURES_0_5, FEATURES_0_5_1, FEATURES_0_7, FEATURES_0_14, FEATURES_0_15, FEATURES_0_16, FEATURES_0_17 } from './spec.js';
 import { MIN_VERSION_COMPONENTS } from './components.js';
-import { isContainerType, kidsOf, MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER } from './toolkit.js';
+import { isContainerType, kidsOf, bannedWord, MIN_VERSION_TOOLKIT, MIN_VERSION_DATA, MIN_VERSION_PAGER } from './toolkit.js';
 
 const isAction = (n) => !!n && n.type === 'action';
 
@@ -100,7 +100,39 @@ export function lintSpec(spec, { shapes = null, build = false, tier = null } = {
   lintNavigation(spec, screens, out);
   lintFilters(spec, screens, out);
   lintStructure(spec, screens, out, build, tier);
+  lintWords(spec, out);
   return out;
+}
+
+// 0.18.0 polish: no internal words on a screen. Every displayed text (titles, labels, button text, empty text, hints, placeholders,
+// captions, tab labels, column labels) is scanned for rule, slot, table, field, spec, schema, "the record" or a snake_case name.
+// Ids and data (slot, col, where, values) are never read; a title that is only a column name ("title": "company") is an id.
+const SHOWN_KEYS = ['title', 'subtitle', 'label', 'submit', 'empty', 'hint', 'placeholder', 'caption', 'text', 'description', 'name', 'badge'];
+function lintWords(spec, out) {
+  const ids = new Set();
+  for (const n of spec.needs || []) { ids.add(n.slot); for (const c of n.columns || []) ids.add(c.key); }
+  const seen = new Set();
+  const visit = (o, key, depth) => {
+    if (depth > 40 || o == null) return;
+    if (Array.isArray(o)) { o.forEach((x) => visit(x, key, depth + 1)); return; }
+    if (typeof o === 'string') {
+      if (!SHOWN_KEYS.includes(key) || ids.has(o) || seen.has(`${key}:${o}`)) return;
+      const w = bannedWord(o);
+      if (w) {
+        seen.add(`${key}:${o}`);
+        const what = key === 'empty' ? 'empty text' : key === 'label' ? 'label' : key === 'submit' ? 'button text' : key === 'placeholder' ? 'placeholder' : key === 'hint' ? 'hint' : key === 'title' ? 'title' : key === 'text' ? 'text' : 'text';
+        out.push(`The ${what} "${o.length > 60 ? `${o.slice(0, 57)}...` : o}" uses "${w}". Rewrite it in everyday words.`);
+      }
+      return;
+    }
+    if (typeof o !== 'object') return;
+    for (const [k, v] of Object.entries(o)) {
+      if (k === 'needs' && o === spec) { for (const n of v) { visit(n.label, 'label', depth + 1); for (const c of n.columns || []) visit(c.label, 'label', depth + 1); } continue; }
+      if (['where', 'range', 'value', 'trend', 'set', 'cols', 'col', 'slot', 'sort', 'filter'].includes(k) && typeof v === 'object') continue;
+      visit(v, k, depth + 1);
+    }
+  };
+  visit(spec, '', 0);
 }
 
 // Toolkit v2 PR D: the structure of the screens. `build` is set for a new interface from the builder (js/agent.js).

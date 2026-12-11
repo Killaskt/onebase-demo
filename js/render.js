@@ -8,7 +8,7 @@ import { tagsFieldHtml } from './tag-input.js';
 import { parseTime, fmtTime, parseWeekday, weekdayName, WEEKDAY_NAMES } from './times.js';
 import { resolveValue, trendValue } from './values.js';
 import { dayNumber, dayString, project } from './derived.js';
-import { isAggValue, isDerivedValue, textTokens, isToolkitType, kidsOf, COPY_MAX_ROWS, COLLECTION_LAYOUTS } from './toolkit.js';
+import { isAggValue, isDerivedValue, textTokens, isToolkitType, kidsOf, COPY_MAX_ROWS, COLLECTION_LAYOUTS, plainEmpty } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
 import { matrixCell, axisCond } from './render-data.js';
 
@@ -38,7 +38,7 @@ export function fmtDateTime(v) {
 function fmtNum(v, format, decimals) {
   const n = Number(v);
   if (!Number.isFinite(n)) return String(v);
-  if (format === 'currency') return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (format === 'currency') return `${n < 0 && Math.round(n * 100) !== 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // "-$8.00", like calcFormat
   if (Number.isInteger(n) && !decimals) return n.toLocaleString('en-US');
   return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
@@ -558,8 +558,7 @@ function formBlock(b, ref, h, ctx) {
     ${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
     <form class="card form log-form" data-form="${esc(ref)}">
       ${fields}
-      <div class="form-foot"><button class="btn primary wide log-submit" type="submit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>${esc(b.submit || 'Save')}</button>
-      <span class="hint">Saves to <span class="tag">${esc(h.table(b.slot))}</span></span></div>
+      <div class="form-foot"><button class="btn primary wide log-submit" type="submit"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>${esc(b.submit || 'Save')}</button></div>
     </form>
   </section>`;
   }
@@ -567,8 +566,7 @@ function formBlock(b, ref, h, ctx) {
     ${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}
     <form class="card form" data-form="${esc(ref)}">
       ${fields}
-      <div class="form-foot"><button class="btn primary" type="submit">${esc(b.submit || 'Save')}</button>
-      <span class="hint">Writes to <b>${esc(h.table(b.slot))}</b></span></div>
+      <div class="form-foot"><button class="btn primary" type="submit">${esc(b.submit || 'Save')}</button></div>
     </form>
   </section>`;
 }
@@ -715,17 +713,17 @@ export function describeRule(b, iface) {
   const parts = [];
   if (b.sort) parts.push(sortLabel(h.meta(b.slot, b.sort.col), b.sort.dir));
   if (b.filter && b.filter.value != null) parts.push(`only ${b.filter.value}`);
-  parts.push(`top ${b.limit || 5}`);
+  parts.push(`up to ${b.limit || 5}`);
   return parts.join(' · ');
 }
 
 function sortLabel(meta, dir) {
-  if (DATE_KINDS.includes(meta.kind)) return dir === 'desc' ? 'Most recent' : 'Oldest first';
+  if (DATE_KINDS.includes(meta.kind)) return dir === 'desc' ? 'Most recent first' : 'Oldest first';
   if (meta.kind === 'number') return `${dir === 'desc' ? 'Highest' : 'Lowest'} ${colLabel(meta).toLowerCase()}`;
   return `${colLabel(meta)} ${dir === 'desc' ? 'Z to A' : 'A to Z'}`;
 }
 
-// Choices offered by the "Edit ranking rule" sheet for a list block.
+// Choices offered by the "Change" sheet for a list block.
 export function ruleOptions(iface, b) {
   const h = helpers(iface);
   const need = h.need(b.slot);
@@ -827,7 +825,7 @@ function listBlock(b, ref, h, iface, open, ctx) {
     return `<div class="row item">${inner(r, n)}</div>`;
   }
   const rule = b.rule ? `<button class="rule-bar" data-act="edit-rule" data-block="${esc(ref)}">
-      <span class="rule-text"><span class="rule-cap">Ranking rule</span>${esc(describeRule(b, iface))}</span><span class="rule-edit">${open ? 'Done' : 'Edit ranking rule'}</span></button>` : '';
+      <span class="rule-text"><span class="rule-cap">Showing</span>${esc(describeRule(b, iface))}</span><span class="rule-edit">${open ? 'Done' : 'Change'}</span></button>` : '';
   let panel = '';
   if (b.rule && open) {
     const o = ruleOptions(iface, b);
@@ -841,7 +839,7 @@ function listBlock(b, ref, h, iface, open, ctx) {
   const share = b.share && iface.bindings[b.slot]
     ? `<button type="button" class="share-btn" data-act="list-share" data-block="${esc(ref)}" aria-label="Share${b.title ? ` ${esc(b.title)}` : ''} as text">${SVG_SHARE}<span>Share</span></button>` : '';
   const head = share ? `<div class="block-head">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : '<span></span>'}${share}</div>` : b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : '';
-  const none = extra.searching ? 'No matches.' : b.rule || (b.filter && b.filter.value != null) || extra.length ? 'Nothing matches this rule.' : 'Nothing here yet.';
+  const none = extra.searching ? 'No matches.' : plainEmpty(null, !!iface.bindings[b.slot] && canWrite(iface.bindings[b.slot].access)); // 0.18.0 polish: plain words, no "rule" on a first open
   return `<section class="block">${head}
     <div class="card${reo ? ' reorder' : ''}"${reo ? ` data-reorder="${esc(ref)}"` : ''}>${rule}${panel}${items || `<p class="empty">${none}</p>`}</div></section>`;
 }
@@ -1268,7 +1266,7 @@ function collectionHtml(n, addr, h, ctx, rc, cache, nested) {
   const rows = n.scope === 'parent' ? (parent ? m.get(String(parent.id)) : null) || [] : m.get('*') || [];
   const kind = n.template.type;
   const title = n.title ? `<h3 class="block-title">${esc(n.title)}</h3>` : '';
-  if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(extraConds(n, h, ctx).searching ? 'No matches.' : n.empty || 'Nothing here yet.')}</p></div>`;
+  if (!rows.length) return `<div class="coll ${nested ? 'nested' : ''}" data-coll="${esc(addr)}">${title}<p class="empty coll-empty">${esc(extraConds(n, h, ctx).searching ? 'No matches.' : plainEmpty(n.empty, canWrite((h.need(n.slot) || {}).access)))}</p></div>`;
   const layout = COLLECTION_LAYOUTS.includes(n.layout) ? n.layout : 'stack';
   const reo = layout === 'stack' && canReorder(ctx.iface, n);
   const rowHtml = (r, i) => {

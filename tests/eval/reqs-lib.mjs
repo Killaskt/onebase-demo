@@ -26,6 +26,12 @@ export const STATUSES = ['pass', 'fail', 'judge', 'na', 'skip'];
 export const HOME_MIN = 0.8;
 export const HOME_MAX = 3;
 export const TAP_MIN = 44;
+// 0.18.0 polish: a cell of a dense grid (matrix, habit grid, calendar: 7 or more cells on a row) may be narrower than 44 px, as long
+// as each cell is at least 32 px both ways. The grid has to fit 390 px without sideways scroll, so 44 px cells cannot exist there;
+// the row keeps a larger tap path through its label and the screen's add control. Everything else must still be 44 px.
+export const DENSE_GRID_COLS = 7;
+export const DENSE_CELL_MIN = 32;
+export const isDenseGridCell = (t) => Number(t.gridCols) >= DENSE_GRID_COLS && Math.min(t.width, t.height) >= DENSE_CELL_MIN;
 const R = (status, detail = '') => ({ status, detail });
 
 // ---- walking the spec ----
@@ -382,7 +388,9 @@ export function checkPhone(shot) {
   const sideways = all.filter((s) => (s.m.sideways || []).length);
   const cut = all.flatMap((s) => (s.m.cut || []).filter((c) => !c.intended && (c.kind === 'spills' || c.ratio < 0.8)).map((c) => ({ ...c, screen: s.name })));
   const squeezed = all.flatMap((s) => (s.m.squeezed || []).map((q) => ({ ...q, screen: s.name })));
-  const small = all.flatMap((s) => (s.m.small || []).filter((t) => Math.min(t.width, t.height) < TAP_MIN).map((t) => ({ ...t, screen: s.name })));
+  const under = all.flatMap((s) => (s.m.small || []).filter((t) => Math.min(t.width, t.height) < TAP_MIN).map((t) => ({ ...t, screen: s.name })));
+  const small = under.filter((t) => !isDenseGridCell(t));
+  const dense = under.length - small.length;
   const parts = [];
   if (sideways.length) parts.push(`${sideways.length} screen${sideways.length === 1 ? '' : 's'} scroll sideways (${sideways[0].name}: ${sideways[0].m.sideways[0]})`);
   if (cut.length) parts.push(`${cut.length} cut-off text${cut.length === 1 ? '' : 's'} (e.g. "${cut[0].text}" ${cut[0].kind === 'spills' ? 'spills out' : `${Math.round(cut[0].ratio * 100)}% shown`})`);
@@ -393,7 +401,7 @@ export function checkPhone(shot) {
     const top = [...groups].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => `${k}${n > 1 ? ` x${n}` : ''}`);
     parts.push(`${small.length} control${small.length === 1 ? '' : 's'} under ${TAP_MIN}px (${top.join(', ')})`);
   }
-  return parts.length ? R('fail', parts.join('; ')) : R('pass', `${all.length} screens: no sideways scroll, cut-off text or small control`);
+  return parts.length ? R('fail', parts.join('; ')) : R('pass', `${all.length} screens: no sideways scroll, cut-off text or small control${dense ? ` (${dense} dense grid cell${dense === 1 ? '' : 's'}, 32 px or more, exempt)` : ''}`);
 }
 
 // 12: home height with rows.

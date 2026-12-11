@@ -147,7 +147,11 @@ function measureInPage() {
     if (e.matches('input[type=checkbox], input[type=radio]') && e.closest('label')) continue;
     controls++;
     const r = rectOf(e);
-    if (Math.min(r.width, r.height) < 44) small.push({ label: (text(e) || e.getAttribute('aria-label') || e.getAttribute('name') || e.tagName.toLowerCase()).slice(0, 30), width: round(r.width), height: round(r.height), act: e.dataset.act || '' });
+    if (Math.min(r.width, r.height) < 44) {
+      // A cell of a dense grid (matrix, habit grid, calendar): how many cells sit on its row, for the req-8 exemption in reqs-lib.mjs.
+      const cell = e.matches('.tk-mx-cell, .tk-cal-day, [role=gridcell]') ? e.parentElement && [...e.parentElement.querySelectorAll('.tk-mx-cell, .tk-cal-day, [role=gridcell]')].filter((c) => Math.abs(rectOf(c).top - r.top) < 2).length : 0;
+      small.push({ label: (text(e) || e.getAttribute('aria-label') || e.getAttribute('name') || e.tagName.toLowerCase()).slice(0, 30), width: round(r.width), height: round(r.height), act: e.dataset.act || '', ...(cell ? { gridCols: cell } : {}) });
+    }
   }
 
   // where the main action sits (in screen coordinates at scroll 0) and how much the screen holds

@@ -90,6 +90,10 @@ same tokens as the toolkit pieces; new CSS must not add a hard-coded spacing or 
   Row layout (0.18.0): `.tk-row` centres its items, a fit child may shrink (max 45%), a text stack keeps 96 px, a 3-column grid
   stays 3 columns down to 300 px, and a long figure in a grid tile scales to the tile.
 
+- **0.18.0 polish (2026-12-11).** Lines: title over subtitle in one column, the figure centred in its own column, app font for figures and values
+  (not mono). Number tiles scale a long figure to the tile. Filter chips, segmented controls and switches are 44 px high (the pill is drawn inset, same look).
+  A sideways board fades its scrolling edge.
+
 ## Status (2026-12-10)
 
 - **Released in 0.10.0** (merged from branch `claude/eager-mendel-xc3ns6`):

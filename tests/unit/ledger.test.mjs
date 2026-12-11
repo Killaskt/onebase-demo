@@ -170,7 +170,7 @@ describe('log sheet', () => {
     assert.equal((p.dock.match(/data-act="step"/g) || []).length, 4);
     assert.match(p.dock, /aria-label="Weight up by 0\.5"/);
     assert.match(p.dock, /aria-label="Reps down by 1"/);
-    assert.match(p.dock, /Saves to <span class="tag">lifts<\/span>/);
+    assert.doesNotMatch(p.dock, /Saves to|lifts/); // 0.18.0 polish: no table name on a person-facing form
     assert.equal(renderScreen(iface, 'active'), p.main + p.dock);
   });
 
@@ -192,7 +192,7 @@ describe('log sheet', () => {
     assert.equal(p.dock, '');
     assert.ok(!p.main.includes('data-act="step"'));
     assert.ok(!p.main.includes('value="Row"'));
-    assert.match(p.main, /Writes to <b>lifts<\/b>/);
+    assert.doesNotMatch(p.main, /Writes to|<b>lifts<\/b>/); // 0.18.0 polish: no table name on a person-facing form
   });
 });
 

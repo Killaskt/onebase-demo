@@ -1340,7 +1340,7 @@ html.is-reordering, html.is-reordering * { user-select: none; -webkit-user-selec
 .tk-head-compact { padding-top: env(safe-area-inset-top, 0px); margin-bottom: var(--sp-md); }
 .tk-head-title { margin: var(--sp-sm) 0 0; font: var(--t-title); letter-spacing: -0.01em; }
 .tk-hero-head { gap: var(--sp-xs); --tk-label: var(--look-head-sub, var(--ink-2)); }
-.tk-hero-head:not(.look-head) { margin: calc(-1 * var(--sp-xs)) calc(-1 * var(--tk-edge)) var(--sp-md); padding: calc(env(safe-area-inset-top, 0px) + var(--sp-lg)) var(--tk-edge) var(--sp-xl); background: var(--sunk); border-radius: 0 0 var(--r-xl) var(--r-xl); }
+.tk-hero-head:not(.look-head) { margin: calc(-1 * var(--sp-xs)) -28px var(--sp-md) calc(-1 * var(--tk-edge)); padding: calc(env(safe-area-inset-top, 0px) + var(--sp-lg)) 28px var(--sp-xl) var(--tk-edge); background: var(--sunk); border-radius: 0 0 var(--r-xl) var(--r-xl); }
 .tk-hero { margin-top: var(--sp-md); align-self: stretch; }
 .tk-hero .tk-trend, .tk-hero .tk-number-unit { color: inherit; }
 .tk-hero .tk-role-caption { color: var(--tk-label); }

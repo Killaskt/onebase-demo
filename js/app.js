@@ -12,7 +12,7 @@ import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, screensOf, blockAt, screenNodes, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
 import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
-import { tagAdd, tagRemove, tagKey, tagInput, commitTagText, commitPendingTags } from './tag-input.js';
+import { tagAdd, tagRemove, tagKey, tagInput, commitPendingTags } from './tag-input.js';
 import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
 import { deleteImpact, deleteRows, restoreRows, deleteSummary } from './rows.js';
 import { diffSpecs } from './specdiff.js';
@@ -4462,7 +4462,7 @@ function watchKeyboard() {
   let n = 0;
   kbPoll = setInterval(() => { syncKeyboard(); if (++n >= 15) clearInterval(kbPoll); }, 100);
 }
-$app.addEventListener('focusout', (e) => { if (e.target.dataset && e.target.dataset.tagsInput !== undefined) commitTagText(e.target); });
+// (No commit on blur: the chips would move the Save button between press and release. A tag left typed is added on submit.)
 $app.addEventListener('focusout', watchKeyboard);
 $app.addEventListener('focusin', watchKeyboard);
 

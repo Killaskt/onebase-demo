@@ -193,3 +193,13 @@ How:
 - Record everything in docs/toolkit-v2-implementation.md (log entry, pieces marked built, any deviation from the spec
   with the reason) so Fable can review. Update PROJECT.md Status and Notion (/onebase-handoff, story S3).
 ```
+
+## PR A stage 2 log (drawing the new pieces)
+- Built: `js/render-toolkit.js` (all containers and elements), nested addressing (`blockAt`, `screenNodes`), tags chip input
+  (`js/tag-input.js`), long text textarea and one-line list clamp, My Base and import tags, header variants, tokens in `styles.css`.
+- Tests: `tests/unit/render-toolkit.test.mjs`, `tests/unit/toolkit-nested.test.mjs`, `tests/e2e/toolkit-a.spec.mjs`
+  (showcases in `tests/fixtures/toolkit-showcase.mjs`). Screenshots: `node tests/_shots/shots.mjs <port> <dir>` (not in the test run).
+- Deviations: trend tone is by direction only (up good, down bad); a tag typed but not committed is added on submit, not on blur
+  (blur commit moved the Save button between press and release); `header: none` affects root screens only (pushed screens keep
+  the back arrow); hero without a look uses a sunk band; the e2e 44px check covers the new pieces, not the existing form chrome
+  (date/title inputs and Save are 30-40px today).

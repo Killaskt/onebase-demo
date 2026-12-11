@@ -1,0 +1,276 @@
+{
+  "prompt": "track my job applications: applied, interview, offer, rejected. remind me to follow up after a week",
+  "reply": "I built an Applications tracker: log each application, see counts by stage, and move it to interview, offer or rejected with one tap. I assumed you want one row per application with a stage, not a log of every email, and that \"follow up\" means showing the applications still waiting on a reply, oldest first. Tell me if you want different stages or fields.",
+  "brief": "Shape: log of applications moving through stages (applied, interview, offer, rejected), plus a follow-up queue. Records: applications (company, role, stage, applied date, notes). Intents: log a new application in a tap, move it to interview, offer or rejected, see who is waiting on a reply. Home: counts per stage as tiles, then applications still waiting, oldest first, with one-tap stage buttons. Board tab: a kanban by stage. All tab: the full list to fix or delete. New application is a sheet. Defaults: stage starts at Applied, date at today. Out of scope: reminders and notifications, which this vocabulary cannot send.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A reminder a week after applying (the app cannot send notifications)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Applications",
+    "icon": "💼",
+    "description": "Job applications from applied to offer, with who is waiting on a reply.",
+    "look": {
+      "hue": 285,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "applications",
+        "label": "Applications",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "company",
+            "kind": "text",
+            "label": "Company"
+          },
+          {
+            "key": "role",
+            "kind": "text",
+            "label": "Role"
+          },
+          {
+            "key": "stage",
+            "kind": "choice",
+            "label": "Stage",
+            "options": [
+              "Applied",
+              "Interview",
+              "Offer",
+              "Rejected"
+            ],
+            "default": "Applied"
+          },
+          {
+            "key": "applied",
+            "kind": "date",
+            "label": "Applied"
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Home",
+        "icon": "🏠"
+      },
+      {
+        "screen": "board",
+        "label": "Board",
+        "icon": "🗂️"
+      },
+      {
+        "screen": "all",
+        "label": "All",
+        "icon": "📋"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Applications",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "New application",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Applied",
+                "unit": "jobs",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Applied"
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Interview",
+                "unit": "jobs",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Interview"
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Offer",
+                "unit": "jobs",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Offer"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "applications",
+            "title": "Waiting on a reply",
+            "limit": 10,
+            "where": [
+              {
+                "col": "stage",
+                "op": "eq",
+                "value": "Applied"
+              }
+            ],
+            "sort": {
+              "by": {
+                "calc": "days_since",
+                "from": "$row.applied"
+              },
+              "dir": "desc"
+            },
+            "empty": "Nothing waiting. Applications still at Applied show here.",
+            "template": {
+              "type": "line",
+              "title": "$row.company",
+              "subtitle": "role",
+              "value": {
+                "calc": "days_since",
+                "from": "$row.applied"
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Interview",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "stage": "Interview"
+                  },
+                  "style": "secondary"
+                },
+                {
+                  "type": "action",
+                  "label": "Rejected",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "stage": "Rejected"
+                  },
+                  "style": "link"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "New application",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "applications",
+            "submit": "Add application",
+            "then": "back",
+            "fields": [
+              {
+                "col": "company",
+                "suggest": true
+              },
+              {
+                "col": "role"
+              },
+              {
+                "col": "stage"
+              },
+              {
+                "col": "applied"
+              },
+              {
+                "col": "notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "board",
+        "title": "Board",
+        "blocks": [
+          {
+            "type": "kanban",
+            "slot": "applications",
+            "col": "stage",
+            "title": "company",
+            "subtitle": "role",
+            "empty": "No applications yet. Tap New application on Home to add one."
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "All applications",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "applications",
+            "col": "stage"
+          },
+          {
+            "type": "list",
+            "slot": "applications",
+            "title": "Applications",
+            "cols": {
+              "title": "company",
+              "subtitle": "role"
+            },
+            "sort": {
+              "col": "applied",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

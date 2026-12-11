@@ -1,0 +1,378 @@
+{
+  "prompt": "does coffee after 2pm mess with my sleep? help me figure it out",
+  "failed": true,
+  "reply": "I couldn't produce a valid interface for that (Screen \"home\", block 4 › child 1: a insight has no \"empty\".). Try rephrasing.",
+  "errors": [
+    "Screen \"home\", block 4 › child 1: a insight has no \"empty\".",
+    "Screen \"home\", block 4 › child 2: a insight has no \"empty\".",
+    "Screen \"home\", block 5 › child 2: a sparkline has no \"empty\".",
+    "Screen \"home\", block 5 › child 2: range needs col and period.",
+    "Screen \"home\", block 5 › child 4: a sparkline has no \"empty\".",
+    "Screen \"home\", block 5 › child 4: range needs col and period."
+  ],
+  "gaps": [
+    "The average sleep on coffee days and on no-coffee days, side by side",
+    "Picking out coffee after 2pm on its own from a log of every coffee"
+  ],
+  "failedSpec": {
+    "name": "Coffee & Sleep",
+    "icon": "☕",
+    "description": "Does late coffee go with worse sleep? Your own numbers say.",
+    "look": {
+      "hue": 240,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "late_coffee",
+        "label": "Late coffee",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "at",
+            "kind": "datetime",
+            "label": "When"
+          },
+          {
+            "key": "cups",
+            "kind": "number",
+            "label": "Cups",
+            "whole": true,
+            "default": 1
+          }
+        ]
+      },
+      {
+        "slot": "nights",
+        "label": "Nights",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Woke up on"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours slept"
+          },
+          {
+            "key": "quality",
+            "kind": "number",
+            "label": "Sleep quality",
+            "format": "stars",
+            "whole": true
+          },
+          {
+            "key": "note",
+            "kind": "longtext",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "🌙"
+      },
+      {
+        "screen": "nights",
+        "label": "Nights",
+        "icon": "🛏️"
+      },
+      {
+        "screen": "coffee",
+        "label": "Coffee",
+        "icon": "☕"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Coffee & Sleep",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Slept last night",
+          "unit": "h",
+          "value": {
+            "agg": "latest",
+            "of": "nights",
+            "col": "hours"
+          }
+        },
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Avg sleep, last 7 days",
+                "unit": "h",
+                "value": {
+                  "agg": "avg",
+                  "of": "nights",
+                  "col": "hours",
+                  "range": {
+                    "col": "day",
+                    "period": "last7"
+                  }
+                }
+              },
+              {
+                "label": "Avg quality, last 7 days",
+                "unit": "/ 5",
+                "value": {
+                  "agg": "avg",
+                  "of": "nights",
+                  "col": "quality",
+                  "range": {
+                    "col": "day",
+                    "period": "last7"
+                  }
+                }
+              },
+              {
+                "label": "Late cups this week",
+                "unit": "cups",
+                "value": {
+                  "agg": "sum",
+                  "of": "late_coffee",
+                  "col": "cups",
+                  "range": {
+                    "col": "at",
+                    "period": "week"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Log last night",
+            "children": [
+              {
+                "type": "quick_add",
+                "slot": "nights",
+                "fields": [
+                  "hours",
+                  "quality"
+                ],
+                "submit": "Save night"
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Had coffee after 2pm?",
+            "children": [
+              {
+                "type": "quick_add",
+                "slot": "late_coffee",
+                "fields": [
+                  "cups"
+                ],
+                "submit": "Log late coffee"
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Does it matter?",
+            "subtitle": "A day's late coffee against the night after",
+            "children": [
+              {
+                "type": "insight",
+                "title": "Late coffee and hours slept",
+                "a": {
+                  "of": "late_coffee",
+                  "date": "at",
+                  "col": "cups",
+                  "agg": "sum",
+                  "label": "Cups after 2pm"
+                },
+                "b": {
+                  "of": "nights",
+                  "date": "day",
+                  "col": "hours",
+                  "agg": "avg",
+                  "label": "Hours slept"
+                },
+                "lag": 1,
+                "bucket": "day",
+                "empty": "Log late coffee and your nights for a couple of weeks to see if they move together."
+              },
+              {
+                "type": "insight",
+                "title": "Late coffee and sleep quality",
+                "a": {
+                  "of": "late_coffee",
+                  "date": "at",
+                  "col": "cups",
+                  "agg": "sum",
+                  "label": "Cups after 2pm"
+                },
+                "b": {
+                  "of": "nights",
+                  "date": "day",
+                  "col": "quality",
+                  "agg": "avg",
+                  "label": "Sleep quality"
+                },
+                "lag": 1,
+                "bucket": "day",
+                "empty": "Rate each night's sleep to compare it with your late coffee."
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Last 30 days",
+            "collapsible": true,
+            "children": [
+              {
+                "type": "text",
+                "text": "Hours slept per night",
+                "role": "caption"
+              },
+              {
+                "type": "sparkline",
+                "of": "nights",
+                "x": "day",
+                "y": "hours",
+                "agg": "avg",
+                "bucket": "day",
+                "range": "last30",
+                "empty": "No nights logged yet. Save last night above."
+              },
+              {
+                "type": "text",
+                "text": "Cups after 2pm per day",
+                "role": "caption"
+              },
+              {
+                "type": "sparkline",
+                "of": "late_coffee",
+                "x": "at",
+                "y": "cups",
+                "agg": "sum",
+                "bucket": "day",
+                "range": "last30",
+                "empty": "No late coffee logged yet. Tap Log late coffee when you have one."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "nights",
+        "title": "Nights",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "nights",
+            "col": "day",
+            "periods": [
+              "last7",
+              "last30",
+              "last90",
+              "all"
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "nights",
+            "items": [
+              {
+                "label": "Avg hours",
+                "agg": "avg",
+                "col": "hours"
+              },
+              {
+                "label": "Avg quality (of 5)",
+                "agg": "avg",
+                "col": "quality"
+              },
+              {
+                "label": "Nights logged",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "nights",
+            "title": "Every night",
+            "cols": {
+              "title": "day",
+              "subtitle": "note",
+              "value": "hours"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "rule": true,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "coffee",
+        "title": "Late coffee",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "late_coffee",
+            "col": "at",
+            "periods": [
+              "week",
+              "last30",
+              "last90",
+              "all"
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "late_coffee",
+            "items": [
+              {
+                "label": "Cups after 2pm",
+                "agg": "sum",
+                "col": "cups"
+              },
+              {
+                "label": "Coffee-free streak",
+                "calc": "days_since",
+                "of": "late_coffee",
+                "col": "at"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "late_coffee",
+            "title": "Every late coffee",
+            "cols": {
+              "title": "at",
+              "value": "cups"
+            },
+            "sort": {
+              "col": "at",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

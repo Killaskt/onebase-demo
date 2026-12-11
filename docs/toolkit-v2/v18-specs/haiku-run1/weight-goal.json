@@ -1,0 +1,160 @@
+{
+  "prompt": "I want to go from 92kg to 85kg by June. show me if I am on track",
+  "reply": "I removed the repeated \"Latest\" figure from home, so the goal chart is now the only place the current weight appears. The free space holds an average of the last 7 days, which smooths out daily swings. I assumed the goal is 85 kg by 30 June 2027 and that you start from 92 kg, so log today's weight first to see the chart.",
+  "brief": "Shape: log toward a goal (they want to know if the trend reaches 85 kg by June). Records: weighins (day, kg), one row per weigh-in. Intents: log today's weight in one tap, see whether they are on track, fix or delete past weigh-ins. Home: the goal_chart answers \"on track?\" (the trend, where it lands by 30 June 2027, the goal line), a one-field quick_add for kg right under it, then three figures that do not repeat the chart: lowest so far, average of the last 7 days, weigh-ins this month. History tab: every weigh-in, filterable, to edit or delete. Defaults: day is today. Assumed: \"by June\" means 30 June 2027, since June 2026 has passed. Out of scope: reminders, weekly averages in the chart, changing the goal inside the app.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Changing the goal weight or date without editing the app",
+    "Reminders to weigh in"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Weight",
+    "icon": "⚖️",
+    "description": "Weigh-ins and whether the trend reaches 85 kg by June 2027.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 150,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "weighins",
+        "label": "Weigh-ins",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "weighed_on",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "kg",
+            "kind": "number",
+            "label": "Weight"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Weight",
+        "icon": "⚖️"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "📋"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Weight",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "goal_chart",
+            "slot": "weighins",
+            "x": "weighed_on",
+            "y": "kg",
+            "goal": 85,
+            "by": "2027-06-30",
+            "unit": "kg",
+            "title": "Toward 85 kg by June"
+          },
+          {
+            "type": "quick_add",
+            "slot": "weighins",
+            "fields": [
+              "kg"
+            ],
+            "submit": "Log weigh-in"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Lowest so far",
+                "unit": "kg",
+                "value": {
+                  "agg": "min",
+                  "of": "weighins",
+                  "col": "kg"
+                }
+              },
+              {
+                "label": "Average, last 7 days",
+                "unit": "kg",
+                "value": {
+                  "agg": "avg",
+                  "of": "weighins",
+                  "col": "kg",
+                  "range": {
+                    "col": "weighed_on",
+                    "period": "last7"
+                  }
+                }
+              },
+              {
+                "label": "Weigh-ins this month",
+                "unit": "times",
+                "value": {
+                  "agg": "count",
+                  "of": "weighins",
+                  "range": {
+                    "col": "weighed_on",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "weighins",
+            "col": "weighed_on",
+            "periods": [
+              "last90",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "weighins",
+            "title": "Every weigh-in",
+            "rule": true,
+            "cols": {
+              "title": "weighed_on",
+              "value": "kg"
+            },
+            "sort": {
+              "col": "weighed_on",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true,
+            "empty": "No weigh-ins yet. Log one on the Weight tab."
+          }
+        ]
+      }
+    ]
+  }
+}

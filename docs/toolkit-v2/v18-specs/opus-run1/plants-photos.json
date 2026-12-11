@@ -1,0 +1,328 @@
+{
+  "prompt": "my houseplants with a photo of each and when each one needs water next",
+  "reply": "I built Watering, a list of your plants sorted by which needs water soonest. Tap Watered on a plant to reset its countdown, and tap any plant to see its details. I assumed each plant has its own watering interval in days. I could not add photos: this app has no picture field yet, so I added a notes field where you can describe each plant instead. Tell me if you water on fixed weekdays instead.",
+  "brief": "Shape: collection + planner. They keep a set of houseplants and want to know which needs water next. It is for one person caring for their own plants. Records: plants (name, spot, water every N days, last watered, light, notes). The next date comes from last watered plus the interval. Intents: see what needs water now; tap Watered; add a plant; browse and fix plants. Home: plants and watered-today tiles, then every plant sorted by days left until watering, with a one-tap Watered. The main action is Add plant (a sheet). Other screens: a Plants tab with search and edit, and a plant detail screen. Defaults: every 7 days, last watered today. Out of scope: photos (no image field), reminders.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A photo of each plant (no image column kind)",
+    "A reminder notification when a plant is due"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Watering",
+    "icon": "🪴",
+    "description": "Your houseplants, sorted by which needs water next.",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "plants",
+        "label": "Plants",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Plant"
+          },
+          {
+            "key": "spot",
+            "kind": "text",
+            "label": "Spot"
+          },
+          {
+            "key": "every",
+            "kind": "number",
+            "label": "Water every (days)",
+            "whole": true,
+            "default": 7
+          },
+          {
+            "key": "last_watered",
+            "kind": "date",
+            "label": "Last watered"
+          },
+          {
+            "key": "light",
+            "kind": "choice",
+            "label": "Light",
+            "options": [
+              "Low",
+              "Medium",
+              "Bright"
+            ]
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Water",
+        "icon": "💧"
+      },
+      {
+        "screen": "plants",
+        "label": "Plants",
+        "icon": "🪴"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Watering",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add plant",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Plants",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants"
+                }
+              },
+              {
+                "label": "Watered today",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants",
+                  "range": {
+                    "col": "last_watered",
+                    "period": "today"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "title": "Water next (days left, below 0 is overdue)",
+            "limit": 50,
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every"
+                }
+              },
+              "dir": "asc"
+            },
+            "empty": "No plants yet. Tap Add plant to add your first one.",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "subtitle": "$row.spot · every $row.every days",
+              "value": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every"
+                }
+              },
+              "open": "plant",
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Watered",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "last_watered": "$now"
+                  },
+                  "style": "secondary"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Add plant",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "plants",
+            "submit": "Add plant",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Plant",
+                "placeholder": "Monstera"
+              },
+              {
+                "col": "spot",
+                "label": "Spot",
+                "placeholder": "Living room window",
+                "suggest": true
+              },
+              {
+                "col": "every",
+                "label": "Water every (days)",
+                "control": "stepper",
+                "min": 1,
+                "max": 60,
+                "step": 1
+              },
+              {
+                "col": "last_watered",
+                "label": "Last watered"
+              },
+              {
+                "col": "light",
+                "label": "Light",
+                "optional": true
+              },
+              {
+                "col": "notes",
+                "label": "Notes",
+                "placeholder": "What it looks like, care tips",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "plants",
+        "title": "Plants",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "plants",
+            "cols": [
+              "name",
+              "spot",
+              "notes"
+            ],
+            "placeholder": "Find a plant or spot"
+          },
+          {
+            "type": "list",
+            "slot": "plants",
+            "title": "All plants",
+            "cols": {
+              "title": "name",
+              "subtitle": "spot",
+              "value": "light"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 200,
+            "edit": true,
+            "open": "plant",
+            "empty": "No plants yet. Tap Add plant on the Water tab."
+          }
+        ]
+      },
+      {
+        "id": "plant",
+        "title": "Plant",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "plants",
+            "title": "name",
+            "subtitle": "spot",
+            "badges": [
+              "light"
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "scope": "row",
+            "limit": 1,
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "template": {
+              "type": "stack",
+              "gap": "md",
+              "children": [
+                {
+                  "type": "card",
+                  "title": "Days until water",
+                  "subtitle": "Last watered $row.last_watered",
+                  "value": {
+                    "calc": "days_left",
+                    "to": {
+                      "calc": "next_due",
+                      "from": "last_watered",
+                      "every": "every"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "action",
+                      "label": "Watered now",
+                      "op": "update",
+                      "target": "row",
+                      "set": {
+                        "last_watered": "$now"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "type": "stepper",
+                      "col": "every",
+                      "label": "Every (days)",
+                      "step": 1,
+                      "min": 1,
+                      "max": 60
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "$row.notes",
+                  "role": "body",
+                  "when": {
+                    "col": "notes",
+                    "op": "notEmpty"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

@@ -1,0 +1,361 @@
+{
+  "prompt": "track my job applications: applied, interview, offer, rejected. remind me to follow up after a week",
+  "reply": "I built Job Hunt. It has a board of your applications by stage, plus a Follow up list that counts down 7 days from your last contact (minus means overdue). Tapping Followed up resets that countdown. I assumed one follow-up clock per application, adjustable per job, and that the app can only show what is due rather than send you a notification. Tell me if you want more stages or fields.",
+  "brief": "Shape: planner + queue. Applications move through stages (Applied, Interview, Offer, Rejected), and follow-ups come due a set number of days after the last contact. For one job seeker.\n\nRecords: applications (company, role, stage, applied date, last contact, follow-up days defaulting to 7, link, notes).\n\nIntents: add an application fast, see who needs a follow-up, move a stage.\n\nHome: tiles for active applications, interviews and offers. Then follow-ups sorted by days left, with a Followed up tap that resets the clock. Then a kanban by stage. New application is a sheet.\n\nTabs: Applications (search, filter, edit, delete) and Progress (applications per month, by stage).\n\nDefaults: applied is today, last contact is stamped now, stage is Applied.\n\nOut of scope: push reminders.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A phone notification a week after applying (follow-ups only show in the app)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Job Hunt",
+    "icon": "💼",
+    "description": "Your applications by stage, and who to follow up with.",
+    "look": {
+      "hue": 215,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "applications",
+        "label": "Applications",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "company",
+            "kind": "text",
+            "label": "Company"
+          },
+          {
+            "key": "role",
+            "kind": "text",
+            "label": "Role"
+          },
+          {
+            "key": "stage",
+            "kind": "choice",
+            "label": "Stage",
+            "options": [
+              "Applied",
+              "Interview",
+              "Offer",
+              "Rejected"
+            ],
+            "default": "Applied"
+          },
+          {
+            "key": "applied",
+            "kind": "date",
+            "label": "Applied"
+          },
+          {
+            "key": "last_contact",
+            "kind": "date",
+            "label": "Last contact"
+          },
+          {
+            "key": "follow_after",
+            "kind": "number",
+            "label": "Follow up after (days)",
+            "whole": true,
+            "default": 7
+          },
+          {
+            "key": "link",
+            "kind": "text",
+            "label": "Link"
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Board",
+        "icon": "🗂️"
+      },
+      {
+        "screen": "all",
+        "label": "Applications",
+        "icon": "📋"
+      },
+      {
+        "screen": "progress",
+        "label": "Progress",
+        "icon": "📈"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Job Hunt",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "New application",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Active",
+                "unit": "apps",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "ne",
+                      "value": "Offer"
+                    },
+                    {
+                      "col": "stage",
+                      "op": "ne",
+                      "value": "Rejected"
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Interviews",
+                "unit": "now",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Interview"
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Offers",
+                "unit": "total",
+                "value": {
+                  "agg": "count",
+                  "of": "applications",
+                  "where": [
+                    {
+                      "col": "stage",
+                      "op": "eq",
+                      "value": "Offer"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "title": "Follow up",
+            "subtitle": "Days until due, minus means overdue",
+            "children": [
+              {
+                "type": "collection",
+                "slot": "applications",
+                "limit": 5,
+                "where": [
+                  {
+                    "col": "stage",
+                    "op": "ne",
+                    "value": "Offer"
+                  },
+                  {
+                    "col": "stage",
+                    "op": "ne",
+                    "value": "Rejected"
+                  }
+                ],
+                "sort": {
+                  "by": {
+                    "calc": "days_left",
+                    "to": {
+                      "calc": "next_due",
+                      "from": "last_contact",
+                      "every": "follow_after"
+                    }
+                  },
+                  "dir": "asc"
+                },
+                "empty": "Nothing to chase. Applications you add show here with a follow-up countdown.",
+                "template": {
+                  "type": "line",
+                  "title": "$row.company",
+                  "subtitle": "$row.role · $row.stage",
+                  "value": {
+                    "calc": "days_left",
+                    "to": {
+                      "calc": "next_due",
+                      "from": "last_contact",
+                      "every": "follow_after"
+                    }
+                  },
+                  "children": [
+                    {
+                      "type": "action",
+                      "label": "Followed up",
+                      "op": "update",
+                      "target": "row",
+                      "set": {
+                        "last_contact": "$now"
+                      },
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "kanban",
+            "slot": "applications",
+            "col": "stage",
+            "title": "company",
+            "subtitle": "role",
+            "empty": "No applications yet. Tap New application to add one."
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "New application",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "applications",
+            "submit": "Add application",
+            "then": "back",
+            "stamp": [
+              "last_contact"
+            ],
+            "fields": [
+              {
+                "col": "company",
+                "suggest": true
+              },
+              {
+                "col": "role"
+              },
+              {
+                "col": "applied"
+              },
+              {
+                "col": "follow_after",
+                "control": "stepper",
+                "min": 1,
+                "max": 60
+              },
+              {
+                "col": "link",
+                "optional": true,
+                "placeholder": "Job post URL"
+              },
+              {
+                "col": "notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "Applications",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "applications",
+            "cols": [
+              "company",
+              "role",
+              "notes"
+            ],
+            "placeholder": "Search company or role"
+          },
+          {
+            "type": "filter",
+            "slot": "applications",
+            "col": "stage"
+          },
+          {
+            "type": "list",
+            "slot": "applications",
+            "title": "All applications",
+            "cols": {
+              "title": "company",
+              "subtitle": "role",
+              "value": "stage"
+            },
+            "sort": {
+              "col": "applied",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "progress",
+        "title": "Progress",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "applications",
+            "title": "This month",
+            "range": {
+              "col": "applied",
+              "period": "month"
+            },
+            "items": [
+              {
+                "label": "Applied this month",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "applications",
+            "title": "Applications per month",
+            "kind": "bar",
+            "x": "applied",
+            "groupBy": "month",
+            "agg": "count",
+            "y": "follow_after"
+          },
+          {
+            "type": "top_bars",
+            "slot": "applications",
+            "group": "stage",
+            "agg": "count",
+            "title": "All applications by stage"
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

@@ -1,0 +1,279 @@
+{
+  "prompt": "plan my meals for the week, breakfast lunch and dinner each day, and make my shopping list from it",
+  "reply": "Built Meal Week: a planner with days across and Breakfast, Lunch and Dinner down, where you tap a cell to fill it, plus a Shopping tab where you add items and tick them off as you buy. I assumed one plan per week and a shopping list you type yourself. The app can't yet pull ingredients out of a meal automatically, so say if you want another approach.",
+  "brief": "Shape: planner + checklist. The user plans 3 meals a day for the week and wants a shopping list from the plan. Records: meals (day, meal type, what), shopping items (name, quantity, bought). The list cannot be generated automatically from meals, so the person adds items while planning. Intents: fill the week, see today's meals, add shopping items, tick them off in the shop, fix or delete entries. Home: today's three meals as a card with a stat for items left to buy, then a week_planner (days by meal, tap a cell to fill). Other screens: Shopping tab (items grouped by category, toggle bought, add form) and a Meals tab (list to fix or delete). Defaults: date today, bought false. Out of scope: auto-generated list, recipes, calories.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Shopping list generated automatically from the planned meals (meals have no ingredients to read)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Meal Week",
+    "icon": "🍽️",
+    "description": "Plan breakfast, lunch and dinner for the week, with a shopping list.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 55,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "meals",
+        "label": "Planned meals",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "meal",
+            "kind": "choice",
+            "label": "Meal",
+            "options": [
+              "Breakfast",
+              "Lunch",
+              "Dinner"
+            ]
+          },
+          {
+            "key": "what",
+            "kind": "text",
+            "label": "What"
+          }
+        ]
+      },
+      {
+        "slot": "shopping",
+        "label": "Shopping list",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Item"
+          },
+          {
+            "key": "qty",
+            "kind": "number",
+            "label": "Qty",
+            "whole": true,
+            "default": 1
+          },
+          {
+            "key": "bought",
+            "kind": "boolean",
+            "label": "Bought"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Plan",
+        "icon": "🍽️"
+      },
+      {
+        "screen": "shop",
+        "label": "Shopping",
+        "icon": "🛒"
+      },
+      {
+        "screen": "all",
+        "label": "Meals",
+        "icon": "📋"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Meal Week",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add a meal",
+            "to": "addmeal",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Meals planned this week",
+                "unit": "meals",
+                "value": {
+                  "agg": "count",
+                  "of": "meals",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Left to buy",
+                "unit": "items",
+                "value": {
+                  "agg": "count",
+                  "of": "shopping",
+                  "where": [
+                    {
+                      "col": "bought",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "meals",
+            "title": "Today",
+            "range": {
+              "col": "day",
+              "period": "today"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "asc"
+            },
+            "limit": 6,
+            "empty": "Nothing planned today. Tap a cell below to add a meal.",
+            "template": {
+              "type": "line",
+              "title": "$row.what",
+              "subtitle": "$row.meal"
+            }
+          },
+          {
+            "type": "week_planner",
+            "slot": "meals",
+            "day": "day",
+            "slotCol": "meal",
+            "show": "what"
+          }
+        ]
+      },
+      {
+        "id": "addmeal",
+        "title": "Add a meal",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "meals",
+            "submit": "Add meal",
+            "then": "back",
+            "fields": [
+              {
+                "col": "day"
+              },
+              {
+                "col": "meal"
+              },
+              {
+                "col": "what",
+                "suggest": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shop",
+        "title": "Shopping",
+        "blocks": [
+          {
+            "type": "stats",
+            "slot": "shopping",
+            "items": [
+              {
+                "label": "Items",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "shopping",
+            "fields": [
+              "name",
+              "qty"
+            ],
+            "submit": "Add item"
+          },
+          {
+            "type": "collection",
+            "slot": "shopping",
+            "title": "To buy",
+            "sort": {
+              "col": "bought",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "empty": "No items yet. Add what you need above.",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "subtitle": "Qty $row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "bought"
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "Meals",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "meals",
+            "col": "meal"
+          },
+          {
+            "type": "list",
+            "slot": "meals",
+            "title": "All planned meals",
+            "cols": {
+              "title": "what",
+              "subtitle": "meal",
+              "value": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

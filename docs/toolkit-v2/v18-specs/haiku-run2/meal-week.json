@@ -1,0 +1,303 @@
+{
+  "prompt": "plan my meals for the week, breakfast lunch and dinner each day, and make my shopping list from it",
+  "failed": true,
+  "reply": "I couldn't produce a valid interface for that (Screen \"home\", block 1: stat_tiles item 1 unit must be text of 1 to 8 characters.). Try rephrasing.",
+  "errors": [
+    "Screen \"home\", block 1: stat_tiles item 1 unit must be text of 1 to 8 characters.",
+    "Screen \"home\", block 1: stat_tiles item 2 unit must be text of 1 to 8 characters.",
+    "Slot \"shopping\", column \"bought\": default must be a plain 0 or 1 value (number, text or boolean columns only).",
+    "Screen \"shop\", block 2: limit must be 1-50."
+  ],
+  "gaps": [
+    "Building the shopping list automatically from the ingredients of planned meals",
+    "Setting a daily calorie goal and showing progress toward it"
+  ],
+  "failedSpec": {
+    "name": "Meal plan",
+    "icon": "🍽️",
+    "description": "Plan breakfast, lunch and dinner for the week, then shop from it.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 40,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "meals",
+        "label": "Meals",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "slot",
+            "kind": "choice",
+            "label": "Meal",
+            "options": [
+              "Breakfast",
+              "Lunch",
+              "Dinner",
+              "Snack"
+            ]
+          },
+          {
+            "key": "what",
+            "kind": "text",
+            "label": "What"
+          },
+          {
+            "key": "kcal",
+            "kind": "number",
+            "label": "Calories",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "slot": "shopping",
+        "label": "Shopping list",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "item",
+            "kind": "text",
+            "label": "Item"
+          },
+          {
+            "key": "qty",
+            "kind": "text",
+            "label": "Amount"
+          },
+          {
+            "key": "bought",
+            "kind": "boolean",
+            "label": "Bought",
+            "default": false
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Plan",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "meals",
+        "label": "Meals",
+        "icon": "📋"
+      },
+      {
+        "screen": "shop",
+        "label": "Shopping",
+        "icon": "🛒"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "This week",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Meals planned",
+                "unit": "this week",
+                "value": {
+                  "agg": "count",
+                  "of": "meals",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Calories",
+                "unit": "kcal this week",
+                "value": {
+                  "agg": "sum",
+                  "of": "meals",
+                  "col": "kcal",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "week_planner",
+            "slot": "meals",
+            "day": "day",
+            "slotCol": "slot",
+            "show": "what"
+          },
+          {
+            "type": "collection",
+            "slot": "meals",
+            "title": "Today",
+            "range": {
+              "col": "day",
+              "period": "today"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "asc"
+            },
+            "limit": 10,
+            "empty": "Nothing planned for today. Tap Add a meal.",
+            "template": {
+              "type": "line",
+              "title": "$row.slot",
+              "subtitle": "$row.what"
+            }
+          },
+          {
+            "type": "button",
+            "label": "Add a meal",
+            "style": "primary",
+            "to": "add"
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Add a meal",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "meals",
+            "title": "New meal",
+            "submit": "Save meal",
+            "then": "back",
+            "fields": [
+              {
+                "col": "day"
+              },
+              {
+                "col": "slot"
+              },
+              {
+                "col": "what",
+                "placeholder": "Oats with berries"
+              },
+              {
+                "col": "kcal",
+                "optional": true,
+                "min": 0,
+                "step": 10
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "meals",
+        "title": "All meals",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "meals",
+            "col": "day",
+            "periods": [
+              "week",
+              "month",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "meals",
+            "title": "Meals",
+            "cols": {
+              "title": "what",
+              "subtitle": "slot",
+              "value": "kcal"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "shop",
+        "title": "Shopping",
+        "blocks": [
+          {
+            "type": "quick_add",
+            "slot": "shopping",
+            "fields": [
+              "item",
+              "qty"
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "shopping",
+            "title": "To buy",
+            "sort": {
+              "col": "item",
+              "dir": "asc"
+            },
+            "limit": 100,
+            "empty": "Nothing to buy yet. Add an item above.",
+            "template": {
+              "type": "line",
+              "title": "$row.item",
+              "subtitle": "$row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "bought"
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          },
+          {
+            "type": "collection",
+            "slot": "meals",
+            "title": "Meals this week",
+            "range": {
+              "col": "day",
+              "period": "week"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "asc"
+            },
+            "limit": 21,
+            "empty": "No meals planned this week.",
+            "template": {
+              "type": "line",
+              "title": "$row.what",
+              "subtitle": "$row.slot"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

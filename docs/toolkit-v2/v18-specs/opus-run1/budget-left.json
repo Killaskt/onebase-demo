@@ -1,0 +1,472 @@
+{
+  "prompt": "monthly budget. I get paid 3200, rent is 1100, show me how much I have left in each category",
+  "reply": "I built Monthly Budget. Home shows what is left this month, overall and as a ring per category, and Add spend takes you to a category to log it in two fields. The Budget tab works out what your 3200 pay leaves after 1100 rent, so you can share that out as category limits. I assumed you set one limit per category each month, rent included as its own category, and log spends by hand; tell me if you would rather track income too.",
+  "brief": "Shape: dashboard of money against limits, with a calculator to plan. They get paid 3200 a month, rent is 1100, and they want what is left in each category. Records: categories (name, group, monthly limit) and spends (ref to category, amount, day, note). Intents: see what is left per category this month; add a spend in seconds; plan pay minus rent across categories; see the monthly trend; find and fix a past spend. Home: what is left this month as the hero, a ring per category, and a primary Add spend button that opens a category picker. Each category screen has a quick add. Tabs: Spends (filter and fix), Trend (chart), Budget (plan calculator with 3200 and 1100 as defaults, limits filtered by group). Out of scope: recurring bills, income tracking.",
+  "errors": [],
+  "lint": [
+    "Screen \"pick\", block 1: the history list has no filter. Add a \"filter\" block for slot \"categories\" (a text column for chips, or a date column with periods).",
+    "Screen \"pick\", block 1: the list of \"categories\" has no \"edit\": true, so mistakes cannot be fixed. Add it."
+  ],
+  "gaps": [
+    "Recurring bills that add themselves each month (like rent)",
+    "Pay logged automatically each payday"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Monthly Budget",
+    "icon": "💰",
+    "description": "What is left this month in each category.",
+    "look": {
+      "hue": 175,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "categories",
+        "label": "Categories",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "grp",
+            "kind": "choice",
+            "label": "Group",
+            "options": [
+              "Needs",
+              "Wants",
+              "Savings"
+            ],
+            "default": "Needs"
+          },
+          {
+            "key": "limit",
+            "kind": "number",
+            "label": "Monthly limit",
+            "format": "currency"
+          }
+        ]
+      },
+      {
+        "slot": "spends",
+        "label": "Spends",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "category",
+            "kind": "ref",
+            "label": "Category",
+            "to": "categories"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Left",
+        "icon": "💰"
+      },
+      {
+        "screen": "spends",
+        "label": "Spends",
+        "icon": "🧾"
+      },
+      {
+        "screen": "trend",
+        "label": "Trend",
+        "icon": "📊"
+      },
+      {
+        "screen": "budget",
+        "label": "Budget",
+        "icon": "🎯"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Monthly Budget",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Left this month",
+          "format": "currency",
+          "value": {
+            "calc": "left",
+            "limit": {
+              "agg": "sum",
+              "of": "categories",
+              "col": "limit"
+            },
+            "used": {
+              "agg": "sum",
+              "of": "spends",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            }
+          }
+        },
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add spend",
+            "to": "pick",
+            "style": "primary"
+          },
+          {
+            "type": "ring_set",
+            "slot": "categories",
+            "name": "name",
+            "limit": "limit",
+            "of": "spends",
+            "col": "amount",
+            "date": "day",
+            "period": "month",
+            "rowOpen": "category"
+          },
+          {
+            "type": "note",
+            "text": "Tap a category to see its spends this month. No categories yet? Add them in the Budget tab."
+          }
+        ]
+      },
+      {
+        "id": "pick",
+        "title": "Add spend to…",
+        "blocks": [
+          {
+            "type": "list",
+            "slot": "categories",
+            "title": "Pick a category",
+            "cols": {
+              "title": "name",
+              "subtitle": "grp",
+              "value": "limit"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "open": "category",
+            "empty": "No categories yet. Add one in the Budget tab first."
+          }
+        ]
+      },
+      {
+        "id": "category",
+        "title": "Category",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "categories",
+            "title": "name",
+            "subtitle": "grp",
+            "badges": [
+              "limit"
+            ]
+          },
+          {
+            "type": "stats",
+            "slot": "spends",
+            "scope": "row",
+            "range": {
+              "col": "day",
+              "period": "month"
+            },
+            "items": [
+              {
+                "label": "Spent this month",
+                "agg": "sum",
+                "col": "amount"
+              },
+              {
+                "label": "Spends this month",
+                "agg": "count"
+              }
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "spends",
+            "scope": "row",
+            "fields": [
+              "amount",
+              "day",
+              {
+                "col": "note",
+                "optional": true
+              }
+            ],
+            "submit": "Add spend"
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "scope": "row",
+            "title": "Spent here",
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "edit": true,
+            "empty": "Nothing spent here yet. Add a spend above."
+          }
+        ]
+      },
+      {
+        "id": "spends",
+        "title": "Spends",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "spends",
+            "col": "day",
+            "periods": [
+              "month",
+              "last90",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "search",
+            "slot": "spends",
+            "cols": [
+              "note"
+            ],
+            "placeholder": "Search notes"
+          },
+          {
+            "type": "stats",
+            "slot": "spends",
+            "items": [
+              {
+                "label": "Total spent",
+                "agg": "sum",
+                "col": "amount"
+              },
+              {
+                "label": "Largest spend",
+                "agg": "max",
+                "col": "amount"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "title": "Every spend",
+            "rule": true,
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 200,
+            "edit": true,
+            "empty": "No spends yet. Tap Add spend on the Left tab."
+          }
+        ]
+      },
+      {
+        "id": "trend",
+        "title": "Trend",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Spent this month",
+                "format": "currency",
+                "value": {
+                  "agg": "sum",
+                  "of": "spends",
+                  "col": "amount",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                },
+                "trend": {
+                  "calc": "trend",
+                  "agg": "sum",
+                  "of": "spends",
+                  "col": "amount",
+                  "period": "month"
+                },
+                "better": "down"
+              },
+              {
+                "label": "Largest this month",
+                "format": "currency",
+                "value": {
+                  "agg": "max",
+                  "of": "spends",
+                  "col": "amount",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "spends",
+            "title": "Spent per month",
+            "kind": "bar",
+            "x": "day",
+            "y": "amount",
+            "groupBy": "month",
+            "agg": "sum"
+          },
+          {
+            "type": "chart",
+            "slot": "spends",
+            "title": "Spends, last 90 days",
+            "kind": "line",
+            "x": "day",
+            "y": "amount",
+            "range": {
+              "col": "day",
+              "period": "last90"
+            }
+          }
+        ]
+      },
+      {
+        "id": "budget",
+        "title": "Budget",
+        "header": "compact",
+        "blocks": [
+          {
+            "type": "calculator",
+            "title": "Plan your month",
+            "inputs": [
+              {
+                "key": "pay",
+                "label": "Pay per month",
+                "kind": "currency",
+                "default": 3200
+              },
+              {
+                "key": "rent",
+                "label": "Rent",
+                "kind": "currency",
+                "default": 1100
+              }
+            ],
+            "outputs": [
+              {
+                "label": "To share between categories",
+                "expr": "pay - rent",
+                "format": "currency",
+                "big": true,
+                "note": "Pay minus rent: set your other category limits to add up to this."
+              }
+            ]
+          },
+          {
+            "type": "filter",
+            "slot": "categories",
+            "col": "grp"
+          },
+          {
+            "type": "list",
+            "slot": "categories",
+            "title": "Monthly limits",
+            "cols": {
+              "title": "name",
+              "subtitle": "grp",
+              "value": "limit"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "edit": true,
+            "empty": "No categories yet. Tap New category to add Rent, Food and more."
+          },
+          {
+            "type": "button",
+            "label": "New category",
+            "to": "newcat",
+            "style": "secondary"
+          }
+        ]
+      },
+      {
+        "id": "newcat",
+        "title": "New category",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "categories",
+            "submit": "Add category",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name",
+                "placeholder": "Food"
+              },
+              {
+                "col": "grp"
+              },
+              {
+                "col": "limit"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

@@ -1,0 +1,236 @@
+{
+  "prompt": "my houseplants with a photo of each and when each one needs water next",
+  "reply": "Built Leafy: home shows how many days until each plant needs water, soonest first, with a Watered button on every row that restarts its countdown. I assumed each plant has a watering interval in days and that you water it when that time is up. Say if you want it different.\n\nPhotos can't be stored yet, because there is no photo field type, so each plant has a name, spot and notes instead.",
+  "brief": "Shape: planner of plants with watering due dates. Why: \"when each needs water next\" means due dates ahead. Records: plants (name, spot, water every N days, last watered, notes). Intents: add a plant, see what needs water next, tap Watered, fix or delete plants. Home: tiles, then plants sorted by days left with a Watered action; main action Add plant. Other screens: Plants tab (edit list), add sheet. Defaults: last watered starts now. Out of scope: photos.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A photo of each plant (no image field yet)",
+    "Reminders when a plant is due"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Leafy",
+    "icon": "🪴",
+    "description": "Your houseplants and when each needs water next.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "plants",
+        "label": "Plants",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Plant"
+          },
+          {
+            "key": "spot",
+            "kind": "choice",
+            "label": "Spot",
+            "options": [
+              "Living room",
+              "Bedroom",
+              "Kitchen",
+              "Bathroom",
+              "Office",
+              "Balcony"
+            ]
+          },
+          {
+            "key": "water_every",
+            "kind": "number",
+            "label": "Water every (days)",
+            "whole": true,
+            "default": 7
+          },
+          {
+            "key": "last_watered",
+            "kind": "datetime",
+            "label": "Last watered"
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Water",
+        "icon": "💧"
+      },
+      {
+        "screen": "all",
+        "label": "Plants",
+        "icon": "🪴"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Leafy",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Add plant",
+            "to": "add",
+            "style": "primary"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Plants",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants"
+                }
+              },
+              {
+                "label": "Watered, last 7 days",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants",
+                  "range": {
+                    "col": "last_watered",
+                    "period": "last7"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "title": "Water next",
+            "limit": 20,
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "water_every"
+                }
+              },
+              "dir": "asc"
+            },
+            "empty": "No plants yet. Tap Add plant to add one.",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "subtitle": "$row.spot",
+              "value": {
+                "calc": "days_left",
+                "label": "Days to water",
+                "unit": "days",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "water_every"
+                }
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Watered",
+                  "op": "stamp",
+                  "target": "row",
+                  "cols": [
+                    "last_watered"
+                  ],
+                  "style": "secondary"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "add",
+        "title": "Add plant",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "plants",
+            "submit": "Add plant",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name"
+              },
+              {
+                "col": "spot"
+              },
+              {
+                "col": "water_every",
+                "control": "stepper",
+                "min": 1,
+                "max": 60
+              },
+              {
+                "col": "last_watered"
+              },
+              {
+                "col": "notes",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "Plants",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "plants",
+            "cols": [
+              "name",
+              "spot"
+            ],
+            "placeholder": "Find a plant"
+          },
+          {
+            "type": "list",
+            "slot": "plants",
+            "title": "All plants",
+            "cols": {
+              "title": "name",
+              "subtitle": "spot",
+              "value": "water_every"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

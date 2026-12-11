@@ -1,0 +1,238 @@
+{
+  "prompt": "my houseplants with a photo of each and when each one needs water next",
+  "reply": "Built Plant Care: home lists your plants with the thirstiest first, shows how many days until each needs water (negative means overdue), and has a Watered button that resets the count. I assumed each plant has a fixed watering interval in days. Photos are not possible yet because there is no image field, so each plant has a name, room and care notes instead. Tell me if you water by schedule or by feel and I'll adjust.",
+  "brief": "Shape: planner of recurring care. A houseplant owner wants to know at a glance which plant needs water next. Records: plants (name, room, how often to water in days, last watered, care notes). Next due is computed from last watered plus the interval. Intents: see what needs water first, mark a plant watered in one tap, add a plant, fix or remove one. Home: figures (plants, days since any watering), then a collection of plants sorted by days left until water, each with a Watered button, then a quick add. Screens: a plant detail (opened from a row) to edit or delete it; an All plants tab with search. Defaults: last watered starts at today. Out of scope: photos (no image column), reminders.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A photo of each plant (no image field yet)",
+    "Reminders when a plant needs water"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": false,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Plant Care",
+    "icon": "🪴",
+    "description": "Which houseplant needs water next, thirstiest first.",
+    "look": {
+      "hue": 140,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "plants",
+        "label": "Plants",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Plant"
+          },
+          {
+            "key": "room",
+            "kind": "text",
+            "label": "Room"
+          },
+          {
+            "key": "every",
+            "kind": "number",
+            "label": "Water every (days)",
+            "whole": true,
+            "default": 7
+          },
+          {
+            "key": "last_watered",
+            "kind": "date",
+            "label": "Last watered"
+          },
+          {
+            "key": "notes",
+            "kind": "longtext",
+            "label": "Care notes"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Water",
+        "icon": "💧"
+      },
+      {
+        "screen": "all",
+        "label": "All plants",
+        "icon": "🪴"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Plant Care",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Plants",
+                "unit": "plants",
+                "value": {
+                  "agg": "count",
+                  "of": "plants"
+                }
+              },
+              {
+                "label": "Last watering",
+                "value": {
+                  "calc": "days_since",
+                  "from": {
+                    "agg": "max",
+                    "of": "plants",
+                    "col": "last_watered"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "plants",
+            "title": "Water next",
+            "sort": {
+              "by": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every"
+                }
+              },
+              "dir": "asc"
+            },
+            "limit": 50,
+            "empty": "No plants yet. Add your first plant below.",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "subtitle": "$row.room",
+              "value": {
+                "calc": "days_left",
+                "to": {
+                  "calc": "next_due",
+                  "from": "last_watered",
+                  "every": "every"
+                }
+              },
+              "open": "plant",
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Watered",
+                  "op": "update",
+                  "target": "row",
+                  "set": {
+                    "last_watered": "$now"
+                  },
+                  "style": "secondary"
+                }
+              ]
+            }
+          },
+          {
+            "type": "note",
+            "text": "The number is days until water; below zero means overdue. Tap a plant to edit it."
+          },
+          {
+            "type": "quick_add",
+            "slot": "plants",
+            "fields": [
+              "name",
+              "room",
+              "every"
+            ],
+            "submit": "Add plant"
+          }
+        ]
+      },
+      {
+        "id": "plant",
+        "title": "Plant",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "plants",
+            "title": "name",
+            "subtitle": "room",
+            "badges": [
+              "every"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "plants",
+            "scope": "row",
+            "title": "Details",
+            "cols": {
+              "title": "last_watered",
+              "subtitle": "notes",
+              "value": "every"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 1,
+            "edit": true
+          },
+          {
+            "type": "note",
+            "text": "Tap the details to change the interval, last watered date or care notes, or to delete this plant."
+          }
+        ]
+      },
+      {
+        "id": "all",
+        "title": "All plants",
+        "blocks": [
+          {
+            "type": "search",
+            "slot": "plants",
+            "cols": [
+              "name",
+              "room",
+              "notes"
+            ],
+            "placeholder": "Search plants or rooms"
+          },
+          {
+            "type": "list",
+            "slot": "plants",
+            "title": "Plants",
+            "cols": {
+              "title": "name",
+              "subtitle": "room",
+              "value": "last_watered"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 200,
+            "edit": true,
+            "open": "plant"
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

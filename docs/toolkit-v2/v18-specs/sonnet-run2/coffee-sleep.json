@@ -1,0 +1,227 @@
+{
+  "prompt": "does coffee after 2pm mess with my sleep? help me figure it out",
+  "reply": "I built Coffee & Sleep: log each night with hours slept, mood and whether you had coffee after 2pm. Home then sets the average sleep and mood on late-coffee nights against the other nights. I assumed one entry per day and that \"late coffee\" is a simple yes or no; with only a few nights logged the comparison is just a hint. Tell me if you'd like to track cups or the time instead.",
+  "brief": "Shape: log + dashboard. The user wants to know whether coffee after 2pm affects their sleep, so each night is one row with a late-coffee flag, and home compares the two groups. Records: sleep_days (day, hours, mood 1-5, late_coffee yes/no, note). Intents: log last night in seconds, compare nights with and without late coffee, see past nights, fix an entry. Home: last night's hours as the hero, a quick_add (hours, mood, late coffee), and side-by-side tiles for average sleep and mood with and without late coffee. Tabs: History, with a period filter, a chart and an editable list. Defaults: date is today and late coffee starts as no. Out of scope: caffeine amounts, timing of the last cup, medical claims.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "A statistical verdict on whether coffee really affects sleep; it only shows the two averages side by side",
+    "Recording the time or number of cups, only yes or no per night"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Coffee & Sleep",
+    "icon": "☕",
+    "description": "Log your nights and see if late coffee goes with worse sleep.",
+    "look": {
+      "hue": 240,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "sleep_days",
+        "label": "Nights",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Night"
+          },
+          {
+            "key": "hours",
+            "kind": "number",
+            "label": "Hours slept"
+          },
+          {
+            "key": "mood",
+            "kind": "number",
+            "label": "Mood (1-5)",
+            "whole": true
+          },
+          {
+            "key": "late_coffee",
+            "kind": "boolean",
+            "label": "Coffee after 2pm",
+            "default": 0
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Compare",
+        "icon": "☕"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🌙"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Coffee & Sleep",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Last night",
+          "unit": "h",
+          "value": {
+            "agg": "latest",
+            "of": "sleep_days",
+            "col": "hours"
+          }
+        },
+        "blocks": [
+          {
+            "type": "quick_add",
+            "slot": "sleep_days",
+            "fields": [
+              "hours",
+              "mood",
+              "late_coffee"
+            ],
+            "submit": "Log night"
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Sleep, late coffee",
+                "unit": "h avg",
+                "value": {
+                  "agg": "avg",
+                  "of": "sleep_days",
+                  "col": "hours",
+                  "where": [
+                    {
+                      "col": "late_coffee",
+                      "op": "eq",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Sleep, no late coffee",
+                "unit": "h avg",
+                "value": {
+                  "agg": "avg",
+                  "of": "sleep_days",
+                  "col": "hours",
+                  "where": [
+                    {
+                      "col": "late_coffee",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Mood, late coffee",
+                "unit": "/ 5 avg",
+                "value": {
+                  "agg": "avg",
+                  "of": "sleep_days",
+                  "col": "mood",
+                  "where": [
+                    {
+                      "col": "late_coffee",
+                      "op": "eq",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "Mood, no late coffee",
+                "unit": "/ 5 avg",
+                "value": {
+                  "agg": "avg",
+                  "of": "sleep_days",
+                  "col": "mood",
+                  "where": [
+                    {
+                      "col": "late_coffee",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "note",
+            "text": "Log a few nights with and without coffee after 2pm to compare. All nights are in History."
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "sleep_days",
+            "col": "day",
+            "periods": [
+              "last7",
+              "last30",
+              "last90",
+              "all"
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "sleep_days",
+            "title": "Hours slept per night",
+            "kind": "line",
+            "x": "day",
+            "y": "hours"
+          },
+          {
+            "type": "list",
+            "slot": "sleep_days",
+            "title": "Nights",
+            "cols": {
+              "title": "day",
+              "subtitle": "note",
+              "value": "hours"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "rule": true,
+            "edit": true
+          }
+        ]
+      }
+    ],
+    "minVersion": "0.17.0"
+  }
+}

@@ -1,0 +1,372 @@
+{
+  "prompt": "plan my meals for the week, breakfast lunch and dinner each day, and make my shopping list from it",
+  "reply": "I built Meal Week. Tap any day and meal on the planner to fill it. Open a meal to list its ingredients, and they all land on the Shopping tab, grouped by aisle, where you tick them off as you shop. I assumed you add each meal's ingredients yourself and also want room for extras like milk. Tell me if you would rather keep one plain list.",
+  "brief": "Shape: planner + checklist. The user wants a week of breakfast, lunch and dinner planned, and a shopping list built from it. Who: one person or household cooking at home. Records: meals (day, meal, what), and items (name, amount, aisle, got), each optionally tied to the meal it is for by a ref. Intents: fill the week, add a meal's ingredients, shop by ticking, see what is left to buy. Home: meals this week and items left to buy as tiles, a week planner by day and meal (tap a cell to fill it), then today's meals that open their ingredients. Other screens: Meals tab (find and fix), a meal screen (ingredients), Shopping tab (to buy by aisle, basket). Defaults: got starts unticked. Out of scope: recipes, auto-merging duplicate ingredients, clearing the basket in one tap.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Ingredients filled in automatically from a recipe",
+    "Merging the same ingredient from several meals into one line",
+    "Clearing all ticked items in one tap"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Meal Week",
+    "icon": "🥗",
+    "description": "Plan breakfast, lunch and dinner for the week and shop from it.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 50,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "meals",
+        "label": "Planned meals",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "meal",
+            "kind": "choice",
+            "label": "Meal",
+            "options": [
+              "Breakfast",
+              "Lunch",
+              "Dinner"
+            ]
+          },
+          {
+            "key": "what",
+            "kind": "text",
+            "label": "What"
+          }
+        ]
+      },
+      {
+        "slot": "items",
+        "label": "Shopping items",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Item"
+          },
+          {
+            "key": "qty",
+            "kind": "text",
+            "label": "Amount"
+          },
+          {
+            "key": "category",
+            "kind": "choice",
+            "label": "Aisle",
+            "options": [
+              "Produce",
+              "Dairy",
+              "Meat & fish",
+              "Bakery",
+              "Pantry",
+              "Frozen",
+              "Other"
+            ],
+            "default": "Other"
+          },
+          {
+            "key": "got",
+            "kind": "boolean",
+            "label": "Got it",
+            "default": 0
+          },
+          {
+            "key": "meal",
+            "kind": "ref",
+            "label": "For meal",
+            "to": "meals"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Week",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "meals",
+        "label": "Meals",
+        "icon": "🍽️"
+      },
+      {
+        "screen": "shop",
+        "label": "Shopping",
+        "icon": "🛒"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Meal Week",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Planned this week",
+                "unit": "meals",
+                "value": {
+                  "agg": "count",
+                  "of": "meals",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Still to buy",
+                "unit": "items",
+                "value": {
+                  "agg": "count",
+                  "of": "items",
+                  "where": [
+                    {
+                      "col": "got",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                },
+                "open": "shop"
+              }
+            ]
+          },
+          {
+            "type": "week_planner",
+            "slot": "meals",
+            "day": "day",
+            "slotCol": "meal",
+            "show": "what"
+          },
+          {
+            "type": "collection",
+            "slot": "meals",
+            "title": "Today",
+            "range": {
+              "col": "day",
+              "period": "today"
+            },
+            "sort": {
+              "col": "meal",
+              "dir": "asc"
+            },
+            "limit": 3,
+            "empty": "Nothing planned today. Tap a cell on the planner to add a meal.",
+            "template": {
+              "type": "line",
+              "title": "$row.what",
+              "subtitle": "$row.meal",
+              "value": {
+                "calc": "count",
+                "of": "items",
+                "label": "Ingredients",
+                "unit": "items"
+              },
+              "open": "meal"
+            }
+          }
+        ]
+      },
+      {
+        "id": "meals",
+        "title": "Meals",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "meals",
+            "col": "day",
+            "periods": [
+              "week",
+              "month",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "meals",
+            "title": "Planned meals",
+            "cols": {
+              "title": "what",
+              "subtitle": "meal",
+              "value": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "open": "meal",
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "meal",
+        "title": "Meal",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "meals",
+            "title": "what",
+            "subtitle": "day",
+            "badges": [
+              "meal"
+            ]
+          },
+          {
+            "type": "form",
+            "slot": "items",
+            "title": "Add an ingredient",
+            "submit": "Add to list",
+            "scope": "row",
+            "fields": [
+              {
+                "col": "name",
+                "suggest": true
+              },
+              {
+                "col": "qty",
+                "placeholder": "2, 500 g",
+                "optional": true
+              },
+              {
+                "col": "category"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "items",
+            "title": "Ingredients",
+            "scope": "row",
+            "cols": {
+              "title": "name",
+              "subtitle": "category",
+              "value": "qty"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "shop",
+        "title": "Shopping",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "quick_add",
+            "slot": "items",
+            "fields": [
+              "name",
+              "qty",
+              "category"
+            ],
+            "submit": "Add extra"
+          },
+          {
+            "type": "collection",
+            "slot": "items",
+            "title": "To buy",
+            "where": [
+              {
+                "col": "got",
+                "op": "eq",
+                "value": 0
+              }
+            ],
+            "sort": {
+              "col": "category",
+              "dir": "asc"
+            },
+            "groupBy": "category",
+            "limit": 50,
+            "empty": "Nothing to buy. Open a meal to add its ingredients, or add an extra above.",
+            "groupTemplate": {
+              "type": "card",
+              "title": "$group",
+              "children": []
+            },
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "value": "$row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "got"
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          },
+          {
+            "type": "section",
+            "title": "In the basket",
+            "collapsible": true,
+            "children": [
+              {
+                "type": "list",
+                "slot": "items",
+                "title": "Got",
+                "where": [
+                  {
+                    "col": "got",
+                    "op": "eq",
+                    "value": 1
+                  }
+                ],
+                "cols": {
+                  "title": "name",
+                  "subtitle": "category",
+                  "value": "qty"
+                },
+                "sort": {
+                  "col": "name",
+                  "dir": "asc"
+                },
+                "limit": 100,
+                "edit": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

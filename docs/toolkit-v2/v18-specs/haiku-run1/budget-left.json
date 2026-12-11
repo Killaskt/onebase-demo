@@ -1,0 +1,348 @@
+{
+  "prompt": "monthly budget. I get paid 3200, rent is 1100, show me how much I have left in each category",
+  "reply": "I rebuilt the budget so a spend is added inside its category, which fills the category in for you. I assumed you enter your pay as separate amounts and set a monthly limit per category, with rent as its own category at 1100. Tell me if you would rather track pay as a fixed monthly figure.",
+  "brief": "Shape: dashboard of money against limits. Records: categories (name, monthly limit), spends (a ref to a category, amount, day, note), pay (amount, day, note). Intents: see what is left this month, add a spend in two taps, check each category, fix pay and limits. Home: what is left this month as the hero, then a ring per category with what is left in it. Tap a ring to open that category, where a quick_add adds a spend to it. Tabs: Spends (every spend, to fix or delete) and Budget (categories, limits and pay). Defaults: pay and spends dated today; the category is filled in from the screen you add from. Out of scope: recurring bills, splitting with other people.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Recurring bills that log themselves each month"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Monthly Budget",
+    "icon": "💷",
+    "description": "What is left this month, category by category.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 170,
+      "mood": "dark",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "categories",
+        "label": "Categories",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Category"
+          },
+          {
+            "key": "limit",
+            "kind": "number",
+            "label": "Monthly limit",
+            "format": "currency"
+          }
+        ]
+      },
+      {
+        "slot": "incomes",
+        "label": "Pay",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      },
+      {
+        "slot": "spends",
+        "label": "Spends",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "category",
+            "kind": "ref",
+            "label": "Category",
+            "to": "categories"
+          },
+          {
+            "key": "amount",
+            "kind": "number",
+            "label": "Amount",
+            "format": "currency"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "note",
+            "kind": "text",
+            "label": "Note"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Left",
+        "icon": "💷"
+      },
+      {
+        "screen": "spends",
+        "label": "Spends",
+        "icon": "🧾"
+      },
+      {
+        "screen": "budget",
+        "label": "Budget",
+        "icon": "🎯"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Monthly Budget",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Left this month",
+          "format": "currency",
+          "value": {
+            "calc": "left",
+            "limit": {
+              "agg": "sum",
+              "of": "incomes",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            },
+            "used": {
+              "agg": "sum",
+              "of": "spends",
+              "col": "amount",
+              "range": {
+                "col": "day",
+                "period": "month"
+              }
+            }
+          }
+        },
+        "blocks": [
+          {
+            "type": "note",
+            "text": "Tap a category to add a spend. Add your pay and categories in Budget."
+          },
+          {
+            "type": "ring_set",
+            "slot": "categories",
+            "name": "name",
+            "limit": "limit",
+            "of": "spends",
+            "col": "amount",
+            "date": "day",
+            "period": "month",
+            "rowOpen": "category"
+          },
+          {
+            "type": "button",
+            "label": "New category",
+            "to": "new_cat",
+            "style": "secondary"
+          }
+        ]
+      },
+      {
+        "id": "category",
+        "title": "Category",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "categories",
+            "title": "name",
+            "badges": [
+              "limit"
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "spends",
+            "scope": "row",
+            "fields": [
+              "amount",
+              {
+                "col": "note",
+                "optional": true
+              }
+            ],
+            "submit": "Add spend"
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "scope": "row",
+            "title": "Spent",
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "spends",
+        "title": "Spends",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "spends",
+            "col": "day",
+            "periods": [
+              "month",
+              "last90",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "spends",
+            "title": "Every spend",
+            "rule": true,
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "budget",
+        "title": "Budget",
+        "blocks": [
+          {
+            "type": "list",
+            "slot": "categories",
+            "title": "Monthly limits",
+            "empty": "No categories yet. Tap New category to add one.",
+            "cols": {
+              "title": "name",
+              "value": "limit"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 12,
+            "edit": true
+          },
+          {
+            "type": "button",
+            "label": "New category",
+            "to": "new_cat",
+            "style": "secondary"
+          },
+          {
+            "type": "list",
+            "slot": "incomes",
+            "title": "Pay received",
+            "empty": "No pay yet. Tap Add pay to add some.",
+            "cols": {
+              "title": "note",
+              "subtitle": "day",
+              "value": "amount"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 12,
+            "edit": true
+          },
+          {
+            "type": "button",
+            "label": "Add pay",
+            "to": "new_pay",
+            "style": "secondary"
+          }
+        ]
+      },
+      {
+        "id": "new_cat",
+        "title": "New category",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "categories",
+            "submit": "Add category",
+            "then": "back",
+            "fields": [
+              {
+                "col": "name"
+              },
+              {
+                "col": "limit"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "new_pay",
+        "title": "Add pay",
+        "present": "sheet",
+        "blocks": [
+          {
+            "type": "form",
+            "slot": "incomes",
+            "submit": "Add pay",
+            "then": "back",
+            "fields": [
+              {
+                "col": "amount"
+              },
+              {
+                "col": "day"
+              },
+              {
+                "col": "note",
+                "optional": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

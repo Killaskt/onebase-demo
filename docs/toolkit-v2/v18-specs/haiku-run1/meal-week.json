@@ -1,0 +1,239 @@
+{
+  "prompt": "plan my meals for the week, breakfast lunch and dinner each day, and make my shopping list from it",
+  "reply": "The shopping tick now defaults to 0 and both lists show at most 50 rows. Planned meals are still typed in by hand, so the shopping list is a separate list you add to.",
+  "brief": "Shape: planner (meals on days, by breakfast, lunch and dinner) with a checklist for shopping. Records: meals (one row per meal: day, slot, what, optional ingredients) and shopping (one row per item, bought or not). Intents: plan the week in a tap, see today, make the shopping list. Home: the week planner, a button to add a meal, and today's meals. Tabs: Shopping (quick-add plus a tick list and this week's ingredients to share) and All meals (fix or delete). Defaults: date starts today; meal slots are fixed. Out of scope: calories, macros, and merging ingredients into one list automatically.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Building the shopping list automatically from planned meals (needs ingredients per meal)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": true,
+    "edit": true
+  },
+  "spec": {
+    "name": "Meal plan",
+    "icon": "🍽️",
+    "description": "The week's meals by day, and a shopping list to tick off.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 50,
+      "mood": "calm",
+      "surface": "sheet",
+      "shape": "soft",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "meals",
+        "label": "Meals",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          },
+          {
+            "key": "meal",
+            "kind": "choice",
+            "label": "Meal",
+            "options": [
+              "Breakfast",
+              "Lunch",
+              "Dinner"
+            ]
+          },
+          {
+            "key": "what",
+            "kind": "text",
+            "label": "What"
+          },
+          {
+            "key": "calories",
+            "kind": "number",
+            "label": "Calories",
+            "whole": true
+          }
+        ]
+      },
+      {
+        "slot": "shopping",
+        "label": "Shopping list",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text",
+            "label": "Item"
+          },
+          {
+            "key": "qty",
+            "kind": "text",
+            "label": "Quantity"
+          },
+          {
+            "key": "bought",
+            "kind": "boolean",
+            "label": "Bought",
+            "default": 0
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Week",
+        "icon": "🗓️"
+      },
+      {
+        "screen": "shopping",
+        "label": "Shopping",
+        "icon": "🛒"
+      },
+      {
+        "screen": "meals",
+        "label": "Meals",
+        "icon": "📋"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Meal plan",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "week_planner",
+            "slot": "meals",
+            "day": "day",
+            "slotCol": "meal",
+            "show": "what"
+          },
+          {
+            "type": "collection",
+            "slot": "meals",
+            "title": "Today",
+            "range": {
+              "col": "day",
+              "period": "today"
+            },
+            "sort": {
+              "col": "meal",
+              "dir": "asc"
+            },
+            "limit": 3,
+            "empty": "Nothing planned for today. Tap a cell in the week above to plan a meal.",
+            "template": {
+              "type": "line",
+              "title": "$row.meal",
+              "subtitle": "$row.what",
+              "value": "$row.calories"
+            }
+          }
+        ]
+      },
+      {
+        "id": "shopping",
+        "title": "Shopping",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Left to buy",
+                "unit": "items",
+                "value": {
+                  "agg": "count",
+                  "of": "shopping",
+                  "where": [
+                    {
+                      "col": "bought",
+                      "op": "eq",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "label": "On the list",
+                "unit": "items",
+                "value": {
+                  "agg": "count",
+                  "of": "shopping"
+                }
+              }
+            ]
+          },
+          {
+            "type": "quick_add",
+            "slot": "shopping",
+            "fields": [
+              "name",
+              "qty"
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "shopping",
+            "title": "To buy",
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "empty": "No items yet. Add one above.",
+            "template": {
+              "type": "line",
+              "title": "$row.name",
+              "value": "$row.qty",
+              "children": [
+                {
+                  "type": "toggle",
+                  "col": "bought"
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "meals",
+        "title": "Meals",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "meals",
+            "col": "meal"
+          },
+          {
+            "type": "list",
+            "slot": "meals",
+            "title": "All meals",
+            "cols": {
+              "title": "what",
+              "subtitle": "day",
+              "value": "calories"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

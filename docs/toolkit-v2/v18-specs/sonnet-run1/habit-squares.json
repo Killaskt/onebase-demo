@@ -1,0 +1,138 @@
+{
+  "prompt": "habit tracker with those squares like github, tap to tick off today and show my streaks",
+  "reply": "Built Habit Squares: home shows this week's and this month's ticks, then a grid where you tap to tick today (tap again to undo), with a streak per habit and 12 weeks of squares like GitHub. I assumed three starter habits (Exercise, Read, Meditate) and one tick per habit per day; tell me your real habits and I'll swap them in. A History tab lets you fix or delete any tick.",
+  "brief": "Shape: log of daily ticks (habits). They want GitHub-style squares, a one-tap tick for today, and streaks, so habit_grid is the centrepiece. Records: one table, ticks, with a habit (choice) and a day (date). Intents: tick today in one tap, see the past weeks as squares, keep each streak going, fix a wrong tick. Home: ticks this week and ticks this month as tiles, then the habit_grid with one-tap ticks, a streak per habit and 12 weeks of squares. Other screen: a History tab listing every tick to edit or delete. Defaults: date is today. Out of scope: reminders, changing the habit list inside the app (done by chat edit), weekly targets.",
+  "errors": [],
+  "lint": [],
+  "gaps": [
+    "Daily reminders to tick a habit",
+    "Adding or renaming habits inside the app (ask me in chat instead)"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Habit Squares",
+    "icon": "🟩",
+    "description": "Tap to tick off today's habits and watch your streaks grow.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 145,
+      "mood": "calm",
+      "surface": "cards",
+      "shape": "soft",
+      "density": "roomy"
+    },
+    "needs": [
+      {
+        "slot": "ticks",
+        "label": "Habit ticks",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "habit",
+            "kind": "choice",
+            "label": "Habit",
+            "options": [
+              "Exercise",
+              "Read",
+              "Meditate"
+            ]
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Today",
+        "icon": "✅"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Habits",
+        "header": "band",
+        "blocks": [
+          {
+            "type": "stat_tiles",
+            "items": [
+              {
+                "label": "Ticks this week",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "week"
+                  }
+                }
+              },
+              {
+                "label": "Ticks this month",
+                "unit": "ticks",
+                "value": {
+                  "agg": "count",
+                  "of": "ticks",
+                  "range": {
+                    "col": "day",
+                    "period": "month"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "habit_grid",
+            "slot": "ticks",
+            "habit": "habit",
+            "col": "day",
+            "weeks": 12
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "ticks",
+            "col": "habit"
+          },
+          {
+            "type": "list",
+            "slot": "ticks",
+            "title": "Every tick",
+            "cols": {
+              "title": "habit",
+              "subtitle": "day"
+            },
+            "sort": {
+              "col": "day",
+              "dir": "desc"
+            },
+            "limit": 100,
+            "edit": true,
+            "rule": false
+          }
+        ]
+      }
+    ]
+  }
+}

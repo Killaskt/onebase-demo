@@ -1,0 +1,629 @@
+{
+  "prompt": "save my push, pull and legs routines and start a workout from one of them",
+  "reply": "Built Training Log with a Routines tab: save Push, Pull and Legs, tap one to add its exercises, then Start workout runs it as a live session with set logging and rest timers. I assumed a routine holds exercise names only, so you enter weights and reps during the workout; tell me if you want targets saved in each routine.",
+  "brief": "Shape: session + collection (they train in live workouts and want saved routines to start from). Records: routines (a named day such as Push), routine_exercises (child of a routine: name, added order), workouts (flow), exercises (child flow of a workout: name, rest), sets (weight, reps, done). Intents: save routines, start a workout from one, log sets in a tap, see progress. Home: sets this week as the hero, primary Start workout, recent workouts. Tabs: Training, Routines, History, Progress. Defaults: + Set copies the last set; a routine starts with its exercises copied in. Out of scope: sets and weights stored in a routine, reminders.",
+  "errors": [],
+  "lint": [
+    "Screen \"routine_detail\": the collection of \"routines\" has controls but no way to add a row. Add an action with op \"insert\" (or \"start\") for \"routines\", or a form.",
+    "Screen \"routines\", block 3: the history list has no filter. Add a \"filter\" block for slot \"routines\" (a text column for chips, or a date column with periods)."
+  ],
+  "gaps": [
+    "Routines that keep sets, weights or reps, so a start copies targets as well as names"
+  ],
+  "uses": {
+    "tabs": true,
+    "filter": true,
+    "range": false,
+    "edit": true
+  },
+  "spec": {
+    "name": "Training Log",
+    "icon": "🏋️",
+    "description": "Save routines, start a workout from one, log sets and track progress.",
+    "minVersion": "0.17.0",
+    "look": {
+      "hue": 20,
+      "mood": "bold",
+      "surface": "sheet",
+      "shape": "sharp",
+      "density": "compact"
+    },
+    "needs": [
+      {
+        "slot": "workouts",
+        "label": "Workouts",
+        "access": "delete",
+        "flow": {
+          "start": "started_at",
+          "end": "ended_at",
+          "screen": "active"
+        },
+        "columns": [
+          {
+            "key": "started_at",
+            "kind": "datetime"
+          },
+          {
+            "key": "ended_at",
+            "kind": "datetime"
+          },
+          {
+            "key": "notes",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "slot": "exercises",
+        "label": "Exercises",
+        "access": "delete",
+        "flow": {
+          "start": "started_at",
+          "end": "done_at",
+          "screen": null
+        },
+        "columns": [
+          {
+            "key": "workout",
+            "kind": "ref",
+            "to": "workouts"
+          },
+          {
+            "key": "name",
+            "kind": "text"
+          },
+          {
+            "key": "started_at",
+            "kind": "datetime"
+          },
+          {
+            "key": "done_at",
+            "kind": "datetime"
+          },
+          {
+            "key": "rest_at",
+            "kind": "datetime"
+          }
+        ]
+      },
+      {
+        "slot": "sets",
+        "label": "Sets",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "workout",
+            "kind": "ref",
+            "to": "workouts"
+          },
+          {
+            "key": "exercise",
+            "kind": "ref",
+            "to": "exercises"
+          },
+          {
+            "key": "weight",
+            "kind": "number",
+            "default": 20
+          },
+          {
+            "key": "reps",
+            "kind": "number",
+            "whole": true,
+            "default": 8
+          },
+          {
+            "key": "done",
+            "kind": "boolean"
+          },
+          {
+            "key": "at",
+            "kind": "datetime"
+          }
+        ]
+      },
+      {
+        "slot": "routines",
+        "label": "Routines",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "name",
+            "kind": "text"
+          }
+        ]
+      },
+      {
+        "slot": "routine_exercises",
+        "label": "Routine exercises",
+        "access": "delete",
+        "columns": [
+          {
+            "key": "routine",
+            "kind": "ref",
+            "to": "routines"
+          },
+          {
+            "key": "name",
+            "kind": "text"
+          },
+          {
+            "key": "added_at",
+            "kind": "datetime"
+          }
+        ]
+      }
+    ],
+    "tabs": [
+      {
+        "screen": "home",
+        "label": "Training",
+        "icon": "🏋️"
+      },
+      {
+        "screen": "routines",
+        "label": "Routines",
+        "icon": "📋"
+      },
+      {
+        "screen": "history",
+        "label": "History",
+        "icon": "🕘"
+      },
+      {
+        "screen": "progress",
+        "label": "Progress",
+        "icon": "📈"
+      }
+    ],
+    "screens": [
+      {
+        "id": "home",
+        "title": "Training",
+        "header": "hero",
+        "hero": {
+          "type": "hero_number",
+          "label": "Sets this week",
+          "unit": "sets",
+          "value": {
+            "agg": "count",
+            "of": "sets",
+            "range": {
+              "col": "at",
+              "period": "week"
+            }
+          },
+          "trend": {
+            "calc": "trend",
+            "agg": "count",
+            "of": "sets",
+            "period": "week"
+          }
+        },
+        "blocks": [
+          {
+            "type": "button",
+            "label": "Start workout",
+            "action": "start",
+            "slot": "workouts",
+            "style": "primary"
+          },
+          {
+            "type": "list",
+            "slot": "workouts",
+            "title": "Recent workouts",
+            "cols": {
+              "title": "started_at",
+              "subtitle": "notes"
+            },
+            "sort": {
+              "col": "started_at",
+              "dir": "desc"
+            },
+            "limit": 5,
+            "open": "workout_detail"
+          }
+        ]
+      },
+      {
+        "id": "routines",
+        "title": "Routines",
+        "blocks": [
+          {
+            "type": "note",
+            "text": "Save Push, Pull and Legs, then tap one to add its exercises. Start runs it as a workout."
+          },
+          {
+            "type": "quick_add",
+            "slot": "routines",
+            "fields": [
+              "name"
+            ],
+            "submit": "Save routine"
+          },
+          {
+            "type": "list",
+            "slot": "routines",
+            "title": "Your routines",
+            "cols": {
+              "title": "name"
+            },
+            "sort": {
+              "col": "name",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "open": "routine_detail",
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "routine_detail",
+        "title": "Routine",
+        "blocks": [
+          {
+            "type": "detail_header",
+            "slot": "routines",
+            "title": "name"
+          },
+          {
+            "type": "collection",
+            "slot": "routines",
+            "scope": "row",
+            "title": "Start",
+            "template": {
+              "type": "card",
+              "title": "$row.name",
+              "subtitle": {
+                "calc": "count",
+                "of": "routine_exercises",
+                "label": "exercises"
+              },
+              "children": [
+                {
+                  "type": "action",
+                  "label": "Start workout",
+                  "op": "start",
+                  "target": "workouts",
+                  "style": "primary",
+                  "copy": {
+                    "from": "routine_exercises",
+                    "to": "exercises",
+                    "set": {
+                      "name": "$src.name"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "slot": "routine_exercises",
+            "title": "Add an exercise",
+            "submit": "Add exercise",
+            "scope": "row",
+            "stamp": [
+              "added_at"
+            ],
+            "fields": [
+              {
+                "col": "name",
+                "label": "Exercise",
+                "placeholder": "Bench press",
+                "suggest": true
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "routine_exercises",
+            "scope": "row",
+            "title": "Exercises",
+            "cols": {
+              "title": "name"
+            },
+            "sort": {
+              "col": "added_at",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      },
+      {
+        "id": "active",
+        "title": "Workout",
+        "blocks": [
+          {
+            "type": "timer",
+            "from": "started_at",
+            "label": "Workout"
+          },
+          {
+            "type": "stats",
+            "slot": "sets",
+            "scope": "open",
+            "items": [
+              {
+                "label": "Sets",
+                "agg": "count"
+              },
+              {
+                "label": "Top weight",
+                "agg": "max",
+                "col": "weight"
+              }
+            ]
+          },
+          {
+            "type": "collection",
+            "slot": "exercises",
+            "scope": "open",
+            "title": "Exercises",
+            "sort": {
+              "col": "started_at",
+              "dir": "asc"
+            },
+            "template": {
+              "type": "card",
+              "title": "$row.name",
+              "badge": "$row.done_at",
+              "subtitle": {
+                "calc": "count",
+                "of": "sets",
+                "where": [
+                  {
+                    "col": "done",
+                    "op": "eq",
+                    "value": 1
+                  }
+                ],
+                "label": "sets done"
+              },
+              "value": {
+                "calc": "volume",
+                "of": "sets",
+                "a": "weight",
+                "b": "reps",
+                "label": "volume"
+              },
+              "children": [
+                {
+                  "type": "collection",
+                  "slot": "sets",
+                  "scope": "parent",
+                  "sort": {
+                    "col": "at",
+                    "dir": "asc"
+                  },
+                  "empty": "No sets yet",
+                  "template": {
+                    "type": "line",
+                    "children": [
+                      {
+                        "type": "stepper",
+                        "col": "weight",
+                        "label": "weight",
+                        "step": 2.5,
+                        "min": 0,
+                        "max": 999
+                      },
+                      {
+                        "type": "stepper",
+                        "col": "reps",
+                        "label": "reps",
+                        "step": 1,
+                        "min": 0,
+                        "max": 99
+                      },
+                      {
+                        "type": "toggle",
+                        "col": "done"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "action",
+                  "label": "+ Set",
+                  "op": "insert",
+                  "target": "sets",
+                  "style": "secondary",
+                  "set": {
+                    "workout": "$open",
+                    "exercise": "$parent",
+                    "weight": "$last.weight",
+                    "reps": "$last.reps",
+                    "done": 0,
+                    "at": "$now"
+                  },
+                  "when": {
+                    "col": "done_at",
+                    "op": "empty"
+                  }
+                },
+                {
+                  "type": "action",
+                  "label": "Rest",
+                  "op": "stamp",
+                  "target": "row",
+                  "cols": [
+                    "rest_at"
+                  ],
+                  "style": "secondary",
+                  "when": {
+                    "col": "done_at",
+                    "op": "empty"
+                  }
+                },
+                {
+                  "type": "timer",
+                  "from": "rest_at",
+                  "seconds": 90,
+                  "label": "Rest",
+                  "when": {
+                    "col": "done_at",
+                    "op": "empty"
+                  }
+                },
+                {
+                  "type": "action",
+                  "label": "Done",
+                  "op": "finish",
+                  "target": "row",
+                  "style": "secondary",
+                  "when": {
+                    "col": "done_at",
+                    "op": "empty"
+                  }
+                },
+                {
+                  "type": "action",
+                  "label": "Remove",
+                  "op": "delete",
+                  "target": "row",
+                  "style": "link"
+                }
+              ]
+            }
+          },
+          {
+            "type": "form",
+            "slot": "exercises",
+            "title": "Add an exercise",
+            "submit": "Add exercise",
+            "scope": "open",
+            "fields": [
+              {
+                "col": "name",
+                "label": "Exercise",
+                "placeholder": "Squat",
+                "suggest": true
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "label": "Finish workout",
+            "action": "finish",
+            "slot": "workouts",
+            "style": "primary"
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "History",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "workouts",
+            "col": "started_at",
+            "periods": [
+              "week",
+              "month",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "list",
+            "slot": "workouts",
+            "title": "All workouts",
+            "rule": true,
+            "edit": true,
+            "cols": {
+              "title": "started_at",
+              "subtitle": "notes"
+            },
+            "sort": {
+              "col": "started_at",
+              "dir": "desc"
+            },
+            "limit": 50,
+            "open": "workout_detail"
+          }
+        ]
+      },
+      {
+        "id": "progress",
+        "title": "Progress",
+        "blocks": [
+          {
+            "type": "filter",
+            "slot": "sets",
+            "col": "at",
+            "periods": [
+              "month",
+              "year",
+              "all"
+            ]
+          },
+          {
+            "type": "chart",
+            "slot": "sets",
+            "title": "Weight over time",
+            "kind": "line",
+            "x": "at",
+            "y": "weight"
+          }
+        ]
+      },
+      {
+        "id": "workout_detail",
+        "title": "Workout",
+        "blocks": [
+          {
+            "type": "collection",
+            "slot": "exercises",
+            "scope": "row",
+            "title": "Exercises",
+            "sort": {
+              "col": "started_at",
+              "dir": "asc"
+            },
+            "template": {
+              "type": "card",
+              "title": "$row.name",
+              "children": [
+                {
+                  "type": "collection",
+                  "slot": "sets",
+                  "scope": "parent",
+                  "sort": {
+                    "col": "at",
+                    "dir": "asc"
+                  },
+                  "template": {
+                    "type": "line",
+                    "title": "$row.weight",
+                    "value": "$row.reps"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "list",
+            "slot": "sets",
+            "scope": "row",
+            "title": "Fix a set",
+            "cols": {
+              "title": "weight",
+              "value": "reps"
+            },
+            "sort": {
+              "col": "at",
+              "dir": "asc"
+            },
+            "limit": 50,
+            "edit": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -562,7 +562,56 @@ export function kindsFit(want, have) {
 // 0.17.0: a spec with prebuilt components is checked in two steps: the components' own parameters (with their own
 // messages, js/components.js), then the expanded spec. A problem the expansion still has is reported where the component
 // sits, so a repair never asks about nodes the model did not write.
-export function validateSpec(spec) {
+// 0.18.0: toolkit tiers by model (docs/build-instructions.md section 2). A fresh build or edit from a model is validated
+// with its tier; out-of-tier pieces are an error with a repair hint naming the allowed ones. Without a tier (saved apps,
+// the renderer, imports, own-key Opus) every piece stays allowed. Original blocks and the older card pieces (collection,
+// card, line, toggle, stepper, action, timer, progress, search, calculator) and the prebuilt components are in every tier.
+export const TIERS = ['haiku', 'sonnet', 'opus'];
+export const SIMPLE_PIECES = ['stack', 'row', 'grid', 'section', 'scroller', 'text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer'];
+export const ADVANCED_PIECES = ['pager', 'insight', 'matrix', 'board', 'calendar', 'heatmap', 'sparkline', 'backlinks'];
+const TIER_LABEL = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
+// The piece types a tier may not use.
+export const tierRefuses = (tier) => (tier === 'haiku' ? [...SIMPLE_PIECES, ...ADVANCED_PIECES] : tier === 'sonnet' ? ADVANCED_PIECES : []);
+// Every node type in a spec as written (components NOT expanded: a habit_grid is a component, not the matrix it draws).
+export function pieceTypes(spec) {
+  const out = new Map(); // type -> first place
+  const go = (n, at, depth) => {
+    if (!n || typeof n !== 'object' || depth > 24) return;
+    if (Array.isArray(n)) { n.forEach((x, i) => go(x, at, depth + 1)); return; }
+    if (typeof n.type === 'string' && !out.has(n.type)) out.set(n.type, at);
+    for (const k of ['children', 'template', 'groupTemplate', 'cell']) go(n[k], at, depth + 1);
+    if (n.action && typeof n.action === 'object') go(n.action, at, depth + 1);
+    if (Array.isArray(n.pages)) n.pages.forEach((p) => go(p && p.children, at, depth + 1));
+  };
+  const screens = spec && Array.isArray(spec.screens) ? spec.screens : spec && Array.isArray(spec.blocks) ? [{ id: null, blocks: spec.blocks }] : [];
+  for (const sc of screens) {
+    if (!sc || typeof sc !== 'object') continue;
+    const label = sc.id ? `Screen "${sc.id}"` : 'Block';
+    if (sc.hero) go(sc.hero, `${label}, hero`, 0);
+    (Array.isArray(sc.blocks) ? sc.blocks : []).forEach((b, i) => go(b, sc.id ? `${label}, block ${i + 1}` : `Block ${i + 1}`, 0));
+  }
+  return out;
+}
+// Out-of-tier pieces as repair messages. `keep`: types an edit may keep because the app already had them.
+export function tierErrors(spec, tier, keep = []) {
+  const refused = tierRefuses(tier);
+  if (!refused.length) return [];
+  const kept = new Set(keep instanceof Set ? [...keep] : keep);
+  const allowed = [`the original blocks (${[...BLOCK_TYPES, 'search', 'calculator'].join(', ')})`, `collection, card, line, toggle, stepper, action, timer, progress`,
+    `the prebuilt components (${COMPONENT_TYPES.join(', ')})`, ...(tier === 'sonnet' ? [`the simple pieces (${SIMPLE_PIECES.join(', ')})`] : [])];
+  const errs = [];
+  for (const [type, at] of pieceTypes(spec)) {
+    if (!refused.includes(type) || kept.has(type)) continue;
+    errs.push(`${at}: "${type}" is not in the toolkit for ${TIER_LABEL[tier]}. Use only ${allowed.join('; ')}.${tier === 'haiku' && SIMPLE_PIECES.includes(type) ? ' For one big figure use hero_number; for tiles stat_tiles; for a short add form quick_add.' : ''}`);
+  }
+  return errs;
+}
+
+export function validateSpec(spec, { tier = null, keep = [] } = {}) {
+  const errs = validateSpecAll(spec);
+  return tier && TIERS.includes(tier) ? [...errs, ...tierErrors(spec, tier, keep)] : errs;
+}
+function validateSpecAll(spec) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec) || !hasComponents(spec)) return validateBase(spec);
   const errs = componentErrors(spec);
   if (!isComponentSpec(spec)) errs.push(`This interface uses components, which need OneBase ${MIN_VERSION_COMPONENTS}. Add "minVersion": "${MIN_VERSION_COMPONENTS}" to the spec.`);

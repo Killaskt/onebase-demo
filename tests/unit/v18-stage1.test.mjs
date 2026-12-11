@@ -55,7 +55,7 @@ describe('fix 7: bounded repair passes', () => {
   afterEach(() => { globalThis.fetch = realFetch; setKey(''); });
   const reply = (text) => new Response(JSON.stringify({ type: 'message', stop_reason: 'end_turn', content: [{ type: 'text', text }] }), { status: 200, headers: { 'content-type': 'application/json' } });
   const fenced = (spec) => `Here.\n\`\`\`json\n${JSON.stringify(spec)}\n\`\`\``;
-  const GOOD = { name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }], blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }] };
+  const GOOD = { name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }], blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }, { type: 'list', slot: 'trips', cols: { title: 'miles' }, sort: { col: 'date', dir: 'desc' }, edit: true }] };
   const BAD = { ...GOOD, blocks: [{ type: 'map', slot: 'trips' }] };
   const mock = (...rs) => { globalThis.fetch = async (url, init) => { calls.push(JSON.parse(init.body)); return rs[Math.min(calls.length, rs.length) - 1].clone(); }; };
   const ask = () => askModel({ chat: [{ role: 'user', text: 'Track my car mileage for work trips' }], schema: [] });

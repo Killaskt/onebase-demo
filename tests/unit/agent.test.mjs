@@ -26,7 +26,8 @@ const ask = (text = 'Track my car mileage for work trips', extra = {}) =>
 
 const SPEC = {
   name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
-  blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }],
+  // 0.18.0: a list with edit, so the spec meets the requirement checks (every stored row can be seen and fixed).
+  blocks: [{ type: 'form', slot: 'trips', fields: [{ col: 'miles' }] }, { type: 'list', slot: 'trips', cols: { title: 'miles' }, sort: { col: 'date', dir: 'desc' }, edit: true }],
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const fenced = (spec, pre = 'Here you go.') => `${pre}\n\`\`\`json\n${JSON.stringify(spec)}\n\`\`\``;
@@ -164,7 +165,7 @@ describe('new interfaces: brief, recipes, effort, lint repair', () => {
   const GOOD = { // validates and lints clean
     name: 'Mileage', needs: [{ slot: 'trips', access: 'write', columns: [{ key: 'date', kind: 'date' }, { key: 'miles', kind: 'number' }] }],
     screens: [
-      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }] },
+      { id: 'home', title: 'Home', blocks: [{ type: 'button', label: 'Add', to: 'add', style: 'primary' }, { type: 'stats', slot: 'trips', items: [{ label: 'Trips', agg: 'count' }, { label: 'Miles', agg: 'sum', col: 'miles' }] }] },
       { id: 'add', title: 'Add', blocks: [{ type: 'form', slot: 'trips', then: 'back', fields: [{ col: 'date' }, { col: 'miles' }] }] },
       { id: 'all', title: 'All', blocks: [{ type: 'filter', slot: 'trips', col: 'date', periods: ['month', 'all'] }, { type: 'list', slot: 'trips', rule: true, edit: true, cols: { title: 'date', value: 'miles' }, sort: { col: 'date', dir: 'desc' }, limit: 50 }] },
       { id: 'prog', title: 'Progress', blocks: [{ type: 'chart', slot: 'trips', kind: 'line', x: 'date', y: 'miles' }] },
@@ -637,7 +638,7 @@ describe('free AI through the OneBase server', () => {
 
   describe('free edits: Haiku first, one Sonnet retry', () => {
     const withNote = () => { const s = clone(SPEC); s.needs[0].columns.push({ key: 'note', kind: 'text' }); s.blocks[0].fields.push({ col: 'note' }); return s; };
-    const dropsMiles = () => { const s = clone(SPEC); s.needs[0].columns = [{ key: 'date', kind: 'date' }]; s.blocks[0].fields = [{ col: 'date' }]; return s; };
+    const dropsMiles = () => { const s = clone(SPEC); s.needs[0].columns = [{ key: 'date', kind: 'date' }]; s.blocks[0].fields = [{ col: 'date' }]; s.blocks[1].cols = { title: 'date' }; return s; };
     const edit = (text, extra = {}) => ask(text, { currentSpec: clone(SPEC), ...extra });
 
     test('a good Haiku edit is used as is: one request, on Haiku, named Haiku', async () => {

@@ -1,9 +1,9 @@
 // The agent: turns a conversation into a spec. With an API key it calls Claude;
 // without one it falls back to scripted sessions so the demo works offline.
 // It is only ever given the table schema and the user's messages. Never rows.
-import { validateSpec, screensOf, allBlocks } from './spec.js';
+import { validateSpec, screensOf, allBlocks, pieceTypes } from './spec.js';
 import { trainingLog } from './seed.js';
-import { lintSpec, shapesOf, addMinVersion, isHint } from './lint.js';
+import { lintSpec, shapesOf, addMinVersion, isHint, requirementErrors } from './lint.js';
 import { GENERAL_CHECKLIST, pickRecipes, formatRecipes } from './recipes.js';
 import { pickExamples, formatExample } from './examples.js';
 import { aiEndpoint } from './ai-config.js';
@@ -36,6 +36,15 @@ export const getModel = () => {
 export const FREE_MODELS = { new: 'claude-sonnet-5-5', edit: 'claude-haiku-5-5' };
 export const FREE_FALLBACK = 'claude-sonnet-5-5';
 export const freeModelFor = (kind) => FREE_MODELS[kind] || FREE_MODELS.new;
+// 0.18.0: the toolkit tier of a model id (docs/build-instructions.md section 2): the validator refuses pieces outside it
+// for a fresh build or edit from that model. Unknown ids get no tier (everything allowed).
+export function tierOfModel(id) {
+  const m = String(id || '').toLowerCase();
+  if (/^claude-haiku/.test(m)) return 'haiku';
+  if (/^claude-sonnet/.test(m)) return 'sonnet';
+  if (/^claude-opus/.test(m) || /fable/.test(m)) return 'opus';
+  return null;
+}
 // Short name of a model id for the UI: "Haiku", "Sonnet", "Opus".
 export const modelLabel = (id) => { const m = MODELS.find((x) => x.id === id); return m ? m.label : String(id || ''); };
 export const setModel = (m) => { if (!MODELS.some((x) => x.id === m)) return; try { localStorage.setItem(MODEL_STORE, m); } catch { /* private mode */ } };
@@ -413,12 +422,17 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
 
   // The model's spec with "minVersion" filled in (js/lint.js addMinVersion), so a missing one never costs a repair.
   const parse = (raw) => { const o = extractSpec(raw); if (o.spec) o.spec = addMinVersion(o.spec); return o; };
-  const check = (o) => {
-    const hard = o.error ? [o.error] : o.spec ? validateSpec(o.spec) : [];
+  // 0.18.0: pieces outside the building model's tier are a validation error; an edit may keep the pieces the app had.
+  const keep = currentSpec ? [...pieceTypes(currentSpec).keys()] : [];
+  // Requirement errors (js/lint.js lintRequirements) go back like lint problems. An edit is only held to the ones it adds.
+  const reqBefore = new Set(currentSpec ? requirementErrors(currentSpec) : []);
+  const check = (o, model) => {
+    const hard = o.error ? [o.error] : o.spec ? validateSpec(o.spec, { tier: tierOfModel(modelOf(model)), keep }) : [];
     // Edits keep the app's shape, so the shape rules only run on new interfaces, with the shape the brief names, and the
     // structure rules for a fresh build (build: true) only there too.
     const shapes = isNew ? shapesOf(o.brief) : [];
-    return { hard, soft: !hard.length && o.spec ? lintSpec(o.spec, { shapes, build: isNew }) : [] };
+    const soft = !hard.length && o.spec ? [...lintSpec(o.spec, { shapes, build: isNew }), ...requirementErrors(o.spec).filter((m) => !reqBefore.has(m))] : [];
+    return { hard, soft };
   };
   const done = (o) => {
     const res = { reply: o.reply || (o.spec ? `Here is ${o.spec.name}.` : ''), spec: o.spec };
@@ -436,8 +450,9 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
   const free = !key && serverAvailable();
   const lastUser = [...chat].reverse().find((m) => m.role === 'user');
   const request = lastUser ? lastUser.text : '';
-  // Which model ends up making the change, for the "Made with ..." note: a pinned model on the free path, else the picker's.
-  const labelOf = (model) => modelLabel(model || (free ? freeModelFor(kind) : getModel()));
+  // Which model ends up making the change, for the "Made with ..." note and the tier: a pinned model on the free path, else the picker's.
+  const modelOf = (model) => model || (free ? freeModelFor(kind) : getModel());
+  const labelOf = (model) => modelLabel(modelOf(model));
   progress('thinking');
 
   // The normal flow: ask, validate and lint, then repair passes that show the model what the validator found. A first
@@ -447,7 +462,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
     const raw = await post(key, messages, effort, signal, streamed, kind, model);
     progress('checking');
     let out = parse(raw);
-    let { hard, soft } = check(out);
+    let { hard, soft } = check(out, model);
     const first = out;
     const firstHard = hard;
     let pass = 0;
@@ -463,7 +478,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
       const prev = out;
       out = parse(await post(key, retry, effort, signal, null, kind, model));
       progress('checking');
-      ({ hard, soft } = check(out));
+      ({ hard, soft } = check(out, model));
       if (!out.brief && prev.brief) out.brief = prev.brief;
       if (!out.next && prev.next) out.next = prev.next;
       if (!out.gaps && prev.gaps) out.gaps = prev.gaps;
@@ -484,7 +499,7 @@ export async function askModel({ chat, schema, currentSpec, signal, onProgress, 
     const model = FREE_MODELS.edit;
     const out = parse(await post(key, messages, effort, signal, streamed, kind, model));
     progress('checking');
-    if (!needsFallback(out, currentSpec, request).length) return named(done(out), model);
+    if (!needsFallback(out, currentSpec, request, { tier: tierOfModel(model), keep }).length) return named(done(out), model);
     locked = true;
     progress('rechecking');
     return named(await run(FREE_FALLBACK), FREE_FALLBACK, true);

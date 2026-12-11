@@ -11,22 +11,59 @@ UX practice (Apple Human Interface Guidelines, Material Design, Nielsen's usabil
 | # | Requirement | Principle | Checked by |
 |---|---|---|---|
 | 1 | **Answer first.** The home screen answers the person's main question at a glance, from their own data. | Glanceability | Eval (judge) |
-| 2 | **One main action, one tap from home.** It is obvious and within thumb reach. | Primary action | Lint |
-| 3 | **Full loop for everything it stores.** Every kind of entry can be added, seen, fixed and deleted in the app. | User control | Lint |
-| 4 | **Never lost.** Every screen is reachable and has a way back. With two or more destinations, navigation is always visible. | Clear navigation | Lint |
+| 2 | **One main action, one tap from home.** It is obvious and within thumb reach. | Primary action | Lint (`req2_main_action`, error) |
+| 3 | **Full loop for everything it stores.** Every kind of entry can be added, seen, fixed and deleted in the app. | User control | Lint (`req3_*`: add and seen are errors; edit and delete warnings for now) |
+| 4 | **Never lost.** Every screen is reachable and has a way back. With two or more destinations, navigation is always visible. | Clear navigation | Lint (`req4_*`, errors); back is built into the renderer |
 | 5 | **Every action confirms, and mistakes can be undone.** | Feedback, error recovery | Renderer (built in) |
-| 6 | **A useful first open.** With no data, each part says what to do and offers the main action. | Empty states | Lint + eval |
-| 7 | **Fast entry.** The fewest fields, with sensible defaults (today's date, last value, the usual choice). | Minimal input | Lint + builder defaults |
+| 6 | **A useful first open.** With no data, each part says what to do and offers the main action. | Empty states | Lint (`req6_empty`, warning) + eval |
+| 7 | **Fast entry.** The fewest fields, with sensible defaults (today's date, last value, the usual choice). | Minimal input | Lint (`req7_*`) + builder defaults (date fields start at today; quick_add stamps) |
 | 8 | **Readable on a phone.** Key text is never cut off, nothing scrolls sideways, every button is finger-sized. | Legibility, touch targets | Renderer + e2e |
-| 9 | **Numbers you can trust.** Every figure has a unit and a period, and matches the data. | Accuracy | Validator + eval |
+| 9 | **Numbers you can trust.** Every figure has a unit and a period, and matches the data. | Accuracy | Lint (`req9_*`, warnings: unit and period heuristics) + eval (matches the data) |
 | 10 | **Honest about limits.** It says what it can't do yet. | Honesty | Builder (gaps) |
-| 11 | **Say each thing once, do each thing one way.** No repeated figures; one way to add each kind of entry. | Consistency, minimalism | Lint |
-| 12 | **What matters fits on the first screen.** Home is neither half empty nor many screens long; what needs attention comes first. | Visual hierarchy | Lint + eval |
+| 11 | **Say each thing once, do each thing one way.** No repeated figures; one way to add each kind of entry. | Consistency, minimalism | Lint (`req11_*`) |
+| 12 | **What matters fits on the first screen.** Home is neither half empty nor many screens long; what needs attention comes first. | Visual hierarchy | Lint (`req12_*`: too short is an error, too long a warning) + eval |
 
 How they are enforced:
 - **Builder instructions** state these as the rules for every app and leave the look free.
 - **Lint** checks what it can on the spec before the person sees the app; a failure goes back to the builder for repair.
 - **Eval** scores each app pass or fail per requirement, with realistic data, on every screen.
+
+### Requirement checks (0.18.0 stage 2)
+
+`js/lint.js` `lintRequirements(spec)` runs on every new build and edit from a model, for every app shape, on the spec
+with its components expanded. Each finding is `{ id, req, severity, message }`; the message is the repair hint the
+builder gets. **Errors** go back to the builder with the lint problems (one repair; js/agent.js), and an edit is only held
+to errors it adds. **Warnings** never cause a repair: they are heuristics, or a good saved app still trips them today.
+No saved good app (baseline-specs, js/examples.js, the gallery, the Training Log) gets an error; a unit test keeps it so.
+
+| Id | Sev. | Fails when | Can't see |
+|---|---|---|---|
+| `req2_main_action` | error | The app writes a table and home has no form, quick_add, primary button, button or tab to an add screen/sheet, add-matrix/calendar, or one-tap control on a row | Whether the action is the *right* one, or in thumb reach |
+| `req3_add` | error | Nothing adds a row of a table the app writes (`req3_add_soft`, warning, when it only changes rows in place) | Rows another app adds |
+| `req3_seen` | error | A written table is never shown row by row (list, collection, board, calendar, matrix, backlinks) | Whether a row can be found among many |
+| `req3_edit` | warn | No list with `edit: true`, update/stamp action, toggle, stepper, board move or toggle grid on the table | Which fields can be fixed |
+| `req3_delete` | warn | No edit list with `"access": "delete"`, delete action on its rows, or toggle grid. With `"write"` the hint names the fix: `"access": "delete"` | Cascades from a parent's delete |
+| `req4_unreachable` | error | A screen no button, tab, row, `open`, form `then` or flow start leads to | Dead ends inside a sheet |
+| `req4_nav` | error | Two or more destinations besides home (screens reached by button or tab, not sheets, row details, flow screens or add pages) and no tabs | Back: the renderer always draws it |
+| `req6_empty` | warn | A collection or board on home for a written table has no `empty` text (lists and the rest draw their own default line, counted as a pass) | Whether the words help |
+| `req7_date_default` | error | A form leaves out its table's only date and something counts by that date (range, chart, calendar, heatmap, matrix, day calc). Date fields start at today; `stamp` fills one left out; flow columns and columns a stamp action fills later don't count | Dates that should default to something other than today |
+| `req7_no_date` | warn | The same when nothing counts by the date (it only sorts or shows), or the table has several dates and none is filled | |
+| `req9_unit` | warn | A sum/avg/min/max/latest of a plain number column with no `unit`, no currency/percent/duration format, and a label that doesn't name the column ("Average kg" passes). Counts and day calcs pass | Wrong units; figures inside row templates |
+| `req9_period` | warn | A figure over a range whose label (or stats title, or a period filter on the screen) doesn't name a period | Whether the period is the right one |
+| `req11_same_figure` | error | Two figures on home with the same value (calc/agg, table, column, filter, range), labels ignored | The same fact said in words |
+| `req11_add_paths` | error | Two explicit ways on home to add the same table (an inline form and a button to a form; two forms) | Different tables are fine |
+| `req11_add_paths_grid` | warn | A grid that adds on tap plus another add path for the same table on home | |
+| `req12_short` | error | Home (no hero) holds at most one tiny thing: a button, note, text, number, filter or search | |
+| `req12_long` | warn | Home estimated over 3 phone screens (600 px of content each, at 390 px wide, with 6 rows where rows show; `homeHeight` in js/lint.js) | Real row counts and text length |
+
+Access levels (what a slot's `access` allows): `read` shows rows only; `write` adds and edits them (forms, edit lists,
+update/stamp actions, toggles); `delete` also deletes them (the edit sheet's Delete, delete actions).
+
+**For the eval:** `requirementReport(spec)` (js/lint.js) returns one entry per checked requirement, in order 2, 3, 4, 6,
+7, 9, 11, 12: `{ req, title, status: 'pass' | 'fail' | 'na', findings: [{ id, severity, message }] }`. `fail` means any
+finding, error or warning (severity only decides what is repaired). `na`: nothing to check (no written table for 2 and 3,
+no form for 7, one screen for 4). Requirements 1, 5, 8 and 10 are not in it: the judge, the renderer and the builder own
+them.
 
 ## 2. Toolkit by model
 
@@ -53,6 +90,15 @@ The pieces:
 Every model reads the same requirements. Each model gets instructions for its own pieces only, and the validator
 refuses pieces outside the model's tier (sent back for repair). Apps built by a higher tier still open for everyone:
 the renderer draws every piece.
+
+How the gate works (0.18.0 stage 2): `validateSpec(spec, { tier, keep })` in `js/spec.js`. `tier` is `'haiku'`,
+`'sonnet'` or `'opus'`; `js/agent.js` `tierOfModel(id)` maps `claude-haiku-*`, `claude-sonnet-*` and `claude-opus-*` (or
+an id with "fable") and passes it for every build and edit a model sends, the free Haiku edit guard included. `keep` lists
+the piece types the app already had, so an edit never has to remove them. The pieces are checked as written: a
+`habit_grid` is a component, allowed for Haiku, even though it draws a matrix. Also allowed in every tier: `search`,
+`calculator` and the older card pieces (collection, card, line, toggle, stepper, action, timer, progress). Without a tier
+(saved apps, the renderer, imports) everything is allowed. Each out-of-tier type is one error naming where it is and the
+pieces the tier may use.
 
 ## 3. Abilities to add
 

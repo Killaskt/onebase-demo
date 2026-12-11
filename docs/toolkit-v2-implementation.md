@@ -539,3 +539,39 @@ Stage 1 of PR 0.18.0: the renderer, validator and builder-plumbing bugs the 0.17
   budget rings, meal matrix). Unit 1938 pass (was 1908, +30); e2e 225 pass, only the known local-only floating-nav 344 and 376 fail. Updated for the new behaviour: the toolkit-b garden e2e (reads the number and its caption together), two repair-count tests in `tests/unit/agent.test.mjs`, the ring_set
   expansion test in `tests/unit/components.test.mjs`, the golden render fixture.
 - **Not done here.** The "add sections closed by default" part of fix 9 (budget example, fix 3's area). Fixes 2, 3, 10 to 12.
+
+### 0.18.0 stage 2 log
+
+Stage 2 of PR 0.18.0: lint for the "every app must" requirements and the validator's toolkit tier by model (scope 2 and
+3 above). No version bump; no change to the builder SYSTEM prompt or `js/examples.js` (stage 3). Branch `claude/v18-fixes`.
+
+- **Requirement checks.** `lintRequirements(spec)` in `js/lint.js`: 2, 3, 4, 6, 7, 9, 11 and 12, for every app shape, with an
+  id, a severity and a repair hint each (table and limits: `docs/build-instructions.md` "Requirement checks").
+  `requirementErrors(spec)` gives the error messages; `requirementReport(spec)` the per-requirement pass/fail/na list for the
+  eval (shape documented there). `lintSpec` itself is unchanged, so its callers and tests see what they saw before.
+- **Severities, tuned on the saved specs** so no good app gets an error: over baseline-specs (10), js/examples.js (7), the
+  gallery, scripted sessions and the Training Log (43 more) there are 0 errors. The after-specs (9 with a spec) get 2, the
+  two the review found: Budget's income is never listed (`req3_seen`) and Weight shows the current weight twice
+  (`req11_same_figure`). Warnings over baseline / after / examples: `req3_delete` 2 / 11 / 8, `req3_edit` 1 / 4 / 4,
+  `req9_period` 3 / 3 / 0, `req9_unit` 0 / 0 / 1 (dashboard's water ring), `req6_empty` 0 / 1 / 1 (Gigs board),
+  `req7_no_date` 1 / 0 / 0 (old budget's expense form), `req12_long` 0 / 1 / 0 (habit squares, ~3.1 screens),
+  `req11_add_paths_grid` 0 / 1 / 0 (timetable).
+- **Why `req3_delete` and `req3_edit` are warnings for now:** every example but the session uses `"access": "write"`, which
+  can't delete, and the budget, week and journal examples have tables with no edit path. Stage 3 rewrites the examples;
+  then `req3_delete` and `req3_edit` can become errors. The hint names the fix and the access levels (read shows, write adds
+  and edits, delete also deletes).
+- **Repair loop.** `askModel` adds the requirement errors to the lint problems (the first repair, `MAX_REPAIRS` unchanged);
+  an edit is only held to errors it adds. The free Haiku edit guard (`js/edit-guard.js guardEdit`) also falls back to Sonnet
+  on a new requirement error or a new out-of-tier piece.
+- **Tiers.** `validateSpec(spec, { tier, keep })`; `tierOfModel` in `js/agent.js` maps the model that builds (the free
+  model, the pinned Sonnet fallback or the own-key pick). Haiku: original blocks, search, calculator, the card pieces and
+  prebuilt components; Sonnet: + simple base pieces; Opus: everything. Without a tier nothing changes.
+- **Known effect until stage 3:** the SYSTEM prompt and examples still teach every piece to every model, and free new
+  builds run on Sonnet. A Sonnet build that uses matrix, board, calendar, heatmap, sparkline, pager, insight or backlinks
+  now gets a validation error and a repair. Stage 3's per-tier instructions remove the cause; ship stages 2 and 3 together.
+- **Tests.** `tests/unit/v18-stage2.test.mjs` (53: pass and fail cases per check, the report shape, no errors over the saved
+  good apps, the tier gate per tier, keep, the builder repairs for a tier error and a requirement error, warnings never
+  repaired, the edit guard). Fixtures in `tests/unit/agent.test.mjs` and `v18-stage1.test.mjs` that were "clean" specs got a
+  list with edit (Mileage) and a figure on home (the multi-screen Mileage), so they still meet every requirement; no
+  assertion was loosened. Unit 1991 pass (was 1938).
+- **SYSTEM hash** unchanged: `5f5496924ae263b535790c0c58dc1052097b9bb1d806d42d6b6684260a1a0310`.

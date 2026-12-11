@@ -404,3 +404,340 @@ function lintCards(spec, screens, nodes, out) {
     if (!deletes.has(n.slot)) out.push(`Slot "${n.slot}" asks for "delete" access but nothing deletes its rows (no delete action, no edit list on it or its parents). Use "write", or add a Remove action.`);
   }
 }
+
+// ---------- 0.18.0 stage 2: the "every app must" requirements (docs/build-instructions.md section 1) ----------
+// lintRequirements(spec) returns findings { id, req, severity, message } for the requirements a spec check can see
+// (2, 3, 4, 6, 7, 9, 11, 12). severity 'error' goes to the builder for a repair (js/agent.js, the same path as lint
+// problems); 'warn' is kept for the report and the eval only (it is a heuristic, or a good example still trips it). Every
+// shape gets every check. Pure: reads the spec, never rows. The spec is read with its components expanded (screensOf).
+// requirementReport(spec) is the per-requirement view the eval uses (docs/build-instructions.md "Requirement checks").
+export const REQUIREMENTS = {
+  2: 'One main action, one tap from home',
+  3: 'Full loop for everything it stores',
+  4: 'Never lost',
+  6: 'A useful first open',
+  7: 'Fast entry',
+  9: 'Numbers you can trust',
+  11: 'Say each thing once, do each thing one way',
+  12: 'What matters fits on the first screen',
+};
+// Severity per finding id. Warn where the check is a heuristic or where a good saved app (baseline-specs, js/examples.js)
+// still fails it today; stage 3 rewrites the examples, after which req3_delete can become an error.
+export const REQUIREMENT_SEVERITY = {
+  req2_main_action: 'error',
+  req3_add: 'error', req3_add_soft: 'warn', req3_seen: 'error', req3_edit: 'warn', req3_delete: 'warn',
+  req4_unreachable: 'error', req4_nav: 'error',
+  req6_empty: 'warn',
+  req7_date_default: 'error', req7_no_date: 'warn',
+  req9_unit: 'warn', req9_period: 'warn',
+  req11_same_figure: 'error', req11_add_paths: 'error', req11_add_paths_grid: 'warn',
+  req12_short: 'error', req12_long: 'warn',
+};
+const ACCESS_HINT = 'Access levels: "read" only shows rows; "write" adds and edits them (forms, edit lists, update actions); "delete" also deletes them.';
+// Rough drawn heights at 390 px with a handful of realistic rows (docs/build-instructions.md "Requirement checks").
+// 844 px tall phone less the status bar, the tab bar and the browser chrome: about 600 px of content per screen.
+export const PHONE_SCREEN_PX = 600;
+const ROWS_SEEN = 6;
+
+const DATEISH = ['date', 'datetime'];
+const isStrId = (v) => typeof v === 'string' && v !== 'back' && v.length > 0;
+
+function reqContext(spec) {
+  const screens = screensOf(spec);
+  const nodes = allNodes(spec);
+  const need = (slot) => spec.needs.find((n) => n.slot === slot) || null;
+  const rowSlot = (x) => x.rows[x.rows.length - 1];
+  // Screen-level nodes of a screen (blocks, containers, section actions, the hero; not templates).
+  const level = (s) => nodes.filter((x) => x.screen === s.id && !x.inTemplate);
+  // Ways to add a row of `slot`, as { screen, node, kind }.
+  const adds = (slot) => nodes.filter((x) => {
+    const n = x.node;
+    if (n.type === 'form' && n.slot === slot) return true;
+    if (n.type === 'calculator' && n.save && n.save.slot === slot) return true;
+    if ((n.type === 'action') && (n.op === 'insert' || n.op === 'start') && n.target === slot) return true;
+    if (n.type === 'action' && n.op === 'start' && n.copy && n.copy.to === slot) return true;
+    if (n.type === 'button' && n.action === 'start' && n.slot === slot) return true;
+    if ((n.type === 'matrix' || n.type === 'calendar') && n.slot === slot && n.add) return true;
+    return false;
+  });
+  return { screens, nodes, need, rowSlot, level, adds };
+}
+
+// Where each screen leads: { from: Set(to) }, from buttons, row opens, open attributes, form "then", flow starts and tabs.
+function screenEdges(spec, c) {
+  const edges = new Map(c.screens.map((s) => [s.id, new Set()]));
+  const via = new Map(); // to -> Set of how it is reached: 'tab', 'button', 'row', 'flow', 'then'
+  const add = (from, to, how) => {
+    if (!edges.has(from) || !isStrId(to)) return;
+    edges.get(from).add(to);
+    if (!via.has(to)) via.set(to, new Set());
+    via.get(to).add(how);
+  };
+  for (const x of c.nodes) {
+    const n = x.node;
+    if (isStrId(n.to)) add(x.screen, n.to, 'button');
+    if (isStrId(n.then)) add(x.screen, n.then, 'then');
+    if (n.type === 'list' && isStrId(n.open)) add(x.screen, n.open, 'row');
+    if (typeof n.open === 'string' && n.type !== 'list') add(x.screen, n.open, x.inTemplate || n.type === 'collection' ? 'row' : 'button');
+    const startSlot = n.type === 'button' && n.action === 'start' ? n.slot : n.type === 'action' && n.op === 'start' ? n.target : null;
+    const f = startSlot && c.need(startSlot) && c.need(startSlot).flow;
+    if (f && f.screen) add(x.screen, f.screen, 'flow');
+  }
+  for (const t of Array.isArray(spec.tabs) ? spec.tabs : []) for (const s of c.screens) add(s.id, t && t.screen, 'tab');
+  return { edges, via };
+}
+
+// Does anything on the screens count by column `key` of `slot` (a range, chart axis, calendar, heatmap, matrix axis, a
+// day calc)? Any "col", "x", "y" or "date" string under a node whose nearest slot (or "of") is `slot`, outside sorts and list
+// columns (a missing date there only sorts or shows oddly: req7_no_date, a warning).
+function dateRead(spec, slot, key) {
+  let hit = false;
+  const go = (n, near, depth) => {
+    if (hit || depth > 24 || !n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach((v) => go(v, near, depth + 1)); return; }
+    const here = typeof n.of === 'string' ? n.of : typeof n.slot === 'string' ? n.slot : near;
+    if (here === slot && ['col', 'x', 'y', 'date'].some((k) => n[k] === key)) { hit = true; return; }
+    for (const [k, v] of Object.entries(n)) if (!['fields', 'stamp', 'sort', 'cols'].includes(k)) go(v, here, depth + 1);
+  };
+  for (const s of screensOf(spec)) { go(s.hero, null, 0); go(s.blocks, null, 0); }
+  return hit;
+}
+// A screen that is an add page: only forms (and words) at screen level.
+const isFormPage = (s, c) => { const l = c.level(s).map((x) => x.node.type); return l.includes('form') && l.every((t) => ['form', 'note', 'text', 'divider', 'spacer'].includes(t) || isContainerType(t)); };
+
+// Estimated drawn height of a node (px), with ROWS_SEEN rows where rows are shown.
+function heightOf(n, spec, depth = 0) {
+  if (!n || typeof n !== 'object' || depth > 12) return 0;
+  const need = (slot) => spec.needs.find((x) => x.slot === slot);
+  const rowsOf = (limit) => Math.min(Number.isInteger(limit) && limit > 0 ? limit : ROWS_SEEN, ROWS_SEEN);
+  const kids = isContainerType(n.type) ? kidsOf(n) : [];
+  switch (n.type) {
+    case 'form': return 40 + 72 * ((n.fields || []).length || 1) + 56;
+    case 'stats': return 24 + 84 * Math.ceil(((n.items || []).length || 1) / 3);
+    case 'chart': return 260;
+    case 'list': return 48 + 56 * rowsOf(n.limit);
+    case 'collection': {
+      const per = !n.template ? 56 : n.template.type === 'line' ? 52 : heightOf(n.template, spec, depth + 1) || 80;
+      const cols = n.layout === 'grid' ? (n.columns || 2) : n.layout === 'row' || n.layout === 'scroller' ? ROWS_SEEN : 1;
+      return 32 + Math.ceil(rowsOf(n.limit) / cols) * (per + 8);
+    }
+    case 'card': return 24 + (n.children || []).reduce((a, k) => a + Math.max(36, heightOf(k, spec, depth + 1)), 0);
+    case 'line': return 52;
+    case 'note': return 64;
+    case 'button': case 'action': case 'toggle': case 'stepper': return 56;
+    case 'filter': case 'search': return 52;
+    case 'timer': return 120;
+    case 'progress': return 44;
+    case 'calculator': return 80 + 64 * ((n.inputs || []).length + (n.outputs || []).length);
+    case 'text': return n.role === 'display' ? 56 : n.role === 'title' ? 40 : 32;
+    case 'number': return n.size === 'xl' ? 110 : n.size === 'lg' ? 88 : 72;
+    case 'badge': case 'icon': return 32;
+    case 'ring': return n.size === 'lg' ? 180 : n.size === 'sm' ? 100 : 140;
+    case 'divider': return 16;
+    case 'spacer': return 24;
+    case 'insight': return 150;
+    case 'sparkline': return 64;
+    case 'heatmap': { const w = Number.isInteger(n.weeks) ? n.weeks : 12; return 30 + 7 * (Math.min(18, Math.floor(330 / w)) + 2); }
+    case 'matrix': {
+      const s = need(n.slot); const ax = n.y || {};
+      const c = s && s.columns.find((k) => k.key === ax.col);
+      const ys = ax.by === 'hour' ? Math.max(1, (Number(ax.to) || 20) - (Number(ax.from) || 8)) : c && Array.isArray(c.options) ? c.options.length : 5;
+      return 56 + 52 * ys;
+    }
+    case 'board': return 380;
+    case 'calendar': return n.view === 'week' ? 160 : 340;
+    case 'backlinks': return 32 + 28 * Math.min(n.limit || 5, 5);
+    case 'section': return 44 + kids.reduce((a, k) => a + heightOf(k, spec, depth + 1) + 8, 0);
+    case 'stack': return kids.reduce((a, k) => a + heightOf(k, spec, depth + 1) + 8, n.surface === 'card' ? 24 : 0);
+    case 'row': return Math.max(0, ...kids.map((k) => heightOf(k, spec, depth + 1))) + (n.surface === 'card' ? 24 : 0);
+    case 'grid': { const cols = n.columns || 2; let h = 0; for (let i = 0; i < kids.length; i += cols) h += Math.max(...kids.slice(i, i + cols).map((k) => heightOf(k, spec, depth + 1))) + 8; return h; }
+    case 'scroller': return Math.max(0, ...kids.map((k) => heightOf(k, spec, depth + 1)));
+    case 'pager': return 28 + Math.max(0, ...(Array.isArray(n.pages) ? n.pages : []).map((p) => (p && Array.isArray(p.children) ? p.children : []).reduce((a, k) => a + heightOf(k, spec, depth + 1) + 8, 0)));
+    default: return 48;
+  }
+}
+const HEADER_PX = { band: 140, hero: 200, compact: 56, none: 0 };
+export function homeHeight(spec) {
+  const home = screensOf(spec)[0];
+  const head = home.hero ? HEADER_PX.hero : HEADER_PX[home.header] != null ? HEADER_PX[home.header] : HEADER_PX.band;
+  const body = (home.blocks || []).reduce((a, b) => a + heightOf(b, spec) + 12, 0);
+  return { head, body, total: head + body };
+}
+
+// A figure's identity for "the same figure twice": the value with its label, unit and look left out.
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
+const figureKey = (v) => (v && typeof v === 'object' ? JSON.stringify(canon(v)) : null);
+const PERIOD_WORDS = /\b(today|tonight|day|days|daily|week|weekly|weeks|month|monthly|months|year|yearly|years|7|30|90|night|this|last|so far|now|current|lately)\b/i;
+const UNIT_FORMATS = ['currency', 'percent', 'duration'];
+const NO_UNIT_CALCS = ['streak', 'days_since', 'days_left', 'ago', 'next_due', 'ratio', 'trend', 'elapsed'];
+
+// The figure checks (9) for one value: its unit and, for a value over a period, the period in the label.
+// The words of a column's key and label ("weight_kg", "Weight (kg)" -> weight, kg): a label that names one carries the unit.
+const colWords = (col) => [...new Set(`${col.key} ${col.label || ''}`.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 2))];
+function figureFindings(spec, label, value, own, at, push) {
+  if (!value || typeof value !== 'object') return;
+  const of = value.of || own.slot;
+  const s = spec.needs.find((x) => x.slot === of);
+  const colKey = value.col || (value.used && value.used.col);
+  const col = s && colKey ? s.columns.find((c) => c.key === colKey) : null;
+  const kind = value.calc || value.agg;
+  const words = String(label || '').toLowerCase();
+  const hasUnit = !!own.unit || UNIT_FORMATS.includes(own.format) || (col && (UNIT_FORMATS.includes(col.format) || col.kind === 'duration' || col.unit))
+    || kind === 'count' || NO_UNIT_CALCS.includes(kind) || !col
+    || (col && colWords(col).some((w) => new RegExp(`\\b${w}\\b`).test(words)));
+  if (!hasUnit) push('req9_unit', `${at}: the figure "${label || '(no label)'}" (${kind} of ${of}.${colKey}) has no unit. Add "unit" (kg, km, h, cups...) or a currency/percent format, so the number can be read on its own.`);
+  const range = value.range || own.range;
+  if (range && range.period && range.period !== 'all' && !PERIOD_WORDS.test(words) && !PERIOD_WORDS.test(String(own.title || '')) && !own.periodShown) push('req9_period', `${at}: the figure "${label || '(no label)'}" counts only ${range.period} but its label does not say so. Name the period in the label ("this ${range.period === 'today' ? 'day' : range.period.replace(/last(\d+)/, 'last $1 days')}").`);
+}
+
+export function lintRequirements(spec) {
+  const out = [];
+  if (!spec || !Array.isArray(spec.needs)) return out;
+  const push = (id, message) => out.push({ id, req: Number(/^req(\d+)/.exec(id)[1]), severity: REQUIREMENT_SEVERITY[id] || 'warn', message });
+  const c = reqContext(spec);
+  const home = c.screens[0];
+  if (!home) return out;
+  const homeLevel = c.level(home);
+  const writable = spec.needs.filter((n) => canWrite(n.access));
+  const multi = Array.isArray(spec.screens);
+  const { edges, via } = screenEdges(spec, c);
+  const byId = (id) => c.screens.find((s) => s.id === id);
+  const leadsToAdd = (id) => { const s = byId(id); return !!s && (s.present === 'sheet' || c.level(s).some((x) => x.node.type === 'form' || (x.node.type === 'action' && ['insert', 'start'].includes(x.node.op)))); };
+
+  // 2. One main action, one tap from home.
+  if (writable.length) {
+    const tabAdd = (spec.tabs || []).some((t) => t && t.screen !== home.id && leadsToAdd(t.screen));
+    const ok = tabAdd || homeLevel.some(({ node: n }) => n.type === 'form' || (n.type === 'calculator' && n.save)
+      || ((n.type === 'button' || n.type === 'action') && (n.style === 'primary' || n.action === 'start' || ['insert', 'start'].includes(n.op) || (isStrId(n.to) && leadsToAdd(n.to))))
+      || ((n.type === 'matrix' || n.type === 'calendar') && n.add))
+      || c.nodes.some((x) => x.screen === home.id && x.inTemplate && (x.node.type === 'toggle' || x.node.type === 'stepper' || (x.node.type === 'action' && ['insert', 'stamp', 'update', 'finish', 'start'].includes(x.node.op))));
+    if (!ok) push('req2_main_action', `Home "${home.id}" has no main action. Put the one thing people come to do (Add, Log, Start, a quick_add form) on home as a primary button or a short form, reachable in one tap.`);
+  }
+
+  // 3. Full loop for everything it stores: add, see, fix and delete each kind of entry.
+  for (const n of writable) {
+    const slot = n.slot;
+    const addWays = c.adds(slot);
+    const onRows = c.nodes.filter((x) => x.inTemplate && c.rowSlot(x) === slot);
+    const toggles = c.nodes.some((x) => x.node.type === 'matrix' && x.node.slot === slot && x.node.add === 'toggle');
+    const editsInPlace = onRows.some((x) => x.node.type === 'toggle' || x.node.type === 'stepper' || (x.node.type === 'action' && ['update', 'stamp', 'finish'].includes(x.node.op) && x.node.target === 'row'));
+    const editList = c.nodes.some((x) => x.node.type === 'list' && x.node.slot === slot && x.node.edit === true);
+    if (!addWays.length) {
+      if (editsInPlace) push('req3_add_soft', `Nothing in the app adds a row of "${slot}"; it only changes rows that are already there. If this app owns that table, add a form or a quick_add for it.`);
+      else push('req3_add', `Nothing in the app adds a row of "${slot}". Add a form or quick_add for it (on a sheet or on home), or make the slot "access": "read" if another app fills it.`);
+    }
+    const seen = c.nodes.some((x) => ['list', 'collection', 'board', 'calendar', 'matrix'].includes(x.node.type) && x.node.slot === slot)
+      || c.nodes.some((x) => x.node.type === 'backlinks' && x.node.of === slot);
+    if (!seen) push('req3_seen', `The rows of "${slot}" are never listed, so an entry can't be found again. Show them in a list (with "edit": true), a collection, a board or a calendar.`);
+    const edit = editList || toggles || editsInPlace || c.nodes.some((x) => x.node.type === 'board' && x.node.slot === slot && x.node.move);
+    if (!edit) push('req3_edit', `Entries of "${slot}" can't be fixed in the app. Add a list of "${slot}" with "edit": true (tap a row to edit it). ${ACCESS_HINT}`);
+    const del = (editList && canDelete(n.access)) || toggles || onRows.some((x) => x.node.type === 'action' && x.node.op === 'delete' && x.node.target === 'row');
+    if (!del) {
+      const why = n.access === 'write' ? `Slot "${slot}" has "access": "write", which adds and edits but can't delete. Use "access": "delete" on it` : `Nothing deletes a row of "${slot}". Use "access": "delete" on it`;
+      push('req3_delete', `${why}, and give it a list with "edit": true (its edit sheet has Delete) or a delete action on its rows. ${ACCESS_HINT}`);
+    }
+  }
+
+  // 4. Never lost: every screen reachable from home; with two or more destinations, navigation always visible.
+  if (multi) {
+    const seen = new Set([home.id]);
+    const queue = [home.id];
+    while (queue.length) for (const to of edges.get(queue.shift()) || []) if (!seen.has(to) && edges.has(to)) { seen.add(to); queue.push(to); }
+    for (const s of c.screens) if (!seen.has(s.id)) push('req4_unreachable', `Screen "${s.id}" can't be reached from home (no button, tab, row or form leads to it). Link it from home or a tab, or remove it.`);
+    const flowScreens = new Set(spec.needs.filter((n) => n.flow && n.flow.screen).map((n) => n.flow.screen));
+    const dests = c.screens.slice(1).filter((s) => seen.has(s.id) && s.present !== 'sheet' && !flowScreens.has(s.id) && !isFormPage(s, c)
+      && [...(via.get(s.id) || [])].some((h) => h === 'tab' || h === 'button'));
+    if (dests.length >= 2 && !(Array.isArray(spec.tabs) && spec.tabs.length)) push('req4_nav', `The app has ${dests.length + 1} places (${[home, ...dests].map((s) => s.id).join(', ')}) but no tabs, so people have to go back to home to move between them. Add "tabs" (the first is home, each with a label and an emoji icon).`);
+  }
+
+  // 6. A useful first open: what shows rows says what to do when there are none.
+  for (const x of homeLevel) {
+    const n = x.node;
+    if (['collection', 'board'].includes(n.type) && !n.empty && c.need(n.slot) && canWrite(c.need(n.slot).access)) {
+      push('req6_empty', `Home: the ${n.type} of "${n.slot}" has no "empty" text, so a first open shows the default "Nothing here yet". Add "empty" that says what to do ("No jobs yet. Tap New job to add one").`);
+    }
+  }
+
+  // 7. Fast entry: a form for a table with a date fills the date (date fields default to today; "stamp" fills one left out).
+  for (const x of c.nodes) {
+    const f = x.node;
+    if (f.type !== 'form') continue;
+    const s = c.need(f.slot);
+    if (!s) continue;
+    const flowCols = s.flow ? [s.flow.start, s.flow.end] : [];
+    // Columns a stamp or finish action fills later (a rest timer, a done time) are not the entry's date.
+    const later = c.nodes.filter((y) => y.node.type === 'action' && y.node.op === 'stamp').flatMap((y) => y.node.cols || []);
+    const dates = s.columns.filter((k) => DATEISH.includes(k.kind) && !flowCols.includes(k.key) && !later.includes(k.key));
+    if (!dates.length) continue;
+    const fields = (f.fields || []).map((k) => (k && typeof k === 'object' ? k.col : k));
+    const filled = dates.filter((k) => fields.includes(k.key) || (Array.isArray(f.stamp) && f.stamp.includes(k.key)));
+    if (filled.length) continue;
+    if (dates.length === 1 && dateRead(spec, f.slot, dates[0].key)) push('req7_date_default', `Screen "${x.screen}": the form for "${f.slot}" leaves out "${dates[0].key}", its only date, so saved rows have no date and never show on charts or "this week". Add "${dates[0].key}" to its fields (it starts at today) or "stamp": ["${dates[0].key}"].`);
+    else if (dates.length === 1) push('req7_no_date', `Screen "${x.screen}": the form for "${f.slot}" leaves out "${dates[0].key}", its only date, so saved rows have none. Add it to the fields (it starts at today) or "stamp": ["${dates[0].key}"].`);
+    else push('req7_no_date', `Screen "${x.screen}": the form for "${f.slot}" fills none of its dates (${dates.map((k) => k.key).join(', ')}). Add the main one to the fields (it starts at today) or to "stamp".`);
+  }
+
+  // 9. Numbers you can trust: a unit, and the period when the figure covers one (screen level, every screen).
+  for (const x of c.nodes) {
+    if (x.inTemplate) continue;
+    const n = x.node;
+    const at = `Screen "${x.screen}"`;
+    if (n.type === 'number' || n.type === 'ring') figureFindings(spec, n.label, n.value, n, at, push);
+    // A stats block says its period in its title, or through a period filter for the slot on the same screen.
+    const periodShown = n.type === 'stats' && c.level(byId(x.screen)).some((y) => y.node.type === 'filter' && y.node.slot === n.slot);
+    if (n.type === 'stats') for (const it of n.items || []) if (it && it.agg) figureFindings(spec, it.label, { agg: it.agg, of: n.slot, col: it.col, range: n.range }, { slot: n.slot, title: n.title, periodShown }, at, push);
+  }
+
+  // 11. Say each thing once (the same figure twice on home); do each thing one way (two add paths to one table on home).
+  const figs = new Map();
+  for (const x of homeLevel) {
+    const n = x.node;
+    const list = n.type === 'number' || n.type === 'ring' ? [[n.label, n.value]] : n.type === 'stats' ? (n.items || []).filter((it) => it && it.agg).map((it) => [it.label, { agg: it.agg, of: n.slot, col: it.col, where: n.where, range: n.range }]) : [];
+    for (const [label, v] of list) {
+      const k = figureKey(v);
+      if (!k) continue;
+      if (figs.has(k)) push('req11_same_figure', `Home shows the same figure twice ("${figs.get(k) || '(no label)'}" and "${label || '(no label)'}"). Keep one, and use the space for something else.`);
+      else figs.set(k, label);
+    }
+  }
+  for (const n of writable) {
+    const ways = [];
+    for (const x of homeLevel) {
+      const b = x.node;
+      if (b.type === 'form' && b.slot === n.slot && !b.scope) ways.push('form');
+      else if ((b.type === 'button' || b.type === 'action') && isStrId(b.to)) { const t = byId(b.to); if (t && c.level(t).some((y) => y.node.type === 'form' && y.node.slot === n.slot)) ways.push(`button to "${b.to}"`); }
+      else if (b.type === 'action' && b.op === 'insert' && b.target === n.slot) ways.push('insert action');
+      else if ((b.type === 'matrix' || b.type === 'calendar') && b.slot === n.slot && b.add) ways.push(`${b.type} add`);
+    }
+    const plain = ways.filter((w) => !/ add$/.test(w));
+    if (plain.length >= 2) push('req11_add_paths', `Home has ${plain.length} ways to add a "${n.slot}" row (${plain.join(', ')}). Keep one.`);
+    else if (ways.length >= 2) push('req11_add_paths_grid', `Home adds "${n.slot}" both by tapping the grid and by ${plain[0]}. That's fine when the grid only shows this week; otherwise keep one.`);
+  }
+
+  // 12. Home is neither half empty nor many screens long.
+  const h = homeHeight(spec);
+  const content = (home.blocks || []).filter((b) => b && !['divider', 'spacer'].includes(b.type));
+  const tiny = (b) => ['button', 'action', 'note', 'text', 'filter', 'search', 'badge', 'icon'].includes(b.type) || (b.type === 'number' && !home.hero);
+  if (!home.hero && content.length <= 1 && (!content.length || tiny(content[0]))) push('req12_short', `Home "${home.id}" holds only ${content.length ? `a ${content[0].type}` : 'its title'}, so it is half empty and answers nothing. Show the main figure or the rows that matter on home, with the main action.`);
+  if (h.total > 3 * PHONE_SCREEN_PX) push('req12_long', `Home "${home.id}" is about ${Math.round(h.total / PHONE_SCREEN_PX * 10) / 10} phone screens long. Put what needs attention first and move detail to another screen or tab, so what matters fits on the first screen.`);
+  return out;
+}
+
+// The builder's repair messages from the requirement checks: the errors only (warnings are reported, not repaired).
+export const requirementErrors = (spec) => lintRequirements(spec).filter((f) => f.severity === 'error').map((f) => f.message);
+
+// Per requirement: { req, title, status: 'pass' | 'fail' | 'na', findings: [{ id, severity, message }] }. 'fail' means any
+// finding, error or warning (the eval scores the requirement; severity only decides what goes back for repair). 'na': the
+// requirement has nothing to check in this spec (no table it writes for 2, 3 and 7; one screen for 4).
+export function requirementReport(spec) {
+  const found = lintRequirements(spec);
+  const ok = !!spec && Array.isArray(spec.needs);
+  const writes = ok && spec.needs.some((n) => canWrite(n.access));
+  const forms = ok && allNodes(spec).some((x) => x.node.type === 'form');
+  const na = { 2: !writes, 3: !writes, 4: !ok || !Array.isArray(spec.screens) || spec.screens.length < 2, 7: !forms };
+  return Object.entries(REQUIREMENTS).map(([k, title]) => {
+    const req = Number(k);
+    const findings = found.filter((f) => f.req === req).map(({ id, severity, message }) => ({ id, severity, message }));
+    return { req, title, status: findings.length ? 'fail' : na[req] ? 'na' : 'pass', findings };
+  });
+}

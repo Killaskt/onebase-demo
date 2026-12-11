@@ -8,7 +8,7 @@ import {
   freeUsage, refill, ownCost, maskKey, currentLedger, addUsage, monthKey, parseFreeHeaders, freeShare,
   readableWhen, dateInputType, findLookalikes, baseName, lookalikeText, editGuard, lockedColumn, linkWarning, toCsv, periodStart, lastAddedText,
 } from '../../js/base.js';
-import { aiUsage, recordAiUsage, markFreeCapped, noteFreeReply, freeShareNow, USAGE_KEY, FREE_SHARE_KEY } from '../../js/ai-usage.js';
+import { aiUsage, recordAiUsage, markFreeCapped, noteFreeReply, freeShareNow, isTester, setTester, USAGE_KEY, FREE_SHARE_KEY } from '../../js/ai-usage.js';
 import * as db from '../../js/db.js';
 import { tableStats, activityValues, linksTo, updateEntry, revertEntry, deleteEntry, tableRows, tableCsvRows, tableSummary, addedColumn, tableInfo, fieldStats, sortOptions, distinctValues, linkColumns } from '../../js/base-data.js';
 import { restoreRows } from '../../js/rows.js';
@@ -212,6 +212,19 @@ describe('readable dates in the table view and edit sheet', () => {
     assert.equal(dateInputType('', 'date'), 'date');
     assert.equal(dateInputType('', 'datetime'), 'datetime-local');
     assert.equal(dateInputType('Squat', 'text'), 'text');
+  });
+});
+
+describe('tester refill flag (TEMPORARY, remove before launch)', () => {
+  test('noteFreeReply sets the flag only on x-onebase-tester: 1; setTester(false) clears it', () => {
+    setTester(false);
+    assert.equal(isTester(), false);
+    noteFreeReply({ headers: new Headers({ 'x-onebase-free-used': '5' }) });
+    assert.equal(isTester(), false);
+    noteFreeReply({ headers: new Headers({ 'x-onebase-tester': '1' }) });
+    assert.equal(isTester(), true);
+    setTester(false);
+    assert.equal(isTester(), false);
   });
 });
 

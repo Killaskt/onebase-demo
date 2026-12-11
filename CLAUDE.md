@@ -21,7 +21,8 @@ our Supabase edge function `ai`; people can also use their own Anthropic key on 
 | App look, agent button colour | `js/look.js`, `js/fab-colors.js`, `js/agent-fab.js` | `docs/app-look.md`, `docs/nav-polish.md` |
 | My Base (data tab) | `js/my-base.js`, `js/base.js`, `js/base-data.js`, `js/ai-usage.js` | `docs/my-base.md` |
 | Free AI server | `supabase/functions/ai/handler.js`, `supabase/functions/_shared/*.js` | `docs/ai-server.md` |
-| Toolkit v2 (proposed: more varied, more capable builds) | `tests/eval/prompts.mjs` (north-star prompts) | `docs/toolkit-v2.md` |
+| Toolkit v2 (more varied, more capable builds) | `tests/eval/prompts.mjs` (north-star prompts) | `docs/toolkit-v2.md` |
+| Build rules (every-app requirements, model tiers, abilities) | `js/agent.js`, `js/lint.js`, `js/examples.js` | `docs/build-instructions.md` |
 | Version | `js/version.js` `VERSION` + `sw.js` `CACHE` (always together) | — |
 
 ## Hard rules (from Shaz; never break)

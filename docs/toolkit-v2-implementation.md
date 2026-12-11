@@ -185,6 +185,61 @@ None yet.
 - **Tooling fix:** `tests/eval/shots.mjs` waited for the old band title only; it now accepts the compact, hero and
   header-less homes.
 
+## Next PR: 0.18.0 build requirements and model tiers (planned 2026-12-11)
+
+Why: the after run (0.17.0) gave 9 different layouts but apps that felt worse than the old ones and, with realistic
+data, several were broken (`docs/toolkit-v2/after-review.md`). Shaz's direction: no fixed frame; instead a short list of
+requirements every app meets (what the person gets, not how it looks), based on mobile UX practice, plus a toolkit
+tiered by model. Rules, tiers, abilities and prompt-writing practice: `docs/build-instructions.md` (mirrored in Notion).
+
+Compare against: the baseline (`baseline-specs/`, old builder: 10/10 valid, 1 layout) and the after run
+(`after-specs/` + `after-review.md`: 9/10 valid, broken screens with real data).
+
+### Scope
+1. **Requirements in the builder.** The 12 requirements replace the lines that drop headers, tabs and the main action
+   ("compact for tools", "none for a dashboard", "one screen is often right"). No rule picks the look.
+2. **Lint for the requirements** it can check, run for every app shape (today the main-action check only runs for two
+   shapes): main action reachable from home (2); add, edit and delete for every slot the app writes (3); every screen
+   reachable, back always present, navigation visible with 2+ destinations (4); empty-state text on lists and
+   collections (6); date columns filled by default on quick entry (7); units and periods on figures (9); the same
+   figure twice or two add paths for one slot (11); home too short or too long (12).
+3. **Model tiers.** Haiku: blocks + prebuilt components. Sonnet: + simple base pieces. Opus: everything. Per-tier
+   instructions and examples; the validator refuses out-of-tier pieces and sends them back for repair.
+4. **Examples rewritten** so every one meets all 12 requirements, varied in look, picked per request (2 per build).
+5. **Bug fixes from the review:** today's date in the request (not in the cached instructions); row/tile CSS at 390 px;
+   "overdue" phrases at caption size and a "days since" value; validator rejects unknown keys where they are silently
+   ignored today; quick entry fills a missing date; tokens inside text ("$row.reps reps"); a second repair pass for hard
+   errors; readable matrix cells; ring centre shows the same figure as its label; "1 day" singular.
+6. **Eval upgrades:** realistic seeded rows per prompt, every screen shot, the core task clicked, a pass/fail per
+   requirement (lint-checkable ones automatic, the rest judged), runs per model, 2 runs per prompt.
+7. **Prompt hygiene** per `docs/build-instructions.md` section 4: no contradictions, no stacked MUST/NEVER, stable
+   text first for caching, a size budget per tier.
+
+Not in this PR: the new abilities (section 3 of build-instructions), apart from "days since". They follow as small PRs.
+
+### Stages (subagents; lead reviews each)
+| Stage | Work | Model |
+|---|---|---|
+| 1 | Bug fixes (5) with tests and realistic-data e2e | Sonnet |
+| 2 | Requirement lint (2) and validator tier gate (3) | Opus (core logic) |
+| 3 | Per-tier instructions and examples (1, 3, 4, 7); prompt hashes recorded | Opus (prompt quality) |
+| 4 | Eval upgrades (6) | Sonnet |
+| 5 | Lead: allow-list hashes, PR, CI, merge on Shaz's OK, then the comparison run (cost OK needed) | Lead |
+
+### Comparison run (needs Shaz's cost OK)
+10 north-star prompts × Haiku, Sonnet, Opus × 2 runs, through the free server with fresh eval devices. Rough cost at
+current prices (Opus $4/$20, Sonnet $2/$10, Haiku $0.10/$0.50 per million tokens; the Sonnet run cost 52¢): Haiku ~5¢,
+Sonnet ~$1.05, Opus ~$2.10, so about $3.20. Opus is not priced in `ops_config.model_prices` today, so the server refuses
+it; add its price for the run window and decide afterwards whether it stays (free users only reach it by crafted
+requests; per-device and monthly caps still apply).
+
+### Success (against both earlier runs)
+- Valid: Sonnet and Opus 10/10, Haiku 9/10 or better.
+- Requirements: at least 90% pass on Sonnet; no app fails 2, 3, 4 or 9.
+- No broken screens at 390 px with realistic data (cut-off key text, letter-stacked rows, sideways scroll).
+- Distinct home layouts stay at 7+ of 10 (baseline 1).
+- Shaz judges the realistic-data sheets better than both the baseline and the after run.
+
 ## Review 1 (Fable, 2026-12-11): plan and spec, before any build
 
 Checked: the spec, the plan, the baseline and two claims against the code (slots do bind to any existing table with a

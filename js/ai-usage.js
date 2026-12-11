@@ -34,6 +34,7 @@ export function noteFreeReply(res, now = new Date()) {
     const h = res && res.headers;
     const got = parseFreeHeaders(h && typeof h.get === 'function' ? (n) => h.get(n) : null);
     if (got) write(FREE_SHARE_KEY, { pct: got.pct, resets: got.resets, at: now.toISOString() });
+    if (h && typeof h.get === 'function' && h.get('x-onebase-tester') === '1') setTester(true); // TEMPORARY (remove before launch)
   } catch { /* not kept */ }
 }
 
@@ -42,3 +43,9 @@ export function markFreeCapped(now = new Date()) {
   const s = freeShareNow(now);
   write(FREE_SHARE_KEY, { pct: 100, resets: s ? s.resets : null, at: now.toISOString() });
 }
+
+// TEMPORARY (remove before launch): the server marks the owner's test devices with x-onebase-tester: 1; the flag shows the
+// "Refill free AI (testing)" button on My Base. See docs/ai-server.md "Temporary tester refill".
+export const TESTER_KEY = 'onebase.tester';
+export function isTester() { return read(TESTER_KEY) === '1'; }
+export function setTester(on) { try { if (on) localStorage.setItem(TESTER_KEY, '1'); else localStorage.removeItem(TESTER_KEY); } catch { /* not kept */ } }

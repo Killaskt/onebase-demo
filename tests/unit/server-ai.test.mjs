@@ -16,12 +16,13 @@ const sse = [
   'event: message_stop\ndata: {"type":"message_stop"}\n\n',
 ].join('');
 
-let cfg; let usage; let fetchCalls; let logs; let upstreamStatus; let turnstileOk;
+let resets = []; let cfg; let usage; let fetchCalls; let logs; let upstreamStatus; let turnstileOk;
 
 const fakeDb = () => ({
   async getConfig() { return cfg; },
   async monthCost(day, scope = 'global', subject = 'global') { return [...usage.values()].filter((r) => r.scope === scope && r.subject === subject && r.day <= day && r.day.slice(0, 7) === day.slice(0, 7)).reduce((a, r) => a + r.cost_usd, 0); },
   async getUsage(day, scope, subject) { return usage.get(`${day}|${scope}|${subject}`) || null; },
+  async resetDeviceMonth(day, subject) { resets.push({ day, subject }); },
   async bump(a) {
     const k = `${a.day}|${a.scope}|${a.subject}`;
     const r = usage.get(k) || { day: a.day, scope: a.scope, subject: a.subject, new_count: 0, edit_count: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 };
@@ -57,7 +58,7 @@ beforeEach(async () => {
     price_in_per_mtok: 5, price_out_per_mtok: 25, device_new_per_day: 2, device_edit_per_day: 3, ip_multiplier: 2,
     allowed_prompt_hashes: [await sha256Hex(SYSTEM)], turnstile_required: false,
   };
-  usage = new Map(); fetchCalls = []; logs = []; upstreamStatus = 200; turnstileOk = true;
+  resets = []; usage = new Map(); fetchCalls = []; logs = []; upstreamStatus = 200; turnstileOk = true;
 });
 
 const code = async (res) => (await res.json()).error.code;
@@ -423,12 +424,65 @@ describe('free usage share headers', async () => {
   });
 
   test('the browser may read both headers: Access-Control-Expose-Headers on replies and preflight', async () => {
-    assert.equal(corsHeaders(ORIGIN)['Access-Control-Expose-Headers'], 'x-onebase-free-used, x-onebase-free-resets');
+    assert.equal(corsHeaders(ORIGIN)['Access-Control-Expose-Headers'], 'x-onebase-free-used, x-onebase-free-resets, x-onebase-tester');
     cfg.device_month_cap_usd = 0.3;
     const res = await call(req());
-    assert.equal(res.headers.get('access-control-expose-headers'), 'x-onebase-free-used, x-onebase-free-resets'); await res.text();
+    assert.equal(res.headers.get('access-control-expose-headers'), 'x-onebase-free-used, x-onebase-free-resets, x-onebase-tester'); await res.text();
     const pre = await call(req(undefined, { method: 'OPTIONS' }));
     assert.equal(pre.status, 204);
     assert.match(pre.headers.get('access-control-expose-headers'), /x-onebase-free-used/);
+  });
+});
+
+// TEMPORARY (remove before launch): tester refill.
+describe('tester refill', () => {
+  const refill = (device = 'dev-1') => req({ kind: 'refill', device });
+  test('a tester device is reset by its salted hash; 0% headers, tester header, no model call, no usage', async () => {
+    cfg.tester_devices = ['dev-1'];
+    const res = await call(refill());
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+    assert.deepEqual(resets, [{ day: DAY, subject: await saltedHash('dev-1', 'salt') }]);
+    assert.equal(res.headers.get('x-onebase-free-used'), '0');
+    assert.equal(res.headers.get('x-onebase-free-resets'), '2027-01-01');
+    assert.equal(res.headers.get('x-onebase-tester'), '1');
+    assert.match(res.headers.get('access-control-expose-headers'), /x-onebase-tester/);
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(usage.size, 0);
+    assert.ok(logs.every((l) => !l.includes('dev-1')));
+  });
+  test('a device listed by its salted hash (usage_daily subject) is a tester too', async () => {
+    cfg.tester_devices = [await saltedHash('dev-1', 'salt')];
+    const res = await call(refill());
+    assert.equal(res.status, 200);
+    assert.deepEqual(resets, [{ day: DAY, subject: await saltedHash('dev-1', 'salt') }]);
+    const ok = await call(req());
+    assert.equal(ok.headers.get('x-onebase-tester'), '1'); await ok.text();
+  });
+  test('a device not in the list gets 403 and nothing is reset', async () => {
+    cfg.tester_devices = ['someone-else'];
+    const res = await call(refill());
+    assert.equal(res.status, 403); assert.equal(await code(res), 'not_allowed');
+    assert.equal(res.headers.get('x-onebase-tester'), null);
+    assert.deepEqual(resets, []);
+  });
+  test('a missing tester_devices column counts as empty; origin checks still apply', async () => {
+    const res = await call(refill());
+    assert.equal(res.status, 403); assert.deepEqual(resets, []);
+    cfg.tester_devices = ['dev-1'];
+    const bad = await call(req({ kind: 'refill', device: 'dev-1' }, { origin: 'https://evil.test' }));
+    assert.equal(bad.status, 403); assert.equal(await code(bad), 'forbidden_origin'); assert.deepEqual(resets, []);
+  });
+  test('the tester header is on a normal success and on device_cap for a tester, and absent for others', async () => {
+    cfg.tester_devices = ['dev-1'];
+    const ok = await call(req());
+    assert.equal(ok.headers.get('x-onebase-tester'), '1'); await ok.text();
+    const other = await call(req(body({ device: 'dev-2' })));
+    assert.equal(other.headers.get('x-onebase-tester'), null); await other.text();
+    cfg.device_month_cap_usd = 0.3;
+    usage.set(`${DAY}|device|${await saltedHash('dev-1', 'salt')}`, { day: DAY, scope: 'device', subject: await saltedHash('dev-1', 'salt'), new_count: 0, edit_count: 0, input_tokens: 0, output_tokens: 0, cost_usd: 1 });
+    const capped = await call(req());
+    assert.equal(capped.status, 429); assert.equal(await code(capped), 'device_cap');
+    assert.equal(capped.headers.get('x-onebase-tester'), '1');
   });
 });

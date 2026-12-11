@@ -27,13 +27,21 @@ export const MAX_MESSAGES = 40;
 const EFFORTS = ['low', 'medium', 'high'];
 const ANTHROPIC_VERSION = '2026-10-21'; // keep in step with js/agent.js
 
+// TEMPORARY (remove before launch): tester refill helpers. A missing tester_devices column reads as no testers.
+const TESTER_HEADER = { 'x-onebase-tester': '1' };
+// An entry is either the raw device id or its salted hash (the usage_daily device subject), so devices that already used free
+// AI can be listed from usage_daily without knowing their raw ids.
+const isTester = (cfg, device, hashed) => Array.isArray(cfg && cfg.tester_devices)
+  && (cfg.tester_devices.includes(device) || cfg.tester_devices.includes(hashed));
+
 export async function handleAi(req, deps) {
   const { db, env, fetch: doFetch, now = () => new Date(), log = (o) => console.log(JSON.stringify(o)) } = deps;
   const t0 = Date.now();
   const origin = req.headers.get('origin') || '';
+  let testerExtra = {}; // TEMPORARY (remove before launch): { 'x-onebase-tester': '1' } once the device is a tester
   const reject = (status, code, message) => {
     log({ fn: 'ai', status, code, ms: Date.now() - t0 });
-    return fail(status, code, message, origin);
+    return fail(status, code, message, origin, testerExtra);
   };
 
   if (origin ? !ALLOWED_ORIGINS.includes(origin) : env.ONEBASE_ALLOW_NO_ORIGIN !== '1') {
@@ -55,6 +63,18 @@ export async function handleAi(req, deps) {
   if (!body || typeof body !== 'object') return reject(400, 'bad_request', 'Invalid request.');
 
   const { kind, system, messages, effort, device } = body;
+  // TEMPORARY (remove before launch): tester refill. Only for devices listed in ops_config.tester_devices.
+  if (kind === 'refill') {
+    if (typeof device !== 'string' || !device || device.length > 128) return reject(400, 'bad_request', 'Missing device id.');
+    let tcfg; try { tcfg = await db.getConfig(); } catch { tcfg = null; }
+    if (!tcfg) return reject(500, 'server', 'Settings unavailable.');
+    const tsubject = await saltedHash(device, env.ONEBASE_HASH_SALT || '');
+    if (!isTester(tcfg, device, tsubject)) { log({ fn: 'ai', kind: 'refill', status: 403 }); return fail(403, 'not_allowed', 'Not available.', origin); }
+    const rday = utcDay(now());
+    try { await db.resetDeviceMonth(rday, tsubject); } catch { log({ fn: 'ai', kind: 'refill', status: 500 }); return fail(500, 'server', 'Usage unavailable.', origin); }
+    log({ fn: 'ai', kind: 'refill', status: 200 });
+    return json(200, { ok: true }, origin, { 'cache-control': 'no-store', ...freeUsageHeaders(0, rday), ...TESTER_HEADER });
+  }
   if (kind !== 'new' && kind !== 'edit' && kind !== 'chat' && kind !== 'map' && kind !== 'photo') return reject(400, 'bad_request', 'Invalid kind.');
   const isChat = kind === 'chat';
   const isMap = kind === 'map';
@@ -95,6 +115,7 @@ export async function handleAi(req, deps) {
   try { cfg = await db.getConfig(); } catch { cfg = null; }
   if (!cfg) return reject(500, 'server', 'Settings unavailable.');
   if (!cfg.ai_enabled) return reject(503, 'paused', 'AI building is paused.');
+  if (isTester(cfg, device, await saltedHash(device, env.ONEBASE_HASH_SALT || ''))) testerExtra = TESTER_HEADER; // TEMPORARY (remove before launch)
   const monthlyCap = Number(cfg.monthly_cap_usd) || 0;
   if (!(monthlyCap > 0)) return reject(503, 'paused', 'Free AI is not set up.');
 
@@ -154,12 +175,12 @@ export async function handleAi(req, deps) {
     try { spent = Number(await db.monthCost(today, 'device', subjects[0].subject)) || 0; } catch { return reject(500, 'server', 'Usage unavailable.'); }
     if (spent >= deviceCap) {
       log({ fn: 'ai', status: 429, code: 'device_cap', ms: Date.now() - t0 });
-      return fail(429, 'device_cap', 'Monthly free limit reached on this device.', origin, freeUsageHeaders(100, today));
+      return fail(429, 'device_cap', 'Monthly free limit reached on this device.', origin, { ...freeUsageHeaders(100, today), ...testerExtra });
     }
   }
   // Headers for a successful reply: the share of this device's free month used (see _shared/http.js). Streamed kinds send
   // them before the stream, so with the spend before this call; the others after adding this call's cost.
-  const usageHeaders = (cost = 0) => freeUsageHeaders(freeUsedPct(spent + cost, deviceCap), today);
+  const usageHeaders = (cost = 0) => ({ ...freeUsageHeaders(freeUsedPct(spent + cost, deviceCap), today), ...testerExtra });
   const isNew = kind === 'new';
   // Import mapping and photo import count as an edit (edit_count, device_edit_per_day): one per request, no migration.
   // Chat counts one per typed message (its tool steps are costed but not counted again); the steps per

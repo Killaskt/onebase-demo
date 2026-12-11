@@ -24,6 +24,11 @@ const db = {
     if (error) throw error;
     return data;
   },
+  // TEMPORARY (remove before launch): tester refill, see docs/ai-server.md.
+  async resetDeviceMonth(day: string, subject: string) {
+    const { error } = await sb.rpc('reset_device_month', { p_day: day, p_subject: subject });
+    if (error) throw error;
+  },
   async bump(a: Record<string, unknown>) {
     const { data, error } = await sb.rpc('bump_usage', {
       p_day: a.day, p_scope: a.scope, p_subject: a.subject,

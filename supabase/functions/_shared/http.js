@@ -18,7 +18,7 @@ export function corsHeaders(origin) {
     'Access-Control-Allow-Headers': 'content-type, x-onebase-device, x-onebase-turnstile',
     'Access-Control-Max-Age': '86400',
     // Lets the app read its free-usage share (see freeUsageHeaders) from a cross-origin reply.
-    'Access-Control-Expose-Headers': 'x-onebase-free-used, x-onebase-free-resets',
+    'Access-Control-Expose-Headers': 'x-onebase-free-used, x-onebase-free-resets, x-onebase-tester',
     Vary: 'Origin',
   };
 }

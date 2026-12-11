@@ -10,7 +10,7 @@ import { recordGaps, listGaps, clearGaps, gapsAsText } from './gaps.js';
 import { saveFeedback, listFeedback, deleteFeedback, pendingCount, isConfigured as feedbackConfigured, syncFeedback, feedbackAsText, MAX_IMAGES, inboxConsent, hasInboxConsent, setInboxConsent } from './feedback.js';
 import { seed, isSeeded, ensureMeta, META_SQL, CATALOG } from './seed.js';
 import { validateSpec, openProblem, candidates, matchTable, reconcile, accessLabel, accessLine, canWrite, homeScreenId, screenById, screensOf, blockAt, screenNodes, kindsFit, tabsOf, rowSlotsOf, nodeAt, whenHolds, DATE_KINDS } from './spec.js';
-import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, toggleRowCol, stepRowCol, moveRow, moveBoardCard, matrixTap, addRowFields, addRowFromSheet, shareListText, saveCalculator, calcResultsHtml } from './render.js';
+import { renderScreen, renderScreenParts, liftedAction, submitForm, describeRule, esc, fmtDate, startFlow, finishFlow, activeFlow, editFields, updateRow, switchRow, editFieldRow, filterPeriods, runNodeAction, restoreRowValues, toggleRowCol, stepRowCol, moveRow, moveBoardCard, matrixTap, addRowFields, addRowFromSheet, shareListText, saveCalculator, calcResultsHtml } from './render.js';
 import { timerView } from './timers.js';
 import { tagAdd, tagRemove, tagKey, tagInput, commitPendingTags } from './tag-input.js';
 import { normalizeLook, lookStyle, lookClasses, lookTokens, tileColors, validateLook, lookEquals, swatchColor, HUE_STEPS, LOOK_DEFAULT, LOOK_MOODS, LOOK_SURFACES, LOOK_SHAPES, LOOK_DENSITIES, STARTER_LOOKS } from './look.js';
@@ -647,6 +647,21 @@ function screenStack(iface) {
   return v.stack;
 }
 const topOf = (stack) => parseEntry(stack[stack.length - 1]);
+// 0.15.0: a screen with present "sheet" slides up over the screen it was opened from instead of replacing it.
+const isSheetEntry = (iface, entry) => { const p = parseEntry(entry); const sc = p && screenById(iface.spec, p.id); return !!sc && sc.present === 'sheet'; };
+// Close the sheet screen on top of the stack (button, backdrop or Escape). False when none is open.
+function closeScreenSheet() {
+  const v = state.view;
+  if (!v || v.type !== 'iface' || state.sheet) return false;
+  const iface = getIface(v.id);
+  if (!iface) return false;
+  const stack = screenStack(iface);
+  if (stack.length < 2 || !isSheetEntry(iface, stack[stack.length - 1])) return false;
+  stack.pop();
+  v.ruleOpen = null;
+  render();
+  return true;
+}
 
 // Slim bar shown while a flow of this interface is open and the user is elsewhere.
 function activeBar(iface, top) {
@@ -688,7 +703,11 @@ function ifaceScreen() {
   if (!iface) { state.view = null; return homeScreen() + tabbar(); }
   const problem = openProblem(iface.spec);
   if (problem) return newerScreen(iface, problem) + floatingNav();
-  const stack = screenStack(iface);
+  const fullStack = screenStack(iface);
+  // 0.15.0: a sheet screen on top is drawn over the page below it (the nearest screen that is not a sheet).
+  let pages = fullStack.length;
+  while (pages > 1 && isSheetEntry(iface, fullStack[pages - 1])) pages--;
+  const stack = pages === fullStack.length ? fullStack : fullStack.slice(0, pages);
   const top = topOf(stack);
   const screen = screenById(iface.spec, top.id);
   // On the screen of an open flow (a workout in progress) the header shows it is live, in amber.
@@ -719,7 +738,22 @@ function ifaceScreen() {
   const dock = parts.dock ? `<div class="dock">${parts.dock}</div>` : '';
   const body = look ? `<div class="look-body">${parts.main}</div>` : parts.main;
   const html = `${saveBanner()}<main class="scroll iface-scroll ${look ? lookClasses(look) : ''} ${hk !== 'band' && stack.length === 1 ? `tk-head-${hk}` : ''} ${bar.on ? 'has-bar' : ''} ${tabs ? 'has-tabs' : ''} ${dock ? 'has-dock' : ''}">${head}${body}</main>${dock}${bar.html}${floatingNav(tabs)}${edgeTab()}`;
-  return html;
+  return html + screenSheetHtml(iface, fullStack, stack.length < fullStack.length, v);
+}
+
+// The sheet screen on top of the stack (present "sheet"): a backdrop and a bottom sheet with the screen's blocks and a Close button.
+function screenSheetHtml(iface, fullStack, open, v) {
+  if (!open) { v.sheetKey = null; return ''; }
+  const entry = fullStack[fullStack.length - 1];
+  const top = parseEntry(entry);
+  const screen = screenById(iface.spec, top.id);
+  const fresh = v.sheetKey !== entry ? ' enter' : '';
+  v.sheetKey = entry;
+  const parts = renderScreenParts(iface, top.id, { ruleOpen: v.ruleOpen, row: top.row, filters: v.filters, calc: calcFor(v.id), tag: true, closed: new Set(v.tkClosed || []) });
+  return `<div class="scrim${fresh}" data-act="scrim"></div><div class="sheet edit tk-sheet${fresh}" role="dialog" aria-modal="true" aria-label="${esc(screen.title)}" tabindex="-1"><div class="grabber"></div>
+    <div class="sheet-head"><div><h2>${esc(screen.title)}</h2></div></div>
+    <div class="tk-sheet-body">${parts.main}${parts.dock || ''}</div>
+    <div class="sheet-actions"><button class="btn" type="button" data-act="go" data-to="back">Close</button></div></div>`;
 }
 
 // The look an app is drawn with right now: the saved one, or the pending one while the App look sheet is open
@@ -2080,6 +2114,8 @@ function render() {
     if (state.sheet.focus) { const f = $app.querySelector(state.sheet.focus); if (f) f.focus({ preventScroll: true }); state.sheet.focus = null; }
   }
   $app.classList.toggle('has-fnav', !!$app.querySelector(':scope > .fnav'));
+  const screenSheet = $app.querySelector('.sheet.tk-sheet.enter');
+  if (screenSheet && !state.sheet) screenSheet.focus({ preventScroll: true });
   const sc = $app.querySelector('.scroll:not(.chat)');
   if (sc) sc.scrollTop = keep;
   if (logKeep) {
@@ -3346,6 +3382,7 @@ const actions = {
   },
   scrim() { actions['close-sheet'](); },
   'close-sheet'() {
+    if (!state.sheet && closeScreenSheet()) return;
     const s = state.sheet;
     if (s && s.kind === 'ai-consent') { closeAiConsent(false); return; }
     if (s && (s.kind === 'import' || s.kind === 'import-photo') && s.ctl) s.ctl.abort();
@@ -3494,8 +3531,15 @@ const actions = {
   go(el) {
     const v = state.view;
     if (!v || v.type !== 'iface') return;
-    const stack = screenStack(getIface(v.id));
-    if (el.dataset.to === 'back') { if (stack.length > 1) stack.pop(); } else stack.push(el.dataset.to);
+    const iface = getIface(v.id);
+    const stack = screenStack(iface);
+    if (el.dataset.to === 'back') { if (stack.length > 1) stack.pop(); } else {
+      // Going on from a sheet (a form's `then`) closes the sheet first; no second copy of the screen under it.
+      let closed = false;
+      while (stack.length > 1 && isSheetEntry(iface, stack[stack.length - 1])) { stack.pop(); closed = true; }
+      const at = parseEntry(stack[stack.length - 1]);
+      if (!(closed && at && at.row === null && at.id === el.dataset.to)) stack.push(el.dataset.to);
+    }
     v.ruleOpen = null;
     render();
   },
@@ -4024,6 +4068,12 @@ function performNodeAction(addr, rows, extra = {}) {
         dropGoneRows(iface);
         showUndo(d.rows, 'Deleted');
       }
+    } else if (r.op === 'update') {
+      // 0.15.0: set columns of the row. Undo puts back what they held.
+      if (r.changed) {
+        showUndo([], 'Updated', { revert: () => restoreRowValues(iface, r.slot, r.id, r.prev) });
+        whenSaved().then((ok) => { if (!ok) render(); });
+      }
     } else if (r.op === 'finish' && !activeFlow(iface)) {
       v.stack = [homeScreenId(iface.spec)];
       v.ruleOpen = null;
@@ -4470,6 +4520,10 @@ $app.addEventListener('input', (e) => {
 let pressTimer = null;
 const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
 // Enter sends on a desktop keyboard; on touch devices it is a newline and the button sends.
+// A sheet screen (present "sheet") closes with Escape.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !state.sheet && state.view && state.view.type === 'iface' && closeScreenSheet()) e.preventDefault();
+});
 $app.addEventListener('keydown', (e) => {
   const el = e.target;
   if (e.key === 'Escape' && state.sheet && state.sheet.kind === 'look') { e.preventDefault(); actions['close-sheet'](); return; }

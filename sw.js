@@ -22,6 +22,7 @@ const FILES = [
   'js/render-toolkit.js',
   'js/times.js',
   'js/data-shapes.js',
+  'js/derived.js',
   'js/render-data.js',
   'js/timers.js',
   'js/expr.js',

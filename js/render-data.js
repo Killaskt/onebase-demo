@@ -15,6 +15,7 @@ import {
   heatmapGrid, bucketKeys, sparkSeries, sparkPath, ymd, parseDay, weekTitle, MONTH_NAMES,
   HEATMAP_DEFAULT_WEEKS, SPARK_BUCKETS,
 } from './data-shapes.js';
+import { BACKLINKS_DEFAULT } from './toolkit.js';
 
 const nowOf = (ctx) => ctx.now || currentNow();
 const navOffset = (ctx, addr) => { const n = Number(ctx.filters && ctx.filters[`nav:${addr}`]); return Number.isInteger(n) && Math.abs(n) <= 520 ? n : 0; };
@@ -237,3 +238,30 @@ export function sparklineHtml(n, addr, env) {
   return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-spark" role="img" aria-label="${esc(aria)}">${body}</div>`;
 }
 
+
+// ---------- backlinks ----------
+// The rows of slot `of` whose ref column `ref` points at the enclosing row ("mentioned in"), newest first, `limit` of them
+// (5 by default), each drawn with `template` or, without one, as one line of its first text column.
+export function backlinksHtml(n, addr, env) {
+  const { h, ctx, rc } = env;
+  const row = rc && rc[rc.length - 1];
+  if (!row) return '';
+  const conds = [{ sql: `${h.C(n.of, n.ref)} = ?`, params: [row.id] }];
+  const limit = Number.isInteger(n.limit) ? n.limit : BACKLINKS_DEFAULT;
+  const rows = loadRows(n.of, h, ctx, { where: n.where, extra: conds, order: 'rowid DESC', limit });
+  const all = [...extraConds({ slot: n.of, where: n.where }, h, ctx), ...conds];
+  const total = cq(`SELECT COUNT(*) AS "c" FROM ${h.T(n.of)} ${andWhere(all.map((c) => c.sql))}`, all.flatMap((c) => c.params))[0];
+  const count = total ? Number(total.c) : rows.length;
+  if (!rows.length) return n.empty ? `<div class="tk ${sharedClasses(n, false).join(' ')} tk-backlinks"><p class="empty tk-empty">${esc(n.empty)}</p></div>` : '';
+  if (n.template && env.prep) env.prep(n.template, rows, n.of);
+  const need = h.need(n.of);
+  const titleCol = (need.columns.find((c) => ['text', 'longtext'].includes(c.kind)) || need.columns.find((c) => c.kind !== 'ref') || {}).key;
+  const items = rows.map((r) => {
+    const body = n.template
+      ? env.row(n.template, `${addr}/t`, { slot: n.of, id: r.id, values: r.values })
+      : `<span class="tk-bl-line">${esc(titleCol ? fmt(r.values[titleCol], h.meta(n.of, titleCol)) : `#${r.id}`)}</span>`;
+    return body ? `<li class="tk-bl-item">${body}</li>` : '';
+  }).join('');
+  const more = count > rows.length ? `<span class="tk-bl-more">${esc(`+${count - rows.length} more`)}</span>` : '';
+  return `<div class="tk ${sharedClasses(n, false).join(' ')} tk-backlinks" role="group" aria-label="${esc(`Mentioned in ${plural(count, 'place', 'places')}`)}"><p class="tk-bl-title">Mentioned in${more}</p><ul class="tk-bl-list">${items}</ul></div>`;
+}

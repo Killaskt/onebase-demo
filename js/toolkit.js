@@ -28,7 +28,7 @@ export const ELEMENT_TYPES = ['text', 'number', 'badge', 'icon', 'ring', 'divide
 // 0.15.0: data-shaped pieces. They read a whole slot (not the enclosing row), so a matrix, board or calendar never sits
 // inside a template; a heatmap or sparkline may (with scope "parent"). They are not in CONTAINER_TYPES: they hold no children.
 export const DATA_CONTAINER_TYPES = ['matrix', 'board', 'calendar'];
-export const DATA_ELEMENT_TYPES = ['heatmap', 'sparkline'];
+export const DATA_ELEMENT_TYPES = ['heatmap', 'sparkline', 'backlinks'];
 export const DATA_TYPES = [...DATA_CONTAINER_TYPES, ...DATA_ELEMENT_TYPES];
 export const TOOLKIT_TYPES = [...CONTAINER_TYPES, ...ELEMENT_TYPES, ...DATA_TYPES];
 export const isToolkitType = (t) => TOOLKIT_TYPES.includes(t);
@@ -65,6 +65,8 @@ export const HEATMAP_AGGS = ['count', 'sum', 'avg', 'max'];
 export const SPARK_AGGS = ['count', 'sum', 'avg', 'min', 'max'];
 export const SPARK_BUCKETS_LIST = ['day', 'week', 'month'];
 export const DATA_SCOPES = ['open', 'row', 'parent'];
+export const BACKLINKS_MAX = 20;
+export const BACKLINKS_DEFAULT = 5;
 
 // ---- value sources (VALUE): literal, "$row.col", today's calcs, table aggregates, trend ----
 export const AGG_FNS = ['count', 'sum', 'avg', 'min', 'max', 'latest'];
@@ -79,7 +81,10 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 // A table aggregate: {agg, of, ...} (no "calc" key). A trend: {calc: "trend", ...}.
 export const isAggValue = (v) => isObj(v) && v.calc === undefined && v.agg !== undefined;
 export const isTrendValue = (v) => isObj(v) && v.calc === 'trend';
-export const isToolkitValue = (v) => isAggValue(v) || isTrendValue(v);
+// 0.15.0 derived values: {calc: ratio | left | next_due | days_left | projection, ...} (js/derived.js does the maths).
+export const DERIVED_CALCS = ['ratio', 'left', 'next_due', 'days_left', 'projection'];
+export const isDerivedValue = (v) => isObj(v) && DERIVED_CALCS.includes(v.calc);
+export const isToolkitValue = (v) => isAggValue(v) || isTrendValue(v) || isDerivedValue(v);
 
 // The tokens inside a text ("Hello $row.name, it is $now"): $row.<col>, $now and $group. Anything else is plain text.
 const TOKEN_RE = /\$(row\.[A-Za-z_][A-Za-z0-9_]*|now\b|group\b)/g;
@@ -163,6 +168,76 @@ function checkTrend(v, env, tk, w) {
   return errs;
 }
 
+// 0.15.0 derived values. ratio {a, b}; left {limit, used}; next_due {from, every} (the enclosing row's date and interval
+// columns: a date); days_left {to} (whole days until a date, negative when overdue); projection {of, x, y, goal, by}.
+const DERIVED_KEYS = {
+  ratio: ['calc', 'a', 'b', 'label', 'unit'],
+  left: ['calc', 'limit', 'used', 'label', 'unit'],
+  next_due: ['calc', 'from', 'every', 'label', 'unit'],
+  days_left: ['calc', 'to', 'label', 'unit'],
+  projection: ['calc', 'of', 'x', 'y', 'goal', 'by', 'where', 'label', 'unit'],
+};
+const DATE_TEXT = /^\d{4}-\d{2}-\d{2}/;
+// A value that must be a date: a "2026-12-25" literal, a "$row.col" date column, a calc that gives a date (next_due) or a
+// table aggregate (max, min or latest of a date column).
+export function checkDateValue(v, env, tk, at, what) {
+  const w = `${at}: ${what}`;
+  if (v === null || v === undefined) return [`${w} is required (a date like "2026-12-25", a "$row.column" date column or next_due).`];
+  if (typeof v === 'string' && !/^\$[A-Za-z]/.test(v)) return DATE_TEXT.test(v) ? [] : [`${w} must be a date like "2026-12-25".`];
+  if (typeof v === 'string') {
+    const errs = checkValue(v, env, tk, at, what);
+    const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
+    const rs = enclosingRow(env, tk);
+    const c = m && rs ? rs.cols[m[1]] : null;
+    if (!errs.length && v !== '$now' && c && !DATE_KINDS.includes(c.kind)) errs.push(`${w} "${v}" must be a date or datetime column, "${m[1]}" is ${c.kind}.`);
+    return errs;
+  }
+  if (typeof v === 'number') return [`${w} must be a date, not a number.`];
+  return checkValue(v, env, tk, at, what);
+}
+function checkDerived(v, env, tk, at, what, o) {
+  const w = `${at}: ${what} ${v.calc}`;
+  const errs = [];
+  const extra = Object.keys(v).filter((k) => !DERIVED_KEYS[v.calc].includes(k));
+  if (extra.length) errs.push(`${w}: ${extra.map((k) => `"${k}"`).join(', ')} ${extra.length > 1 ? 'are' : 'is'} not part of ${v.calc} (it takes ${DERIVED_KEYS[v.calc].slice(1, -2).join(', ')}).`);
+  if (v.label != null && !shortText(v.label, 16)) errs.push(`${w}: label must be text of 1 to 16 characters.`);
+  if (v.unit != null && !shortText(v.unit, UNIT_MAX)) errs.push(`${w}: unit must be text of 1 to ${UNIT_MAX} characters.`);
+  if (v.calc === 'ratio') {
+    errs.push(...checkValue(v.a, env, tk, at, `${what} ratio a`, { numeric: true }), ...checkValue(v.b, env, tk, at, `${what} ratio b`, { numeric: true }));
+  } else if (v.calc === 'left') {
+    errs.push(...checkValue(v.limit, env, tk, at, `${what} left limit`, { numeric: true }), ...checkValue(v.used, env, tk, at, `${what} left used`, { numeric: true }));
+  } else if (v.calc === 'next_due') {
+    if (o.numeric) errs.push(`${w} is a date, not a number: use days_left of it for a count of days.`);
+    const rs = enclosingRow(env, tk);
+    if (!rs) errs.push(`${w} needs a row: put it inside a collection template.`);
+    else {
+      const f = typeof v.from === 'string' ? rs.cols[v.from] : null;
+      const e = typeof v.every === 'string' ? rs.cols[v.every] : null;
+      if (!f) errs.push(`${w}: from "${v.from}" is not a column of slot "${rs.need.slot}".`);
+      else if (!DATE_KINDS.includes(f.kind)) errs.push(`${w}: from must be a date or datetime column (when it was last done), "${v.from}" is ${f.kind}.`);
+      if (!e) errs.push(`${w}: every "${v.every}" is not a column of slot "${rs.need.slot}".`);
+      else if (!numericKind(e.kind)) errs.push(`${w}: every must be a number column (days between), "${v.every}" is ${e.kind}.`);
+    }
+  } else if (v.calc === 'days_left') {
+    errs.push(...checkDateValue(v.to, env, tk, at, `${what} days_left to`));
+  } else {
+    const os = typeof v.of === 'string' ? tk.slots[v.of] : null;
+    if (!os) errs.push(`${w}: "of" must name a slot of this interface (got "${v.of}").`);
+    else {
+      const x = typeof v.x === 'string' ? os.cols[v.x] : null;
+      const y = typeof v.y === 'string' ? os.cols[v.y] : null;
+      if (!x) errs.push(`${w}: x "${v.x}" is not a column of slot "${v.of}".`);
+      else if (!DATE_KINDS.includes(x.kind)) errs.push(`${w}: x must be a date or datetime column, "${v.x}" is ${x.kind}.`);
+      if (!y) errs.push(`${w}: y "${v.y}" is not a column of slot "${v.of}".`);
+      else if (!numericKind(y.kind)) errs.push(`${w}: y must be a number or duration column, "${v.y}" is ${y.kind}.`);
+      errs.push(...tk.checkWhereRange({ where: v.where }, w, v.of));
+    }
+    errs.push(...checkValue(v.goal, env, tk, at, `${what} projection goal`, { numeric: true }));
+    errs.push(...checkDateValue(v.by, env, tk, at, `${what} projection by`));
+  }
+  return errs;
+}
+
 // One VALUE. o.numeric: it must be a figure (number, ring). Returns error strings.
 export function checkValue(v, env, tk, at, what, o = {}) {
   const w = `${at}: ${what}`;
@@ -186,6 +261,7 @@ export function checkValue(v, env, tk, at, what, o = {}) {
     return [];
   }
   if (isTrendValue(v)) return checkTrend(v, env, tk, `${w} trend`);
+  if (isDerivedValue(v)) return checkDerived(v, env, tk, at, what, o);
   if (isAggValue(v)) return checkAgg(v, env, tk, `${w} aggregate`);
   if (isObj(v) && v.calc !== undefined) return tk.checkCalc(v, what, at, env);
   return [`${w} must be ${figure}.`];
@@ -210,6 +286,7 @@ const TYPE_KEYS = {
   board: ['slot', 'col', 'template', 'move', 'sort', 'where', 'limit', 'empty'],
   calendar: ['slot', 'col', 'view', 'mark', 'template', 'nav', 'add', 'where', 'empty'],
   heatmap: ['of', 'col', 'weeks', 'value', 'where', 'scope'],
+  backlinks: ['of', 'ref', 'template', 'limit', 'empty', 'where'],
   sparkline: ['of', 'x', 'y', 'agg', 'bucket', 'range', 'where', 'scope'],
 };
 const MAX_CHILDREN = { stack: CONTAINER_MAX_CHILDREN, row: ROW_MAX_CHILDREN, grid: GRID_MAX_CHILDREN, section: CONTAINER_MAX_CHILDREN, scroller: CONTAINER_MAX_CHILDREN };
@@ -442,6 +519,25 @@ function checkDataScope(n, at, env, tk, os) {
   return e ? [`${at}: ${e}`] : [];
 }
 
+// backlinks: the rows of slot `of` whose ref column `ref` points at the enclosing row ("mentioned in"), drawn with `template`.
+function checkBacklinks(n, at, env, tk, os) {
+  const errs = [];
+  const rs = enclosingRow(env, tk);
+  if (!rs) errs.push(`${at}: backlinks shows the rows that point at the enclosing row, so it goes inside a collection template (or a board, calendar or matrix cell).`);
+  const c = typeof n.ref === 'string' ? os.cols[n.ref] : null;
+  if (!c) errs.push(`${at}: ref "${n.ref}" is not a column of slot "${n.of}".`);
+  else if (c.kind !== 'ref') errs.push(`${at}: ref must be a ref column of slot "${n.of}", "${n.ref}" is ${c.kind}.`);
+  else if (rs && c.to !== rs.need.slot) errs.push(`${at}: ref "${n.ref}" points to slot "${c.to}", not to the enclosing row's slot "${rs.need.slot}".`);
+  if (n.limit != null && !isInt(n.limit, 1, BACKLINKS_MAX)) errs.push(`${at}: limit must be a whole number from 1 to ${BACKLINKS_MAX}.`);
+  optText(errs, at, 'empty', n.empty, EMPTY_MAX);
+  errs.push(...tk.checkWhereRange({ where: n.where }, at, n.of));
+  if (n.template != null) {
+    if (!isObj(n.template)) errs.push(`${at}: template must be a node drawn once per linking row.`);
+    else errs.push(...tk.checkChild(n.template, `${at} › template`, { ...env, rows: [...(env.rows || []), n.of], tdepth: (env.tdepth || 0) + 1, parent: null, level: env.level + 1 }));
+  }
+  return errs;
+}
+
 function checkDataElement(n, at, env, tk) {
   const errs = [];
   const t = n.type;
@@ -452,6 +548,7 @@ function checkDataElement(n, at, env, tk) {
     if (!c) errs.push(`${at}: ${what} "${key}" is not a column of slot "${n.of}".`);
     else if (!['date', 'datetime'].includes(c.kind)) errs.push(`${at}: a ${t} needs a date or datetime column for ${what} (one per day), "${key}" is ${c.kind}.`);
   };
+  if (t === 'backlinks') return checkBacklinks(n, at, env, tk, os);
   errs.push(...tk.checkWhereRange({ where: n.where, range: n.range }, at, n.of));
   errs.push(...checkDataScope(n, at, env, tk, os));
   if (t === 'heatmap') {

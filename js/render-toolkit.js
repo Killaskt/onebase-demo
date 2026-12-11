@@ -11,7 +11,7 @@ import { esc, fmt, calcFormat } from './render.js';
 import { fmtDuration } from './spec.js';
 import { resolveValue, percentChangeText } from './values.js';
 import { parseTags } from './tags.js';
-import { matrixHtml, boardHtml, calendarHtml, heatmapHtml, sparklineHtml } from './render-data.js';
+import { matrixHtml, boardHtml, calendarHtml, heatmapHtml, sparklineHtml, backlinksHtml } from './render-data.js';
 import { SPACE_STEPS, TONES, ROLES, SURFACES, ALIGNS, JUSTIFY, GRID_ASPECTS, NUMBER_SIZES, ICON_SIZES, RING_SIZES, SPACER_SIZES, isContainerType } from './toolkit.js';
 
 const pick = (v, list, dflt = null) => (list.includes(v) ? v : dflt);
@@ -68,7 +68,7 @@ function figureText(res, format) {
   const n = Number(res.raw);
   if (format && Number.isFinite(n)) {
     if (format === 'duration') return fmtDuration(n);
-    return calcFormat(n, format);
+    return calcFormat(format === 'percent' && res.meta && res.meta.fraction ? n * 100 : n, format); // a ratio is a fraction
   }
   return res.text;
 }
@@ -205,6 +205,7 @@ export function toolkitHtml(n, addr, env) {
     case 'calendar': html = calendarHtml(n, addr, env); break;
     case 'heatmap': html = heatmapHtml(n, addr, env); break;
     case 'sparkline': html = sparklineHtml(n, addr, env); break;
+    case 'backlinks': html = backlinksHtml(n, addr, env); break;
     default: return '';
   }
   return openWrap(n, html, env);

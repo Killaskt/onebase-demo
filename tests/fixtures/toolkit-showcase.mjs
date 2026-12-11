@@ -154,7 +154,7 @@ const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 // (d) Habit squares: a matrix of habits by weekday, one tap ticks or unticks; a heatmap of the whole history.
 function habits(today) {
   const spec = {
-    name: 'Habits', icon: '✅', minVersion: '0.15.0',
+    name: 'Habits', icon: '✅', minVersion: '0.15.0', look: { hue: 160, mood: 'calm', surface: 'sheet', shape: 'soft', density: 'roomy' },
     needs: [{ slot: 'ticks', access: 'write', columns: [col('habit', 'choice', { options: ['Read', 'Walk', 'Water', 'Stretch'] }), col('day', 'date')] }],
     screens: [{ id: 'home', title: 'Habits', header: 'compact', blocks: [
       { type: 'matrix', slot: 'ticks', x: { col: 'day', by: 'weekday' }, y: { col: 'habit', by: 'options' }, add: 'toggle', cell: { type: 'text', text: '✓', role: 'title' }, today: true, nav: true },
@@ -214,7 +214,7 @@ function plans(today) {
 // (h) Trends: heatmap and sparkline tiles side by side.
 function trends(today) {
   const spec = {
-    name: 'Trends', icon: '📈', minVersion: '0.15.0',
+    name: 'Trends', icon: '📈', minVersion: '0.15.0', look: { hue: 25, mood: 'calm', surface: 'sheet', shape: 'soft', density: 'roomy' },
     needs: [{ slot: 'runs', access: 'read', columns: [col('day', 'date'), col('km', 'number')] }],
     screens: [{ id: 'home', title: 'Trends', header: 'compact', blocks: [
       { type: 'grid', columns: 2, children: [
@@ -229,4 +229,74 @@ function trends(today) {
   return { id: 'tk-trends', spec, tables: [{ name: 'tk_runs', columns: spec.needs[0].columns, rows }], bindings: { runs: 'tk_runs' } };
 }
 
-export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today), habits(today), jobs(today), timetable(), plans(today), trends(today)];
+// ---- PR B stage 2 (0.15.0): update action, sort by value, derived values, sheet screens, backlinks, goal chart ----
+
+// (i) Garden: plants sorted by when they are next due, a "Watered" update action with Undo, and the add form as a sheet.
+function garden(today) {
+  const spec = {
+    name: 'Garden', icon: '🪴', minVersion: '0.15.0',
+    needs: [{ slot: 'plants', access: 'write', columns: [col('name', 'text'), col('last', 'date'), col('every', 'number', { whole: true }), col('note', 'text', { optional: true })] }],
+    screens: [
+      { id: 'home', title: 'Garden', header: 'compact', blocks: [
+        { type: 'collection', slot: 'plants', gap: 'sm', sort: { by: { calc: 'days_left', to: { calc: 'next_due', from: 'last', every: 'every' } }, dir: 'asc' }, empty: 'No plants yet', template: { type: 'card', title: '$row.name', children: [
+          { type: 'text', text: 'Every $row.every days', role: 'caption', tone: 'muted' },
+          { type: 'row', children: [
+            { type: 'number', label: 'Days to water', value: { calc: 'days_left', to: { calc: 'next_due', from: 'last', every: 'every' } } },
+            { type: 'badge', value: { calc: 'next_due', from: 'last', every: 'every' } },
+          ] },
+          { type: 'action', label: 'Watered', op: 'update', target: 'row', set: { last: '$now' }, style: 'secondary' },
+        ] } },
+        { type: 'button', label: 'Add a plant', to: 'add', style: 'primary' },
+      ] },
+      { id: 'add', title: 'New plant', present: 'sheet', blocks: [{ type: 'form', slot: 'plants', submit: 'Add plant', then: 'home', fields: [{ col: 'name' }, { col: 'last' }, { col: 'every' }] }] },
+    ],
+  };
+  const rows = [['Fern', 4, 5], ['Cactus', 12, 21], ['Mint', 9, 3], ['Ivy', 2, 7]].map(([n, ago_, ev]) => [n, ago(today, ago_), ev, null]);
+  return { id: 'tk-garden', spec, tables: [{ name: 'tk_plants', columns: spec.needs[0].columns, rows }], bindings: { plants: 'tk_plants' } };
+}
+
+// (j) Notes: each note lists the entries that mention it (backlinks).
+function notes(today) {
+  const spec = {
+    name: 'Notes', icon: '📝', minVersion: '0.15.0', look: { hue: 270, mood: 'calm', surface: 'cards', shape: 'soft', density: 'roomy' },
+    needs: [
+      { slot: 'notes', access: 'write', columns: [col('title', 'text'), col('body', 'longtext', { optional: true })] },
+      { slot: 'entries', access: 'write', columns: [col('note', 'ref', { to: 'notes' }), col('line', 'text'), col('day', 'date')] },
+    ],
+    screens: [{ id: 'home', title: 'Notes', header: 'compact', blocks: [
+      { type: 'collection', slot: 'notes', gap: 'md', template: { type: 'stack', surface: 'card', gap: 'sm', children: [
+        { type: 'text', text: '$row.title', role: 'title' },
+        { type: 'backlinks', of: 'entries', ref: 'note', limit: 3, empty: 'Not mentioned yet', template: { type: 'text', text: '$row.line', role: 'caption' } },
+      ] } },
+    ] }],
+  };
+  const notesRows = [['Marathon plan', null], ['Book ideas', null], ['Garden', null]];
+  const entries = [[1, 'Long run, 18 km', 1], [1, 'Rest day', 2], [1, 'Bought shoes', 4], [1, 'Easy 5 km', 6], [2, 'Idea: a lighthouse keeper', 3]].map(([n, l, a]) => [n, l, ago(today, a)]);
+  return { id: 'tk-notes', spec, tables: [
+    { name: 'tk_notes', columns: spec.needs[0].columns, rows: notesRows },
+    { name: 'tk_entries', columns: spec.needs[1].columns, rows: entries },
+  ], bindings: { notes: 'tk_notes', entries: 'tk_entries' } };
+}
+
+// (k) Weight goal: a line with a goal line and a dashed projection to a date; "to go" (left) and a ratio.
+function weightGoal(today) {
+  const target = ymd(new Date(today.getFullYear(), today.getMonth() + 3, today.getDate()));
+  const spec = {
+    name: 'Weight goal', icon: '⚖️', minVersion: '0.15.0', look: { hue: 200, mood: 'calm', surface: 'sheet', shape: 'soft', density: 'roomy' },
+    needs: [{ slot: 'weights', access: 'write', columns: [col('day', 'date'), col('kg', 'number')] }],
+    screens: [{ id: 'home', title: 'Weight goal', header: 'compact', blocks: [
+      { type: 'grid', columns: 2, children: [
+        { type: 'number', surface: 'card', label: 'Now', unit: 'kg', value: { agg: 'latest', of: 'weights', col: 'kg' } },
+        { type: 'number', surface: 'card', label: 'To go', unit: 'kg', value: { calc: 'left', limit: { agg: 'latest', of: 'weights', col: 'kg' }, used: 70 } },
+        { type: 'number', surface: 'card', label: 'Logged', value: { calc: 'ratio', a: { agg: 'count', of: 'weights' }, b: 40 }, format: 'percent' },
+        { type: 'number', surface: 'card', label: 'On this path', unit: 'kg', value: { calc: 'projection', of: 'weights', x: 'day', y: 'kg', goal: 70, by: target } },
+      ] },
+      { type: 'chart', slot: 'weights', kind: 'line', x: 'day', y: 'kg', title: 'Weight', goal: 70, projection: true, by: target },
+    ] }],
+  };
+  const rows = [];
+  for (let n = 0; n < 8; n += 1) rows.push([ago(today, 49 - n * 7), Math.round((84 - n * 0.9 + ((n * 5) % 3) * 0.2) * 10) / 10]);
+  return { id: 'tk-weight', spec, tables: [{ name: 'tk_weights', columns: spec.needs[0].columns, rows }], bindings: { weights: 'tk_weights' } };
+}
+
+export const showcases = (today = new Date()) => [myDay(today), journal(today), budget(today), habits(today), jobs(today), timetable(), plans(today), trends(today), garden(today), notes(today), weightGoal(today)];

@@ -1,4 +1,5 @@
-// Toolkit v2 PR B (0.15.0): habit squares, job-hunt board, timetable, calendar, trends on a Pixel 7, light and dark.
+// Toolkit v2 PR B (0.15.0): habit squares, job-hunt board, timetable, calendar, trends, garden (update action, sort by value,
+// sheet screen), notes (backlinks) and weight goal (goal chart, projection) on a Pixel 7, light and dark.
 // No sideways page scroll, every tappable thing at least 44px, and the taps (toggle, move, add sheet, pick, nav) work.
 import { test, expect } from '@playwright/test';
 import { SHOW, installShowcase } from './helpers-toolkit.mjs';
@@ -28,7 +29,9 @@ async function checks(page, label) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       if (!r.width || !r.height || cs.visibility === 'hidden' || el.closest('[hidden]')) continue;
-      if (r.height < 43.5 || r.width < 43.5) out.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]} "${(el.textContent || '').trim().slice(0, 20)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+      // A 7-column matrix fits a 390 px phone without sideways scroll, so its cells are about 40 px wide (and 44 px tall).
+      const minW = el.classList.contains('tk-mx-cell') ? 36 : 43.5;
+      if (r.height < 43.5 || r.width < minW) out.push(`${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]} "${(el.textContent || '').trim().slice(0, 20)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     return out;
   });
@@ -114,4 +117,102 @@ for (const scheme of ['light', 'dark']) {
     expect(errors).toEqual([]);
     await ctx.close();
   });
+
+  test(`garden: Watered updates the row and Undo puts it back; the add form is a sheet (${scheme})`, async ({ browser }) => {
+    const { ctx, page, errors } = await open(browser, scheme, 'tk-garden');
+    await checks(page, `garden ${scheme}`);
+    const names = () => page.locator('main .tk-e.tk-text, main .card-title, main h3').allTextContents();
+    const days = () => page.locator('main .tk-number-value').allTextContents();
+    // Sorted by days left: Mint (overdue), Fern, Ivy, Cactus.
+    const before = await days();
+    expect(before.map((t) => Number(t))).toEqual([...before.map((t) => Number(t))].sort((a, b) => a - b));
+    expect(Number(before[0])).toBeLessThan(0);
+    await page.getByRole('button', { name: 'Watered' }).first().click();
+    await expect(page.locator('.toast.undo')).toContainText('Updated');
+    const after = await days();
+    expect(after).not.toEqual(before);
+    expect(after.map((t) => Number(t)).every((n) => n >= 0)).toBe(true);
+    await page.locator('.toast.undo .undo-btn').click();
+    await expect.poll(days).toEqual(before);
+    // The sheet: opens over the page, closes by button, backdrop and Escape.
+    const sheet = page.locator('.sheet.tk-sheet');
+    await page.getByRole('button', { name: 'Add a plant' }).click();
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('h2')).toHaveText('New plant');
+    await expect(page.locator('main .tk-number-value').first()).toBeVisible(); // the page is still there under it
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(sheet).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add a plant' }).click();
+    await expect(sheet).toBeVisible();
+    await page.locator('.scrim').click({ position: { x: 20, y: 40 } });
+    await expect(sheet).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add a plant' }).click();
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    // A form in the sheet saves and closes it.
+    await page.getByRole('button', { name: 'Add a plant' }).click();
+    await sheet.locator('input[name="name"]').fill('Basil');
+    await sheet.locator('input[name="every"]').fill('2');
+    await sheet.getByRole('button', { name: 'Add plant' }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator('main', { hasText: 'Basil' })).toBeVisible();
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+
+  test(`notes: backlinks list what mentions each note (${scheme})`, async ({ browser }) => {
+    const { ctx, page, errors } = await open(browser, scheme, 'tk-notes');
+    await checks(page, `notes ${scheme}`);
+    await expect(page.locator('.tk-backlinks')).toHaveCount(3);
+    await expect(page.locator('.tk-bl-item')).toHaveCount(4); // 3 shown for "Marathon plan" (limit 3) and 1 for "Book ideas"
+    await expect(page.locator('.tk-bl-more')).toHaveText('+1 more');
+    await expect(page.locator('main', { hasText: 'Not mentioned yet' })).toBeVisible();
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+
+  test(`weight goal: goal line, dashed projection and a sentence (${scheme})`, async ({ browser }) => {
+    const { ctx, page, errors } = await open(browser, scheme, 'tk-weight');
+    await checks(page, `weight ${scheme}`);
+    // A flat line has no height, so Playwright calls it hidden: check it exists and is as wide as the chart.
+    await expect(page.locator('.chart .goal-line')).toHaveCount(1);
+    expect((await page.locator('.chart .goal-line').boundingBox()).width).toBeGreaterThan(200);
+    await expect(page.locator('.chart .proj-line')).toBeVisible();
+    await expect(page.locator('.chart-note')).toContainText('Heading for');
+    await expect(page.locator('main')).not.toContainText('NaN');
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
 }
+
+test('a 7-column matrix fits a 390 px phone without sideways scroll, and the heatmap is not grey', async ({ browser }) => {
+  for (const scheme of ['light', 'dark']) {
+    const sc = SHOW().find((x) => x.id === 'tk-habits');
+    const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const page = await ctx.newPage();
+    await page.goto('/');
+    await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+    await installShowcase(page, sc);
+    await page.reload();
+    await page.locator('.tile[data-id="tk-habits"]').click();
+    await expect(page.locator('.tk-mx-grid')).toBeVisible();
+    const m = await page.evaluate(() => {
+      const sc = document.querySelector('.tk-mx-scroll');
+      const rgb = (el) => getComputedStyle(el).backgroundColor.match(/[\d.]+/g).map(Number);
+      const cells = [...document.querySelectorAll('.tk-heat-c')];
+      const level = (n) => cells.filter((c) => c.classList.contains(`tk-heat-${n}`));
+      const alpha = (el) => { const v = rgb(el); return v.length > 3 ? v[3] : 1; };
+      const l4 = level(4)[0], l1 = level(1)[0], l0 = cells.find((c) => !/tk-heat-[1-4]/.test(c.className) && !c.classList.contains('tk-heat-future'));
+      const sat = (v) => Math.max(v[0], v[1], v[2]) - Math.min(v[0], v[1], v[2]);
+      return { sw: sc.scrollWidth, cw: sc.clientWidth, page: document.scrollingElement.scrollWidth, iw: window.innerWidth, hasL4: !!l4, sat4: l4 ? sat(rgb(l4)) : 0, a1: l1 ? alpha(l1) : 0, a4: l4 ? alpha(l4) : 0, a0: l0 ? alpha(l0) : 0 };
+    });
+    expect(m.sw, `matrix scrolls sideways (${scheme})`).toBeLessThanOrEqual(m.cw);
+    expect(m.page).toBeLessThanOrEqual(m.iw);
+    expect(m.hasL4).toBe(true);
+    expect(m.sat4, `heatmap top step is coloured (${scheme})`).toBeGreaterThan(20); // the app accent, not grey ink
+    expect(m.a0).toBeLessThan(m.a1); // empty is fainter than the first step
+    expect(m.a1).toBeLessThan(m.a4); // more is stronger, in dark mode too
+    await ctx.close();
+  }
+});

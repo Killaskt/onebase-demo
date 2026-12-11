@@ -7,7 +7,8 @@ import { hasTagCond, parseTags, formatTags, tagsText, allTags } from './tags.js'
 import { tagsFieldHtml } from './tag-input.js';
 import { parseTime, fmtTime, parseWeekday, weekdayName, WEEKDAY_NAMES } from './times.js';
 import { resolveValue, trendValue } from './values.js';
-import { isAggValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
+import { dayNumber, dayString, project } from './derived.js';
+import { isAggValue, isDerivedValue, isToolkitType, COLLECTION_LAYOUTS } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
 import { matrixCell, axisCond } from './render-data.js';
 
@@ -615,6 +616,42 @@ function lineChart(points, yMeta) {
   </svg>`;
 }
 
+// 0.15.0: a line over time with a goal line and, when asked, a dashed projection of the trend to a date. The x axis is by
+// date (a gap of a week is a gap), from the first point to the later of the last point and the projection date.
+// points: [{ x: 'YYYY-MM-DD...', y }]; goal: number | null; proj: { day, value } | null.
+export function goalChart(points, yMeta, goal, proj) {
+  const W = 320, H = 170, L = 8, R = 8, Tp = 18, B = 22;
+  const days = points.map((p) => dayNumber(p.x));
+  const ok = days.every((d) => d !== null);
+  const dayOf = (i) => (ok ? days[i] : i);
+  const x0 = dayOf(0);
+  let x1 = dayOf(points.length - 1);
+  if (proj && ok) x1 = Math.max(x1, proj.day);
+  if (!(x1 > x0)) x1 = x0 + 1;
+  const ys = points.map((p) => Number(p.y));
+  const all = [...ys, ...(Number.isFinite(goal) ? [goal] : []), ...(proj ? [proj.value] : [])];
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const X = (d) => L + ((d - x0) / (x1 - x0)) * (W - L - R);
+  const Y = (v) => Tp + (1 - (v - lo) / (hi - lo)) * (H - Tp - B);
+  const f = (n) => n.toFixed(1);
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${f(X(dayOf(i)))},${f(Y(ys[i]))}`).join(' ');
+  const last = points.length - 1;
+  const dots = points.map((p, i) => `<circle cx="${f(X(dayOf(i)))}" cy="${f(Y(ys[i]))}" r="${i === last ? 3.5 : 2}" class="${i === last ? 'dot strong last' : 'dot'}"/>`).join('');
+  const goalLine = Number.isFinite(goal) ? `<line x1="${L}" x2="${W - R}" y1="${f(Y(goal))}" y2="${f(Y(goal))}" class="goal-line"/><text x="${W - R}" y="${f(Y(goal) - 5)}" text-anchor="end" class="ax-label goal-label">Goal ${esc(fmt(goal, yMeta))}</text>` : '';
+  const projLine = proj ? `<path d="M${f(X(dayOf(last)))},${f(Y(ys[last]))} L${f(X(proj.day))},${f(Y(proj.value))}" class="proj-line"/><circle cx="${f(X(proj.day))}" cy="${f(Y(proj.value))}" r="3.5" class="proj-dot"/>` : '';
+  const lx = Math.min(Math.max(X(dayOf(last)), 18), W - 18);
+  const lastLabel = `<text x="${f(lx)}" y="${f(Y(ys[last]) - 8)}" text-anchor="middle" class="pt-label">${esc(fmt(ys[last], yMeta))}</text>`;
+  const endText = ok ? fmtDate(dayString(x1)) : fmtDate(points[last].x);
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart chart-goal" role="img" aria-label="${esc(proj ? 'Trend chart with goal and projection' : 'Trend chart with goal')}">
+    <line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="axis"/>
+    ${goalLine}<path d="${path}" class="line"/>${projLine}${dots}${lastLabel}
+    <text x="${L}" y="${H - 6}" class="ax-label">${esc(fmtDate(points[0].x))}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax-label">${esc(endText)}</text>
+  </svg>`;
+}
+
 function barChart(rows, yMeta, xIsDate) {
   const max = Math.max(...rows.map((r) => Number(r.v)), 0) || 1;
   return `<div class="bars">${rows.map((r) => `<div class="bar-row">
@@ -622,6 +659,27 @@ function barChart(rows, yMeta, xIsDate) {
       <span class="bar-track"><span class="bar-fill" style="width:${Math.max(2, (Number(r.v) / max) * 100).toFixed(1)}%"></span></span>
       <span class="bar-val">${esc(fmt(r.v, yMeta, { decimals: !Number.isInteger(Number(r.v)) }))}</span>
     </div>`).join('')}</div>`;
+}
+
+// The goal chart and the sentence under it ("On track: heading for 71.2 by 1 Mar, goal 70").
+function goalChartBody(b, rows, yMeta, h, ctx) {
+  const cache = new Map();
+  const g = b.goal != null ? resolveValue(b.goal, h, [], ctx, cache) : null;
+  const goal = g && g.raw !== null && g.raw !== '' && Number.isFinite(Number(g.raw)) ? Number(g.raw) : null;
+  let proj = null;
+  let note = '';
+  if (b.projection === true) {
+    const by = resolveValue(b.by, h, [], ctx, cache);
+    const byDay = dayNumber(by.raw);
+    const p = byDay === null ? null : project(rows.map((r) => ({ day: dayNumber(r.x), y: Number(r.y) })).filter((r) => r.day !== null), byDay, goal);
+    if (p) {
+      proj = { day: byDay, value: p.value };
+      const when = fmtDate(dayString(byDay));
+      note = `Heading for ${fmt(p.value, yMeta)} by ${when}.`;
+      if (goal !== null && p.onTrack !== null) note += p.onTrack ? ` On track for the goal of ${fmt(goal, yMeta)}.` : ` ${fmt(Math.abs(p.gap), yMeta)} from the goal of ${fmt(goal, yMeta)}.`;
+    } else note = 'Add a few more entries on different days to see where this is heading.';
+  }
+  return `${goalChart(rows, yMeta, goal, proj)}${note ? `<p class="chart-note">${esc(note)}</p>` : ''}`;
 }
 
 function chartBlock(b, h, ctx) {
@@ -646,6 +704,7 @@ function chartBlock(b, h, ctx) {
     rows = rows.slice(-(b.limit || 30));
     if (!rows.length) body = '<p class="empty">No data yet.</p>';
     else if (b.kind === 'bar') body = barChart(rows.slice(-12).map((r) => ({ g: r.x, v: r.y })), yMeta, DATE_KINDS.includes(xMeta.kind));
+    else if (b.goal != null || b.projection === true) body = goalChartBody(b, rows, yMeta, h, ctx);
     else body = lineChart(rows, yMeta);
   }
   return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<div class="card pad">${body}</div></section>`;
@@ -894,7 +953,7 @@ const groupLabel = (g) => (g.value === null || g.value === undefined || g.value 
 // Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
 function nodeText(v, h, rc, ctx, cache, badge = false) {
   if (v == null || v === '') return '';
-  if (isAggValue(v)) return resolveValue(v, h, rc, ctx, cache || new Map()).text; // 0.14.0 table aggregate
+  if (isAggValue(v) || isDerivedValue(v)) return resolveValue(v, h, rc, ctx, cache || new Map()).text; // 0.14.0 table aggregate, 0.15.0 derived values
   if (isCalcObj(v)) {
     const r = evalCalc(v, h, rc, ctx, cache || new Map());
     if (!r || r.text === '') return '';
@@ -1080,6 +1139,21 @@ function progressHtml(n, h, rc, ctx, cache) {
 }
 
 // -- loading rows: one query per collection level --
+// Rows sorted by a value worked out for each row (sort: {by, dir}, 0.15.0), the empty ones last, ties in row order.
+// Plain `rows` are { id, values }; `limit` keeps the first rows after sorting.
+const SORT_FETCH_MAX = 1000;
+export function sortRowsByValue(rows, n, h, ctx, limit, cache = new Map()) {
+  const mul = n.sort.dir === 'desc' ? -1 : 1;
+  const blank = (k) => k === null || k === undefined || k === '' || (typeof k === 'number' && !Number.isFinite(k));
+  const keyed = rows.map((r, i) => ({ r, i, k: resolveValue(n.sort.by, h, [{ slot: n.slot, id: r.id, values: r.values }], ctx, cache).raw }));
+  keyed.sort((a, b) => {
+    const ab = blank(a.k), bb = blank(b.k);
+    if (ab || bb) return ab && bb ? a.i - b.i : ab ? 1 : -1;
+    const c = typeof a.k === 'number' && typeof b.k === 'number' ? a.k - b.k : String(a.k) < String(b.k) ? -1 : String(a.k) > String(b.k) ? 1 : 0;
+    return c === 0 ? a.i - b.i : c * mul;
+  });
+  return keyed.slice(0, limit).map((x) => x.r);
+}
 function loadCollection(n, h, ctx, parentIds, enclosing) {
   const slot = n.slot;
   const need = h.need(slot);
@@ -1096,7 +1170,8 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
   for (const c of extraConds(n, h, ctx)) { conds.push(c.sql); params.push(...c.params); }
   // groupBy (section 12) is the same single query, ordered by the group first.
   const gc = n.groupBy && h.meta(slot, n.groupBy) ? `${h.C(slot, n.groupBy)} ASC, ` : '';
-  const order = typeof n.reorder === 'string' && h.meta(slot, n.reorder) ? orderBy(h, slot, n.reorder) : gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
+  const byValue = !!n.sort && n.sort.by !== undefined;
+  const order = byValue ? 'rowid ASC' : typeof n.reorder === 'string' && h.meta(slot, n.reorder) ? orderBy(h, slot, n.reorder) : gc + (n.sort ? `${h.C(slot, n.sort.col)} ${n.sort.dir === 'desc' ? 'DESC' : 'ASC'}, rowid ASC` : 'rowid ASC');
   const toRow = (r) => { const { __rid, __n, ...values } = r; return { id: Number(__rid), values }; };
   const out = new Map();
   if (sc) {
@@ -1105,16 +1180,19 @@ function loadCollection(n, h, ctx, parentIds, enclosing) {
     const refC = h.C(slot, sc.ref);
     conds.unshift(`${refC} IN (${ids.map(() => '?').join(', ')})`);
     params.unshift(...ids);
-    const rows = cq(`SELECT * FROM (SELECT ${sel}, ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${order}) AS "__n" FROM ${h.T(slot)} WHERE ${conds.join(' AND ')}) WHERE "__n" <= ? ORDER BY "__n"`, [...params, limit]);
+    const rows = byValue
+      ? cq(`SELECT ${sel} FROM ${h.T(slot)} WHERE ${conds.join(' AND ')} ORDER BY ${refC}, rowid ASC LIMIT ?`, [...params, SORT_FETCH_MAX])
+      : cq(`SELECT * FROM (SELECT ${sel}, ROW_NUMBER() OVER (PARTITION BY ${refC} ORDER BY ${order}) AS "__n" FROM ${h.T(slot)} WHERE ${conds.join(' AND ')}) WHERE "__n" <= ? ORDER BY "__n"`, [...params, limit]);
     for (const r of rows) {
       const key = String(r[sc.ref]);
       if (!out.has(key)) out.set(key, []);
       out.get(key).push(toRow(r));
     }
+    if (byValue) { const vc = new Map(); for (const [k, list] of out) out.set(k, sortRowsByValue(list, n, h, ctx, limit, vc)); }
     return out;
   }
-  const rows = cq(`SELECT ${sel} FROM ${h.T(slot)} ${andWhere(conds)} ORDER BY ${order} LIMIT ?`, [...params, limit]);
-  out.set('*', rows.map(toRow));
+  const rows = cq(`SELECT ${sel} FROM ${h.T(slot)} ${andWhere(conds)} ORDER BY ${order} LIMIT ?`, [...params, byValue ? SORT_FETCH_MAX : limit]);
+  out.set('*', byValue ? sortRowsByValue(rows.map(toRow), n, h, ctx, limit) : rows.map(toRow));
   return out;
 }
 // Fetch every nested collection of a template for all rows of this level at once, then go one level down.
@@ -1452,6 +1530,15 @@ function insertRow(h, slot, vals, iface = null) {
   }
 }
 
+// Put back what an update action changed (Undo): `prev` is { column: value } as the action returned it.
+export function restoreRowValues(iface, slot, id, prev) {
+  const h = helpers(iface);
+  writable(iface, slot);
+  const keys = Object.keys(prev || {}).filter((k) => h.meta(slot, k));
+  if (!keys.length || !validId(id)) return;
+  run(`UPDATE ${h.T(slot)} SET ${keys.map((k) => `${h.C(slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...keys.map((k) => prev[k]), Number(id)]);
+}
+
 // Run an action. insert, start, stamp and finish write here; delete is only resolved (the app confirms it, then
 // uses js/rows.js). Returns { op, table, ... }. Throws Errors with a message fit to show.
 //   extra.group           { value } the group an action inside a groupTemplate was tapped in ($group)
@@ -1485,6 +1572,20 @@ export function runNodeAction(iface, addr, rowIds, extra = {}) {
     const withSeconds = `${now}:${String(currentNow().getSeconds()).padStart(2, '0')}`;
     run(`UPDATE ${h.T(last.slot)} SET ${cols.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...cols.map((k) => (secs.has(k) ? withSeconds : now)), last.id]);
     return { op: 'stamp', table: b.table };
+  }
+  if (node.op === 'update') {
+    // 0.15.0: set columns of the enclosing row. Returns what the columns held before, so the app can offer Undo.
+    if (!last) throw new Error('There is no row to update here.');
+    const b = writable(iface, last.slot);
+    const vals = insertValues(iface, h, last.slot, node.set, env);
+    const keys = [...vals.keys()];
+    if (!keys.length) throw new Error('Nothing to update.');
+    const cur = query(`SELECT ${keys.map((k) => `${h.C(last.slot, k)} AS ${qi(k)}`).join(', ')} FROM ${h.T(last.slot)} WHERE rowid = ?`, [last.id])[0];
+    if (!cur) throw new Error('That row no longer exists.');
+    const prev = Object.fromEntries(keys.map((k) => [k, cur[k] === undefined ? null : cur[k]]));
+    const changed = keys.filter((k) => String(prev[k] ?? '') !== String(vals.get(k) ?? ''));
+    if (changed.length) run(`UPDATE ${h.T(last.slot)} SET ${changed.map((k) => `${h.C(last.slot, k)} = ?`).join(', ')} WHERE rowid = ?`, [...changed.map((k) => vals.get(k)), last.id]);
+    return { op: 'update', table: b.table, slot: last.slot, id: last.id, prev, changed: changed.length > 0, label: node.label };
   }
   if (node.op === 'finish') {
     if (node.target === 'row') {

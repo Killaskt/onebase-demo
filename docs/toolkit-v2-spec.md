@@ -1,6 +1,8 @@
 # Toolkit v2: exact spec shapes (approved 2026-12-11)
 
 **Built in 0.14.0 (PR A):** the five containers (`stack`, `row`, `grid`, `section`, `scroller`), the seven elements (`text`, `number` with `trend` and `better`, `badge`, `icon`, `ring`, `divider`, `spacer`), shared attributes, collection layouts, the value grammar (`$row.col`, today's calcs, table aggregates, `trend`, `where has`), screen headers (`band`, `compact`, `hero`, `none`), `tags` and `longtext` columns, design tokens, nested addressing, the lint additions (grid of one, crowded row, ring without goal, several heroes, header `none` without a title, empty section) and the `addMinVersion` helper. Not built yet: `sparkline`, `heatmap`, `matrix`, `board`, composites, and the builder prompt (PR D).
+**Built in 0.15.0 (PR B):** `matrix`, `board`, `calendar`, `heatmap`, `sparkline`, column kinds `time` and `weekday`, the `update` action (set columns on the enclosing row, with an undo toast), `backlinks`, screens with `present: "sheet"`, line-chart `goal` and `projection`, derived values (`ratio`, `left`, `next_due`, `days_left`, `projection`) and sort by value (`sort: {by, dir}`). Not built: donut/area/scatter charts, bar `stack`, `update` on matching rows, backlinks outside a template, and the builder prompt (PR D).
+
 
 Status: approved by Shaz 2026-12-11 with three additions (tags, long text, backlinks) and photos moved to a later PR.
 Nothing here is built yet; each piece is marked as built in `docs/toolkit-v2-implementation.md`. Once approved, this file is the

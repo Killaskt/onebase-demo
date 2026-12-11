@@ -114,7 +114,7 @@ function tkWalk(node, fn, parent = null) {
     tkWalk(node.template, fn, node);
   } else if (node.type === 'matrix') {
     tkWalk(node.cell, fn, node);
-  } else if (node.type === 'board' || node.type === 'calendar') {
+  } else if (node.type === 'board' || node.type === 'calendar' || node.type === 'backlinks') {
     tkWalk(node.template, fn, node);
   } else if (node.type === 'card' || node.type === 'line') {
     (Array.isArray(node.children) ? node.children : []).forEach((c) => tkWalk(c, fn, node));
@@ -145,6 +145,12 @@ function lintDataNode(n, at, spec, out) {
   }
 }
 
+// 0.15.0 stage 2: update actions, backlinks, goal charts.
+function lintStage2Node(n, at, spec, out) {
+  if (n.type === 'chart' && n.projection === true && Number.isInteger(n.limit) && n.limit < 5) out.push(`${at}: the projection chart fits its line through only the last ${n.limit} points, which is too few to show a trend. Use a limit of 5 or more (the default is 30).`);
+  if (n.type === 'backlinks' && n.limit > 10) out.push(`${at}: backlinks shows ${n.limit} rows in every row of the list, which makes the list very long. Use a limit of 10 or fewer.`);
+}
+
 // Toolkit v2 (0.14.0) shape problems that validate but look wrong.
 function lintToolkit(spec, screens, out) {
   screens.forEach((s, si) => {
@@ -161,11 +167,14 @@ function lintToolkit(spec, screens, out) {
         if (n.type === 'row' && Array.isArray(n.children) && n.children.filter((c) => c && SHOWS_TEXT.includes(c.type)).length > 3) out.push(`${at}: a row has more than 3 children that show text, which gets cramped on a phone. Use a grid (2 or 3 columns), or split the row into two rows.`);
         if (n.type === 'ring' && n.goal == null) out.push(`${at}: a ring has no goal, so it cannot show progress. Add "goal", or use a number instead.`);
         lintDataNode(n, at, spec, out);
+        lintStage2Node(n, at, spec, out);
         if (n.type === 'section' && !(Array.isArray(n.children) && n.children.length)) out.push(`${at}: section "${n.title || ''}" has no children (only its action). Put the content inside the section, or remove it.`);
       });
     }
     // A hero is one big figure; a container with several numbers or rings there is a dashboard, not a hero.
     if (heroes > 1) out.push(`Screen "${s.id}" has more than one hero node (${heroes} numbers or rings in the hero). Keep one big number as the hero, and put the rest in the screen's blocks.`);
+    // 0.15.0: a sheet is a short form or a few controls over the screen below; a long one scrolls inside a small window.
+    if (s.present === 'sheet' && (s.blocks || []).length > 8) out.push(`Screen "${s.id}" is a sheet with ${s.blocks.length} blocks. A sheet is a short form or a few controls: keep it to 8 blocks or fewer, or make it a normal screen (remove "present").`);
     if (si === 0 && s.header === 'none' && !hasTitleText) out.push(`The home screen "${s.id}" has header "none" but no text with role "display" or "title", so it has no title. Add a text with role "title", or use another header.`);
   });
 }

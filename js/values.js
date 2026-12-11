@@ -4,10 +4,12 @@
 // {calc: "trend", agg, of, col?, period, date?, where?}. Validation lives in js/toolkit.js (re-exported here).
 // SQL is always parameterised; identifiers go through h.C / h.T (qi). Every aggregate and trend is one query,
 // cached per render in `cache` (the Map the renderer passes down, the same one calcs use).
-import { evalCalc, calcFmt, fmt, extraConds, scopeCond, whereCond, currentNow, cq, andWhere, periodBounds, fmtDateTime, nowIso } from './render.js';
-import { isAggValue, isTrendValue, trendDateCol } from './toolkit.js';
+import { evalCalc, calcFmt, fmt, fmtDate, calcFormat, extraConds, scopeCond, whereCond, currentNow, cq, andWhere, periodBounds, fmtDateTime, nowIso } from './render.js';
+import { isAggValue, isTrendValue, isDerivedValue, trendDateCol } from './toolkit.js';
+import { ratio as ratioOf, left as leftOf, nextDue, daysLeft, project, dayNumber } from './derived.js';
+import { ymd } from './data-shapes.js';
 
-export { checkValue, isAggValue, isTrendValue, isToolkitValue, textTokens } from './toolkit.js';
+export { checkValue, isAggValue, isTrendValue, isDerivedValue, isToolkitValue, textTokens } from './toolkit.js';
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isBlank = (v) => v === null || v === undefined || v === '';
@@ -19,6 +21,7 @@ export function calcMeta(c, h) {
   if (['sum', 'avg', 'min', 'max', 'latest'].includes(c.calc)) return (c.of && c.col && h.meta(c.of, c.col)) || null;
   if (c.calc === 'elapsed') return { kind: 'duration' };
   if (c.calc === 'trend') return { kind: 'number', format: 'percent' };
+  if (c.calc === 'next_due') return { kind: 'date' };
   return { kind: 'number' };
 }
 
@@ -97,6 +100,56 @@ export function aggValue(v, h, ctx, cache = new Map()) {
 }
 const aggMeta = (v, h) => (v.agg === 'count' ? { kind: 'number' } : (v.col && h.meta(v.of, v.col)) || null);
 
+// ---- 0.15.0 derived values (js/derived.js has the maths; every one gives no value instead of NaN or Infinity) ----
+const todayOf = (ctx) => ymd((ctx && ctx.now) || currentNow());
+const figureMeta = (...rs) => rs.map((r) => r && r.meta).find((x) => x && x.kind === 'number' && x.format) || { kind: 'number' };
+
+// The (day, y) points of a projection, oldest first, one query per render.
+function projectionPoints(v, h, ctx, cache) {
+  const key = `projpts:${JSON.stringify([v.of, v.x, v.y, v.where || null])}`;
+  if (cache.has(key)) return cache.get(key);
+  const conds = extraConds({ slot: v.of, where: v.where }, h, ctx);
+  const x = h.C(v.of, v.x), y = h.C(v.of, v.y);
+  const rows = cq(`SELECT substr(${x}, 1, 10) AS "d", ${y} AS "y" FROM ${h.T(v.of)} WHERE ${x} IS NOT NULL AND ${y} IS NOT NULL${conds.map((c) => ` AND ${c.sql}`).join('')} ORDER BY 1 ASC, rowid ASC LIMIT 2000`, conds.flatMap((c) => c.params));
+  const pts = rows.map((r) => ({ day: dayNumber(r.d), y: Number(r.y) })).filter((p) => p.day !== null && Number.isFinite(p.y));
+  cache.set(key, pts);
+  return pts;
+}
+
+// { raw, text, meta, ...extra }. A projection also carries gap (goal - projected) and onTrack.
+export function derivedValue(v, h, rc, ctx, cache = new Map()) {
+  const sub = (x) => resolveValue(x, h, rc, ctx, cache);
+  if (v.calc === 'ratio') {
+    const a = sub(v.a), b = sub(v.b);
+    const r = ratioOf(a.raw, b.raw);
+    return r === null ? { raw: null, text: '', meta: { kind: 'number', format: 'percent', fraction: true } } : { raw: r, text: calcFormat(r * 100, 'percent'), meta: { kind: 'number', format: 'percent', fraction: true } };
+  }
+  if (v.calc === 'left') {
+    const lim = sub(v.limit), used = sub(v.used);
+    const r = leftOf(lim.raw, used.raw);
+    const meta = figureMeta(lim, used);
+    return r === null ? { raw: null, text: '', meta } : { raw: r, text: calcFmt(r, meta), meta };
+  }
+  if (v.calc === 'next_due') {
+    const row = rc && rc[rc.length - 1];
+    const d = row && row.values ? nextDue(row.values[v.from], row.values[v.every]) : null;
+    return d === null ? { raw: null, text: '', meta: { kind: 'date' } } : { raw: d, text: fmtDate(d), meta: { kind: 'date' } };
+  }
+  if (v.calc === 'days_left') {
+    const to = sub(v.to);
+    const n = daysLeft(to.raw, todayOf(ctx));
+    return n === null ? { raw: null, text: '', meta: { kind: 'number' } } : { raw: n, text: calcFmt(n, null), meta: { kind: 'number' } };
+  }
+  // projection
+  const meta = (v.y && h.meta(v.of, v.y)) || { kind: 'number' };
+  const none = { raw: null, text: '', meta, gap: null, onTrack: null };
+  const by = sub(v.by), goal = sub(v.goal);
+  const byDay = dayNumber(by.raw);
+  if (byDay === null) return none;
+  const p = project(projectionPoints(v, h, ctx, cache), byDay, goal.raw);
+  return p ? { raw: p.value, text: calcFmt(p.value, meta), meta, gap: p.gap, onTrack: p.onTrack } : none;
+}
+
 // Any VALUE -> { raw, text, meta }. text is '' when there is nothing to show. h is render.js helpers(iface); rc the
 // chain of enclosing rows ({ slot, id, values }, outermost first); ctx the render context; cache the render's Map.
 export function resolveValue(v, h, rc, ctx, cache = new Map()) {
@@ -116,6 +169,7 @@ export function resolveValue(v, h, rc, ctx, cache = new Map()) {
   if (!isObj(v)) return NONE;
   if (isTrendValue(v)) { const r = trendValue(v, h, ctx, cache); return { raw: r.raw, text: r.text, meta: { kind: 'number', format: 'percent' } }; }
   if (isAggValue(v)) { const r = aggValue(v, h, ctx, cache); return { raw: r.raw, text: r.text, meta: aggMeta(v, h) }; }
+  if (isDerivedValue(v)) return derivedValue(v, h, rc, ctx, cache);
   if (v.calc !== undefined) {
     const r = evalCalc(v, h, rc || [], ctx, cache);
     if (!r) return { raw: null, text: '', meta: calcMeta(v, h) };

@@ -16,6 +16,10 @@ for (const scheme of ['light', 'dark']) for (const sc of SHOW()) {
     await page.locator('[data-tags-input]').fill('work, '); await page.waitForTimeout(200);
     await page.screenshot({ path: `${out}/${sc.id}-form-${scheme}.png`, fullPage: true });
   }
+  if (sc.id === 'tk-garden') {
+    await page.getByRole('button', { name: 'Add a plant' }).click(); await page.waitForTimeout(500);
+    await page.screenshot({ path: `${out}/${sc.id}-sheet-${scheme}.png`, fullPage: false });
+  }
   await ctx.close();
 }
 await browser.close();

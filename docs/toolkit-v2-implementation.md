@@ -270,3 +270,27 @@ Stages 2 and 3 reviewed: unit 1657 pass, e2e green except the two known local-on
 - Fix found in the screenshots: matrix row headers wrapped letter by letter and cells broke words ("Math/s"); row headers are now
   nowrap and cells have a 3.75rem minimum.
 - Not in this stage (stage 2): `update` action, backlinks, sheets, chart goal/projection, derived values, sort-by-value.
+
+## PR B stage 2 log (0.15.0: behaviour pieces)
+- Built: `update` action (`target: "row"`, validated against the table, no ref/flow columns, write access; undo toast "Updated"
+  through `restoreRowValues`); `backlinks` element (in a template, newest first, `limit` 1-20 default 5, "+N more", `empty` text,
+  default template of the first text column); screens with `present: "sheet"` (stack entries, close by button, backdrop and
+  Escape, focus on open, a form `then` closes the sheet first); line-chart `goal` and `projection` (goal line, dashed projection,
+  plain-words sentence under the chart); derived values `ratio`, `left`, `next_due`, `days_left`, `projection` (pure maths in
+  new `js/derived.js`, in `sw.js` FILES; UTC dates; no value instead of NaN or Infinity); sort by value `sort: {by, dir}`
+  (empty values last, ties keep row order).
+- Design fixes: matrix grid is `minmax(0,1fr)` columns so 7 columns fit 390px with no sideways scroll; heatmap and calendar use
+  the app accent at 4 stepped opacities over a faint neutral empty cell (dark mode: stronger is brighter); apps with no look use
+  OneBase amber through `--tk-heat-dflt`.
+- Lint: sheet with more than 8 blocks, backlinks limit above 10, projection chart limit below 5 (my own additions). All in
+  `FEATURES_0_15`, so `addMinVersion` covers them.
+- Deviations: `update` only on the enclosing row (no matching-rows target); `backlinks` only inside a template; `goal` and
+  `projection` only on ungrouped line charts (donut/area/scatter and bar `stack` not built); matrix cell tap width relaxed to
+  36px (height 44) so 7 columns fit, with the e2e check relaxed for `.tk-mx-cell` only; derived values work in toolkit nodes,
+  card text and `sort.by`, not in stats items; the sheet has no focus trap beyond focusing the dialog.
+- Tests: `derived` (18), `toolkit-stage2` (40; validator, update + undo, backlinks, sheet, derived, sort, goal chart, lint);
+  slice4 and toolkit-spec updated for the new file and message. Unit total 1780, all green. e2e `toolkit-b.spec.mjs` 17.
+  Screenshots in the session scratchpad `pr-b/`.
+- Fixes found in screenshots: timetable cell words broke letter by letter (now nowrap ellipsis, 11px); matrix sticky headers
+  showed tinted blocks in looked apps (removed); garden card subtitle showed raw `$row.every` (fixture uses a text child).
+- Not done: builder prompt (PR D).

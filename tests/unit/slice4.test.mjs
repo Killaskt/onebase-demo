@@ -169,7 +169,7 @@ describe('minVersion', () => {
     const { readFileSync } = await import('node:fs');
     assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /const CACHE = 'onebase-0\.15\.0'/);
     assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), /'js\/rows\.js'/);
-    for (const f of ['base', 'base-data', 'my-base', 'ai-usage', 'toolkit', 'values', 'tags', 'times', 'data-shapes', 'render-data']) assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), new RegExp(`'js/${f}\\.js'`));
+    for (const f of ['base', 'base-data', 'my-base', 'ai-usage', 'toolkit', 'values', 'tags', 'times', 'data-shapes', 'derived', 'render-data']) assert.match(readFileSync(new URL('../../sw.js', import.meta.url), 'utf8'), new RegExp(`'js/${f}\\.js'`));
   });
   test('the validator accepts minVersion up to VERSION and rejects higher or malformed', () => {
     for (const v of [undefined, '0.1.0', '0.3.9', VERSION]) { const s = ok(); if (v) s.minVersion = v; assert.deepEqual(validateSpec(s), [], String(v)); assert.equal(versionOk(v), true); }

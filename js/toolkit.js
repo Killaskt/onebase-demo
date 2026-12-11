@@ -1,0 +1,313 @@
+// Toolkit v2 (OneBase 0.14.0): the vocabulary and validation rules of the new containers, elements and value sources.
+// Pure: no DOM, no database, no imports. js/spec.js calls checkToolkitNode from its checkNode and passes `tk`, the hooks
+// into its own validator (child nodes, `when`, calcs, where/range, scope, screen targets), so the old rules and their
+// messages stay in one place. The contract is docs/toolkit-v2-spec.md.
+
+export const MIN_VERSION_TOOLKIT = '0.14.0';
+
+// ---- vocabulary: names, never numbers (the renderer owns pixels, sizes and colours) ----
+export const SPACE_STEPS = ['none', 'xs', 'sm', 'md', 'lg', 'xl'];
+export const SPACE_PX = { none: 0, xs: 4, sm: 8, md: 12, lg: 16, xl: 24 }; // before density scaling (roomy x1.15, compact x0.85)
+export const TONES = ['default', 'muted', 'accent', 'good', 'warn', 'bad'];
+export const ROLES = ['display', 'title', 'body', 'caption'];
+export const SURFACES = ['plain', 'card', 'sunk', 'accent'];
+export const ALIGNS = ['start', 'center', 'end', 'stretch'];
+export const JUSTIFY = ['start', 'center', 'end', 'between'];
+export const HEADERS = ['band', 'compact', 'hero', 'none'];
+export const GRID_ASPECTS = ['square', 'wide', 'tall', 'auto'];
+export const COLLECTION_LAYOUTS = ['stack', 'row', 'grid', 'scroller'];
+export const NUMBER_FORMATS = ['number', 'currency', 'percent', 'whole', 'duration'];
+export const NUMBER_SIZES = ['md', 'lg', 'xl'];
+export const ICON_SIZES = ['sm', 'md', 'lg'];
+export const RING_SIZES = ['sm', 'md', 'lg'];
+export const SPACER_SIZES = ['sm', 'md', 'lg'];
+
+export const CONTAINER_TYPES = ['stack', 'row', 'grid', 'section', 'scroller'];
+export const ELEMENT_TYPES = ['text', 'number', 'badge', 'icon', 'ring', 'divider', 'spacer'];
+export const TOOLKIT_TYPES = [...CONTAINER_TYPES, ...ELEMENT_TYPES];
+export const isToolkitType = (t) => TOOLKIT_TYPES.includes(t);
+export const isContainerType = (t) => CONTAINER_TYPES.includes(t);
+
+// ---- limits ----
+export const ROW_MAX_CHILDREN = 4;
+export const GRID_MIN_COLUMNS = 2;
+export const GRID_MAX_COLUMNS = 4;
+export const GRID_MAX_CHILDREN = 12;
+export const CONTAINER_MAX_CHILDREN = 12; // stack, section, scroller
+export const MAX_CONTAINER_DEPTH = 4; // containers nested in containers; each template level around them counts too
+export const MAX_NODES_PER_SCREEN_V2 = 100; // specs with minVersion 0.14.0 or later (older specs keep 60)
+export const WIDTH_MAX = 4;
+export const SPAN_MAX = 4;
+export const TEXT_MAX = 500;
+export const LABEL_MAX = 40;
+export const UNIT_MAX = 8;
+export const SECTION_TITLE_MAX = 60;
+export const SECTION_SUBTITLE_MAX = 120;
+export const BADGE_TEXT_MAX = 40;
+export const EMOJI_MAX = 8; // code points
+export const EMPTY_MAX = 120;
+export const VALUE_TEXT_MAX = 80; // a literal string VALUE (like today's card text)
+
+// ---- value sources (VALUE): literal, "$row.col", today's calcs, table aggregates, trend ----
+export const AGG_FNS = ['count', 'sum', 'avg', 'min', 'max', 'latest'];
+export const TREND_AGGS = ['count', 'sum', 'avg', 'min', 'max'];
+export const TREND_PERIODS = ['week', 'month'];
+export const VALUE_SCOPES = ['open', 'row'];
+const AGG_KEYS = ['agg', 'of', 'col', 'where', 'range', 'scope'];
+const TREND_KEYS = ['calc', 'agg', 'of', 'col', 'period', 'date', 'where', 'label', 'unit'];
+const DATE_KINDS = ['date', 'datetime'];
+const numericKind = (k) => k === 'number' || k === 'duration';
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+// A table aggregate: {agg, of, ...} (no "calc" key). A trend: {calc: "trend", ...}.
+export const isAggValue = (v) => isObj(v) && v.calc === undefined && v.agg !== undefined;
+export const isTrendValue = (v) => isObj(v) && v.calc === 'trend';
+export const isToolkitValue = (v) => isAggValue(v) || isTrendValue(v);
+
+// The tokens inside a text ("Hello $row.name, it is $now"): $row.<col>, $now and $group. Anything else is plain text.
+const TOKEN_RE = /\$(row\.[A-Za-z_][A-Za-z0-9_]*|now\b|group\b)/g;
+export function textTokens(s) {
+  return [...String(s).matchAll(TOKEN_RE)].map((m) => ({ token: m[0], col: m[1].startsWith('row.') ? m[1].slice(4) : null }));
+}
+// The trend's date column: `date` when given, else the first date or datetime column of the slot.
+export function trendDateCol(v, columns) {
+  if (typeof v.date === 'string') return v.date;
+  const c = (columns || []).find((x) => x && DATE_KINDS.includes(x.kind));
+  return c ? c.key : null;
+}
+
+const enclosingRow = (env, tk) => (env.rows && env.rows.length ? tk.slots[env.rows[env.rows.length - 1]] || null : null);
+const listOf = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}` : a.join(''));
+const shortText = (v, max) => typeof v === 'string' && v.trim().length > 0 && [...v].length <= max;
+
+// Tokens in a text: each $row.col names a non-ref column of the enclosing row; $group needs a groupTemplate.
+function checkTokens(s, at, what, env, tk) {
+  const errs = [];
+  for (const { token, col } of textTokens(s)) {
+    if (token === '$now') continue;
+    if (token === '$group') { if (!env.group) errs.push(`${at}: ${what} "${token}" only works inside a groupTemplate.`); continue; }
+    const rs = enclosingRow(env, tk);
+    if (!rs) { errs.push(`${at}: ${what} "${token}" needs a row: put it inside a collection template.`); continue; }
+    const c = rs.cols[col];
+    if (!c) errs.push(`${at}: ${what} "${token}": "${col}" is not a column of slot "${rs.need.slot}".`);
+    else if (c.kind === 'ref') errs.push(`${at}: ${what} "${token}" is a ref column; show a text or number column instead.`);
+  }
+  return errs;
+}
+
+// A table aggregate {agg, of, col?, where?, range?, scope?}: one SQL query over the slot (scope, where and range as
+// on a stats block).
+function checkAgg(v, env, tk, w) {
+  const errs = [];
+  const extra = Object.keys(v).filter((k) => !AGG_KEYS.includes(k));
+  if (extra.length) errs.push(`${w}: ${extra.map((k) => `"${k}"`).join(', ')} ${extra.length > 1 ? 'are' : 'is'} not part of a table aggregate (it takes ${AGG_KEYS.join(', ')}).`);
+  if (!AGG_FNS.includes(v.agg)) { errs.push(`${w}: agg must be one of ${AGG_FNS.join(', ')}.`); return errs; }
+  const os = typeof v.of === 'string' ? tk.slots[v.of] : null;
+  if (!os) { errs.push(`${w}: "of" must name a slot of this interface (got "${v.of}").`); return errs; }
+  const c = v.col == null ? null : os.cols[v.col];
+  if (v.col != null && !c) errs.push(`${w}: col "${v.col}" is not a column of slot "${v.of}".`);
+  else if (v.agg === 'count') { /* col is optional and only checked to exist */ }
+  else if (v.col == null) errs.push(`${w}: ${v.agg} needs "col", a ${v.agg === 'latest' ? '' : 'number '}column of slot "${v.of}".`);
+  else if (v.agg === 'latest') { if (c.kind === 'ref') errs.push(`${w}: "latest" can't read ref column "${v.col}".`); }
+  else if (['min', 'max'].includes(v.agg)) { if (!numericKind(c.kind) && !DATE_KINDS.includes(c.kind)) errs.push(`${w}: ${v.agg} needs a number, duration or date column, "${v.col}" is ${c.kind}.`); }
+  else if (!numericKind(c.kind)) errs.push(`${w}: ${v.agg} needs a number or duration column, "${v.col}" is ${c.kind}.`);
+  errs.push(...tk.checkWhereRange({ where: v.where, range: v.range }, w, v.of));
+  if (v.scope != null) {
+    if (!VALUE_SCOPES.includes(v.scope)) errs.push(`${w}: scope must be open or row.`);
+    else { const e = tk.scopeError(v.of, v.scope, env); if (e) errs.push(`${w}: ${e}`); }
+  }
+  return errs;
+}
+
+// {calc: "trend", agg, of, col?, period: week|month, date?, where?}: the change, in percent, of this period's agg
+// against the previous period's. `date` (the column periods are counted on) defaults to the slot's first date column.
+function checkTrend(v, env, tk, w) {
+  const errs = [];
+  if (v.range !== undefined) errs.push(`${w}: a trend compares this period with the last one by itself; remove range.`);
+  const extra = Object.keys(v).filter((k) => !TREND_KEYS.includes(k) && k !== 'range');
+  if (extra.length) errs.push(`${w}: ${extra.map((k) => `"${k}"`).join(', ')} ${extra.length > 1 ? 'are' : 'is'} not part of a trend (it takes agg, of, col, period, date, where).`);
+  if (!TREND_AGGS.includes(v.agg)) errs.push(`${w}: trend agg must be one of ${TREND_AGGS.join(', ')}.`);
+  if (!TREND_PERIODS.includes(v.period)) errs.push(`${w}: trend period must be week or month.`);
+  if (v.label != null && !shortText(v.label, 16)) errs.push(`${w}: label must be text of 1 to 16 characters.`);
+  if (v.unit != null && !shortText(v.unit, UNIT_MAX)) errs.push(`${w}: unit must be text of 1 to ${UNIT_MAX} characters.`);
+  const os = typeof v.of === 'string' ? tk.slots[v.of] : null;
+  if (!os) { errs.push(`${w}: "of" must name a slot of this interface (got "${v.of}").`); return errs; }
+  if (TREND_AGGS.includes(v.agg) && v.agg !== 'count') {
+    const c = v.col == null ? null : os.cols[v.col];
+    if (v.col == null) errs.push(`${w}: trend ${v.agg} needs "col", a number column of slot "${v.of}".`);
+    else if (!c) errs.push(`${w}: col "${v.col}" is not a column of slot "${v.of}".`);
+    else if (!numericKind(c.kind)) errs.push(`${w}: trend ${v.agg} needs a number or duration column, "${v.col}" is ${c.kind}.`);
+  } else if (v.col != null && !os.cols[v.col]) errs.push(`${w}: col "${v.col}" is not a column of slot "${v.of}".`);
+  const dk = trendDateCol(v, os.need.columns);
+  if (dk === null) errs.push(`${w}: slot "${v.of}" has no date or datetime column to count periods on (add one, or name it with "date").`);
+  else if (!os.cols[dk]) errs.push(`${w}: date "${dk}" is not a column of slot "${v.of}".`);
+  else if (!DATE_KINDS.includes(os.cols[dk].kind)) errs.push(`${w}: date "${dk}" must be a date or datetime column.`);
+  errs.push(...tk.checkWhereRange({ where: v.where }, w, v.of));
+  return errs;
+}
+
+// One VALUE. o.numeric: it must be a figure (number, ring). Returns error strings.
+export function checkValue(v, env, tk, at, what, o = {}) {
+  const w = `${at}: ${what}`;
+  const figure = 'a number, a "$row.column" token, a calc or a table aggregate';
+  if (v === null || v === undefined) return [`${w} is required (${figure}).`];
+  if (typeof v === 'number') return Number.isFinite(v) ? [] : [`${w} must be a finite number.`];
+  if (typeof v === 'string') {
+    if (!/^\$[A-Za-z]/.test(v)) {
+      if (o.numeric) return [`${w} must be ${figure}, not text.`];
+      return [...v].length <= VALUE_TEXT_MAX ? [] : [`${w} is too long (${VALUE_TEXT_MAX} characters at most).`];
+    }
+    if (v === '$now') return o.numeric ? [`${w} "$now" is a date, not a number.`] : [];
+    const m = /^\$row\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(v);
+    if (!m) return [`${w} "${v}" isn't a known token (use $row.column).`];
+    const rs = enclosingRow(env, tk);
+    if (!rs) return [`${w} "${v}" needs a row: put it inside a collection template.`];
+    const c = rs.cols[m[1]];
+    if (!c) return [`${w} "${v}": "${m[1]}" is not a column of slot "${rs.need.slot}".`];
+    if (c.kind === 'ref') return [`${w} "${v}" is a ref column; show a text or number column instead.`];
+    if (o.numeric && !numericKind(c.kind)) return [`${w} "${v}" must be a number or duration column, "${m[1]}" is ${c.kind}.`];
+    return [];
+  }
+  if (isTrendValue(v)) return checkTrend(v, env, tk, `${w} trend`);
+  if (isAggValue(v)) return checkAgg(v, env, tk, `${w} aggregate`);
+  if (isObj(v) && v.calc !== undefined) return tk.checkCalc(v, what, at, env);
+  return [`${w} must be ${figure}.`];
+}
+
+// ---- nodes ----
+export const SHARED_ATTRS = ['gap', 'pad', 'surface', 'tone', 'align', 'width', 'span', 'when', 'open'];
+const TYPE_KEYS = {
+  stack: ['children', 'empty'],
+  row: ['children', 'wrap', 'justify', 'empty'],
+  grid: ['children', 'columns', 'aspect', 'empty'],
+  section: ['children', 'title', 'subtitle', 'action', 'collapsible', 'empty'],
+  scroller: ['children', 'empty'],
+  text: ['text', 'role'],
+  number: ['value', 'label', 'unit', 'format', 'size', 'trend'],
+  badge: ['text', 'value'],
+  icon: ['emoji', 'size'],
+  ring: ['value', 'goal', 'label', 'unit', 'size'],
+  divider: [],
+  spacer: ['size'],
+};
+const MAX_CHILDREN = { stack: CONTAINER_MAX_CHILDREN, row: ROW_MAX_CHILDREN, grid: GRID_MAX_CHILDREN, section: CONTAINER_MAX_CHILDREN, scroller: CONTAINER_MAX_CHILDREN };
+// What a container may hold inside a template (card children, line, plus every toolkit node). At screen level it holds
+// any screen block too; spec.js checks those with its block rules.
+export const TEMPLATE_CHILD_TYPES = ['collection', 'card', 'line', 'toggle', 'stepper', 'action', 'timer', 'progress', ...TOOLKIT_TYPES];
+
+const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+const oneOf = (errs, at, name, v, list) => { if (v != null && !list.includes(v)) errs.push(`${at}: ${name} must be one of ${list.join(', ')}.`); };
+const optText = (errs, at, name, v, max) => { if (v != null && !shortText(v, max)) errs.push(`${at}: ${name} must be text of 1 to ${max} characters.`); };
+
+// width (a child of a row) and span (a child of a grid), checked by the container on every child, old blocks included.
+function checkPlacement(c, cat, parent, columns) {
+  const errs = [];
+  if (!isObj(c)) return errs;
+  if (parent === 'row' && c.width != null && c.width !== 'fit' && !isInt(c.width, 1, WIDTH_MAX)) errs.push(`${cat}: width must be "fit" or a whole number from 1 to ${WIDTH_MAX}.`);
+  if (parent === 'grid' && c.span != null) {
+    if (!isInt(c.span, 1, SPAN_MAX)) errs.push(`${cat}: span must be a whole number from 1 to ${SPAN_MAX}.`);
+    else if (isInt(columns, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS) && c.span > columns) errs.push(`${cat}: span ${c.span} is wider than the grid's ${columns} columns.`);
+  }
+  return errs;
+}
+
+// env (from spec.js checkNode): { screenId, rows: [enclosing row slots], tdepth, level, group?, cdepth?, parent? }.
+// tk: { slots, checkChild(node, at, env) -> errs, checkWhen(when, at, env) -> errs, checkCalc(calc, what, at, env) -> errs,
+//       checkWhereRange({where, range}, at, slot) -> errs, scopeError(slot, scope, env) -> message | null,
+//       openTarget(screenId, at) -> errs }
+export function checkToolkitNode(n, at, env, tk) {
+  const errs = [];
+  const t = n.type;
+  const allowed = ['type', ...SHARED_ATTRS, ...(TYPE_KEYS[t] || [])];
+  for (const k of Object.keys(n)) if (!allowed.includes(k)) errs.push(`${at}: a ${t} has no "${k}".`);
+  // shared attributes
+  oneOf(errs, at, 'gap', n.gap, SPACE_STEPS);
+  oneOf(errs, at, 'pad', n.pad, SPACE_STEPS);
+  oneOf(errs, at, 'surface', n.surface, SURFACES);
+  oneOf(errs, at, 'tone', n.tone, TONES);
+  oneOf(errs, at, 'align', n.align, ALIGNS);
+  if (n.width != null && env.parent !== 'row') errs.push(`${at}: width only applies to a child of a row.`);
+  if (n.span != null && env.parent !== 'grid') errs.push(`${at}: span only applies to a child of a grid.`);
+  errs.push(...tk.checkWhen(n.when, at, env));
+  if (n.open != null) errs.push(...tk.openTarget(n.open, at));
+
+  if (isContainerType(t)) {
+    const cdepth = (env.cdepth || 0) + 1; // containers on the path, this one included
+    const depth = cdepth + (env.tdepth || 0);
+    if (depth > MAX_CONTAINER_DEPTH) { errs.push(`${at}: containers are nested more than ${MAX_CONTAINER_DEPTH} levels deep (each template around them counts as a level).`); return errs; }
+    const max = MAX_CHILDREN[t];
+    if (t === 'grid' && !isInt(n.columns, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS)) errs.push(`${at}: a grid needs columns: ${GRID_MIN_COLUMNS}, 3 or ${GRID_MAX_COLUMNS}.`);
+    if (t === 'grid') oneOf(errs, at, 'aspect', n.aspect, GRID_ASPECTS);
+    if (t === 'row') {
+      if (n.wrap != null && typeof n.wrap !== 'boolean') errs.push(`${at}: wrap must be true or false.`);
+      oneOf(errs, at, 'justify', n.justify, JUSTIFY);
+    }
+    if (t === 'section') {
+      if (!shortText(n.title, SECTION_TITLE_MAX)) errs.push(`${at}: a section needs a title (1 to ${SECTION_TITLE_MAX} characters).`);
+      optText(errs, at, 'subtitle', n.subtitle, SECTION_SUBTITLE_MAX);
+      if (n.collapsible != null && typeof n.collapsible !== 'boolean') errs.push(`${at}: collapsible must be true or false.`);
+      if (n.action != null) {
+        if (!isObj(n.action) || !['button', 'action'].includes(n.action.type)) errs.push(`${at}: a section action must be a button or an action.`);
+        else errs.push(...tk.checkChild(n.action, `${at} › action`, { ...env, cdepth, parent: null, level: env.level + 1 }));
+      }
+    }
+    optText(errs, at, 'empty', n.empty, EMPTY_MAX);
+    if (!Array.isArray(n.children) || n.children.length === 0) { errs.push(`${at}: a ${t} needs children: a list of 1 to ${max} nodes.`); return errs; }
+    if (n.children.length > max) errs.push(t === 'row' ? `${at}: a row holds at most ${max} children (use a grid, or a stack of rows, for more).` : `${at}: a ${t} holds at most ${max} children.`);
+    const inTemplate = (env.rows && env.rows.length > 0) || (env.tdepth || 0) > 0;
+    n.children.forEach((c, i) => {
+      const cat = `${at} › child ${i + 1}`;
+      if (inTemplate && isObj(c) && !TEMPLATE_CHILD_TYPES.includes(c.type)) { errs.push(`${cat}: inside a template a ${t} can hold ${listOf(TEMPLATE_CHILD_TYPES)}, not "${c.type}".`); return; }
+      errs.push(...checkPlacement(c, cat, t, n.columns));
+      errs.push(...tk.checkChild(c, cat, { ...env, cdepth, parent: t, level: env.level + 1 }));
+    });
+    return errs;
+  }
+
+  if (t === 'text') {
+    if (!shortText(n.text, TEXT_MAX)) errs.push(`${at}: a text needs "text" (1 to ${TEXT_MAX} characters).`);
+    else errs.push(...checkTokens(n.text, at, 'text', env, tk));
+    oneOf(errs, at, 'role', n.role, ROLES);
+    return errs;
+  }
+  if (t === 'number') {
+    if (n.value == null) errs.push(`${at}: a number needs a value (a number, a "$row.column" token, a calc or a table aggregate).`);
+    else errs.push(...checkValue(n.value, env, tk, at, 'value', { numeric: true }));
+    if (n.trend != null) errs.push(...checkValue(n.trend, env, tk, at, 'trend', { numeric: true }));
+    optText(errs, at, 'label', n.label, LABEL_MAX);
+    optText(errs, at, 'unit', n.unit, UNIT_MAX);
+    oneOf(errs, at, 'format', n.format, NUMBER_FORMATS);
+    oneOf(errs, at, 'size', n.size, NUMBER_SIZES);
+    return errs;
+  }
+  if (t === 'badge') {
+    if ((n.text == null) === (n.value == null)) errs.push(`${at}: a badge needs either "text" or "value".`);
+    else if (n.text != null) {
+      if (!shortText(n.text, BADGE_TEXT_MAX)) errs.push(`${at}: badge text must be 1 to ${BADGE_TEXT_MAX} characters.`);
+      else errs.push(...checkTokens(n.text, at, 'text', env, tk));
+    } else errs.push(...checkValue(n.value, env, tk, at, 'value'));
+    return errs;
+  }
+  if (t === 'icon') {
+    if (!(typeof n.emoji === 'string' && n.emoji.trim().length > 0 && [...n.emoji].length <= EMOJI_MAX)) errs.push(`${at}: an icon needs "emoji": one emoji or a short symbol.`);
+    oneOf(errs, at, 'size', n.size, ICON_SIZES);
+    return errs;
+  }
+  if (t === 'ring') {
+    if (n.value == null) errs.push(`${at}: a ring needs a value (a number, a "$row.column" token, a calc or a table aggregate).`);
+    else errs.push(...checkValue(n.value, env, tk, at, 'value', { numeric: true }));
+    if (n.goal != null) {
+      if (typeof n.goal === 'number') { if (!(Number.isFinite(n.goal) && n.goal > 0)) errs.push(`${at}: ring goal must be a number above 0.`); }
+      else errs.push(...checkValue(n.goal, env, tk, at, 'goal', { numeric: true }));
+    }
+    optText(errs, at, 'label', n.label, LABEL_MAX);
+    optText(errs, at, 'unit', n.unit, UNIT_MAX);
+    oneOf(errs, at, 'size', n.size, RING_SIZES);
+    return errs;
+  }
+  if (t === 'spacer') { oneOf(errs, at, 'size', n.size, SPACER_SIZES); return errs; }
+  return errs; // divider: shared attributes only
+}
+
+// The VALUE objects a node holds in its own keys (not its children): calcs, aggregates and trends.
+const VALUE_KEYS = ['title', 'subtitle', 'value', 'badge', 'goal', 'trend'];
+export const nodeValues = (n) => (isObj(n) ? VALUE_KEYS.map((k) => n[k]).filter(isObj) : []);

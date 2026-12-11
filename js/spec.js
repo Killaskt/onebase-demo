@@ -4,8 +4,12 @@ import { columns, userTables, validIdent } from './db.js';
 import { VERSION } from './version.js';
 import { parseExpr } from './expr.js';
 import { validateLook } from './look.js';
+import { MIN_VERSION_TOOLKIT, TOOLKIT_TYPES, ELEMENT_TYPES, HEADERS, COLLECTION_LAYOUTS, SPACE_STEPS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, MAX_NODES_PER_SCREEN_V2, isToolkitType, isContainerType, isAggValue, isTrendValue, nodeValues, checkToolkitNode, checkValue } from './toolkit.js';
 
-export const KINDS = ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration'];
+// The column kinds before Toolkit v2 (tool params keep exactly these).
+const KINDS_0_13 = ['date', 'datetime', 'number', 'text', 'ref', 'boolean', 'choice', 'duration'];
+// Toolkit v2 (0.14.0): "tags" (a JSON array of labels in a text column, js/tags.js) and "longtext" (notes, line breaks kept).
+export const KINDS = [...KINDS_0_13, 'tags', 'longtext'];
 // Phase 2a (0.5.0) section A: form field controls, choice limits, durations.
 export const MIN_VERSION_2A = '0.5.0';
 export const FIELD_CONTROLS = ['stepper', 'rating', 'slider'];
@@ -62,6 +66,23 @@ export const FEATURES_0_5 = [
   { name: 'search blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'search') r = true; }); return r; } },
   { name: 'share as text', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'list' && n.share != null) r = true; }); return r; } },
 ];
+// Features that need OneBase 0.14.0 (Toolkit v2). Unlike the soft notes above, the validator refuses a spec that uses
+// one without "minVersion": "0.14.0" (an older app would otherwise fail on it without saying why).
+const anyNode = (spec, pred) => { let r = false; walkNodes(spec, (n) => { if (!r && pred(n)) r = true; }); return r; };
+const whereHas = (w) => Array.isArray(w) && w.some((x) => x && x.op === 'has');
+export const FEATURES_0_14 = [
+  { name: 'containers', uses: (spec) => anyNode(spec, (n) => isContainerType(n.type)) },
+  { name: 'elements', uses: (spec) => anyNode(spec, (n) => ELEMENT_TYPES.includes(n.type)) },
+  { name: 'collection layouts', uses: (spec) => anyNode(spec, (n) => n.type === 'collection' && (n.layout != null || n.columns != null || n.gap != null || (!!n.template && typeof n.template === 'object' && isToolkitType(n.template.type)))) },
+  { name: 'table aggregates', uses: (spec) => anyNode(spec, (n) => nodeValues(n).some(isAggValue)) },
+  { name: 'trend', uses: (spec) => anyNode(spec, (n) => nodeValues(n).some(isTrendValue)) },
+  { name: 'where has', uses: (spec) => anyNode(spec, (n) => whereHas(n.where) || nodeValues(n).some((v) => whereHas(v.where))) },
+  { name: 'screen headers', uses: (spec) => Array.isArray(spec && spec.screens) && spec.screens.some((s) => s && typeof s === 'object' && (s.header != null || s.hero != null)) },
+  { name: 'tags columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'tags') },
+  { name: 'long text columns', uses: (spec) => needColumns(spec).some((c) => c.kind === 'longtext') },
+];
+// Does this spec ask for OneBase 0.14.0 or later?
+export const isToolkitSpec = (spec) => !!spec && isVersion(spec.minVersion) && compareVersions(spec.minVersion, MIN_VERSION_TOOLKIT) >= 0;
 // Features that need OneBase 0.7.0: agent tools (the in-app agent chat).
 export const FEATURES_0_7 = [
   { name: 'agent tools', uses: (spec) => Array.isArray(spec && spec.tools) && spec.tools.length > 0 },
@@ -71,15 +92,17 @@ export const FEATURES_0_5_1 = [
   { name: 'calculator blocks', uses: (spec) => { let r = false; walkNodes(spec, (n) => { if (n.type === 'calculator') r = true; }); return r; } },
 ];
 function needColumns(spec) { return (spec && Array.isArray(spec.needs) ? spec.needs : []).flatMap((n) => (n && Array.isArray(n.columns) ? n.columns : [])).filter((c) => c && typeof c === 'object'); }
+// Forms sit at screen level: in a screen's blocks or (0.14.0) in containers there.
+const formsOf = (spec) => allNodes(spec).filter((x) => !x.inTemplate && x.node.type === 'form').map((x) => x.node);
 function formFields(spec) {
   const out = [];
-  for (const s of screensOf(spec)) for (const b of s.blocks || []) if (b && b.type === 'form' && Array.isArray(b.fields)) out.push(...b.fields);
+  for (const b of formsOf(spec)) if (Array.isArray(b.fields)) out.push(...b.fields);
   return out;
 }
 // The first form field (on any screen) that edits `key` of `slot`: the edit sheet uses its settings. null when none.
 export function fieldSettings(spec, slot, key) {
-  for (const s of screensOf(spec)) for (const b of s.blocks || []) {
-    if (b && b.type === 'form' && b.slot === slot && Array.isArray(b.fields)) { const f = b.fields.find((x) => x && x.col === key); if (f) return f; }
+  for (const b of formsOf(spec)) {
+    if (b.slot === slot && Array.isArray(b.fields)) { const f = b.fields.find((x) => x && x.col === key); if (f) return f; }
   }
   return null;
 }
@@ -149,16 +172,46 @@ export const TIMER_MAX_SECONDS = 86400;
 export const TIMER_LABEL_MAX = 40;
 export const CALC_LABEL_MAX = 16;
 export const CALC_UNIT_MAX = 8;
-// Every node of a spec (blocks, templates, group templates, children), depth first.
+// A section's header action (0.14.0) is a node too.
+const sectionAction = (n) => (n.type === 'section' && n.action && typeof n.action === 'object' && !Array.isArray(n.action) ? n.action : null);
+// Every node of a spec (screen heroes, blocks, templates, group templates, children, section actions), depth first.
 export function walkNodes(spec, fn) {
   const go = (n, depth) => {
     if (!n || typeof n !== 'object' || depth > 16) return;
     fn(n);
     if (n.template) go(n.template, depth + 1);
     if (n.groupTemplate) go(n.groupTemplate, depth + 1);
+    if (sectionAction(n)) go(n.action, depth + 1);
     if (Array.isArray(n.children)) for (const c of n.children) go(c, depth + 1);
   };
-  for (const sc of screensOf(spec)) for (const b of (sc && sc.blocks) || []) go(b, 0);
+  for (const sc of screensOf(spec)) {
+    if (sc && sc.hero) go(sc.hero, 0);
+    for (const b of (sc && sc.blocks) || []) go(b, 0);
+  }
+}
+// Every node with where it sits: { screen, addr, node, rows, inTemplate }. `addr` is what nodeAt reads ("home.0/1/t/2",
+// "home.hero"); `rows` are the slots of the enclosing template rows (outermost first); `inTemplate` is true inside a
+// card, a line or a collection template (where screen blocks such as forms and lists can't go).
+export function allNodes(spec) {
+  const out = [];
+  const go = (n, screen, addr, rows, inTemplate, depth) => {
+    if (!n || typeof n !== 'object' || Array.isArray(n) || depth > 16) return;
+    out.push({ screen, addr, node: n, rows, inTemplate });
+    if (n.type === 'collection') {
+      if (n.template) go(n.template, screen, `${addr}/t`, [...rows, n.slot], true, depth + 1);
+      if (n.groupTemplate) go(n.groupTemplate, screen, `${addr}/g`, rows, true, depth + 1);
+      return;
+    }
+    const tpl = inTemplate || n.type === 'card' || n.type === 'line';
+    if (sectionAction(n)) go(n.action, screen, `${addr}/a`, rows, tpl, depth + 1);
+    if (Array.isArray(n.children)) n.children.forEach((c, i) => go(c, screen, `${addr}/${i}`, rows, tpl, depth + 1));
+  };
+  for (const sc of screensOf(spec)) {
+    if (!sc || typeof sc !== 'object') continue;
+    if (sc.hero) go(sc.hero, sc.id, `${sc.id}.hero`, [], false, 0);
+    (Array.isArray(sc.blocks) ? sc.blocks : []).forEach((b, i) => go(b, sc.id, `${sc.id}.${i}`, [], false, 0));
+  }
+  return out;
 }
 const isCalcObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && v.calc !== undefined;
 // The ref columns of slot `of` that point at `enclosing`. A rollup calc needs exactly one.
@@ -187,22 +240,26 @@ export function countNodes(node, depth = 0) {
   let n = 1;
   if (node.template) n += countNodes(node.template, depth + 1);
   if (node.groupTemplate) n += countNodes(node.groupTemplate, depth + 1);
+  if (sectionAction(node)) n += countNodes(node.action, depth + 1);
   if (Array.isArray(node.children)) for (const c of node.children) n += countNodes(c, depth + 1);
   return n;
 }
-// Address of a nested node: "<screen>.<block>" then "/t" into a collection's template, "/g" into its groupTemplate
-// or "/<i>" into a child. Returns the node and the slots of the rows enclosing it (one per collection passed
-// through "/t"), plus `group`: the collection whose groupTemplate the address passes through, or null.
+// Address of a nested node: "<screen>.<block>" (or "<screen>.hero", 0.14.0) then "/t" into a collection's template,
+// "/g" into its groupTemplate, "/<i>" into a child of a card, line or container, or "/a" into a section's action.
+// Returns the node and the slots of the rows enclosing it (one per collection passed through "/t"), plus `group`:
+// the collection whose groupTemplate the address passes through, or null.
 export function nodeAt(spec, addr) {
   const [head, ...rest] = String(addr).split('/');
-  let node = blockAt(spec, head);
-  if (!node) return null;
+  const hero = /^([A-Za-z_][A-Za-z0-9_]*)\.hero$/.exec(head);
+  let node = hero ? ((screenById(spec, hero[1]) || {}).hero || null) : blockAt(spec, head);
+  if (!node || typeof node !== 'object') return null;
   const slots = [];
   let group = null;
   for (const seg of rest) {
     if (node.type === 'collection' && seg === 't' && node.template) { slots.push(node.slot); node = node.template; }
     else if (node.type === 'collection' && seg === 'g' && node.groupTemplate && node.groupBy) { group = node; node = node.groupTemplate; }
-    else if ((node.type === 'card' || node.type === 'line') && /^\d+$/.test(seg) && Array.isArray(node.children) && node.children[Number(seg)]) node = node.children[Number(seg)];
+    else if (seg === 'a' && sectionAction(node)) node = node.action;
+    else if ((node.type === 'card' || node.type === 'line' || isContainerType(node.type)) && /^\d+$/.test(seg) && Array.isArray(node.children) && node.children[Number(seg)]) node = node.children[Number(seg)];
     else return null;
   }
   return { node, slots, group };
@@ -255,10 +312,15 @@ export function tabsOf(spec) {
 // A child flow has `screen: null`: it lives inside a parent flow (the slot has a ref to a slot with a flow).
 export const isChildFlow = (need) => !!(need && need.flow && typeof need.flow === 'object' && need.flow.screen == null);
 export const needOf = (spec, slot) => (spec && Array.isArray(spec.needs) ? spec.needs.find((n) => n && n.slot === slot) : null) || null;
-// Slots whose lists open the given screen for a tapped row.
+// Slots whose rows open the given screen when tapped: lists with `open` (in a screen's blocks or its containers), and
+// (0.14.0) elements and containers with `open` inside a collection template, which open it for the enclosing row.
 export function rowSlotsOf(spec, screenId) {
   const out = [];
-  for (const { block } of allBlocks(spec)) if (block && block.type === 'list' && block.open === screenId && !out.includes(block.slot)) out.push(block.slot);
+  for (const { node, rows, inTemplate } of allNodes(spec)) {
+    if (node.open !== screenId) continue;
+    const slot = node.type === 'list' && !inTemplate ? node.slot : isToolkitType(node.type) && rows.length ? rows[rows.length - 1] : null;
+    if (slot != null && !out.includes(slot)) out.push(slot);
+  }
   return out;
 }
 // The ref column through which a child flow slot hangs under its parent flow (the one into a top-level flow if there are two).
@@ -412,6 +474,10 @@ export function kindsFit(want, have) {
   if (want === have) return true;
   if (DATE_KINDS.includes(want) && DATE_KINDS.includes(have)) return true;
   if (want === 'choice') return have === 'text'; // a choice is stored as plain text
+  // 0.14.0: tags (a JSON array, read tolerantly) and long text are stored in text columns, so an existing text column
+  // can be bound to them; a text need can also read a long text column.
+  if (want === 'tags' || want === 'longtext') return have === 'text';
+  if (want === 'text' && have === 'longtext') return true;
   if (want === 'duration') return have === 'number'; // a duration is stored as whole seconds
   return want === 'ref' && have === 'number'; // a boolean fits only a boolean column
 }
@@ -450,7 +516,7 @@ export function validateSpec(spec) {
     for (const c of n.columns) {
       if (!c || !validIdent(c.key)) { errs.push(`Slot "${n.slot}": each column needs a key.`); continue; }
       if (c.key.toLowerCase() === 'id') errs.push(`Slot "${n.slot}": "id" is reserved.`);
-      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean, choice, duration or ref.`);
+      if (!KINDS.includes(c.kind)) errs.push(`Slot "${n.slot}", column "${c.key}": kind must be date, datetime, number, text, boolean, choice, duration or ref (from OneBase 0.14.0 also tags or longtext).`);
       if (c.whole != null && typeof c.whole !== 'boolean') errs.push(`Slot "${n.slot}", column "${c.key}": whole must be true or false.`);
       else if (c.whole === true && c.kind !== 'number') errs.push(`Slot "${n.slot}", column "${c.key}": whole only applies to a number column.`);
       if (c.kind === 'choice') {
@@ -467,7 +533,7 @@ export function validateSpec(spec) {
       // default: a plain value used when "$last" has nothing to copy (0.4.1). Number, text or boolean (0/1) only.
       if (c.default !== undefined) {
         const okDefault = c.kind === 'number' || c.kind === 'duration' ? typeof c.default === 'number' && Number.isFinite(c.default)
-          : c.kind === 'text' ? typeof c.default === 'string' && c.default.length <= 200
+          : c.kind === 'text' || c.kind === 'longtext' ? typeof c.default === 'string' && c.default.length <= 200
           : c.kind === 'choice' ? Array.isArray(c.options) && c.options.includes(c.default)
           : c.kind === 'boolean' ? c.default === 0 || c.default === 1
           : false;
@@ -545,17 +611,24 @@ export function validateSpec(spec) {
         for (const w of b.where) {
           if (!w || typeof w !== 'object') { errs.push(`${at}: each where condition needs col, op and value.`); continue; }
           const wc = col(w.col, null, 'where column');
-          if (!WHERE_OPS.includes(w.op)) errs.push(`${at}: where op must be one of ${WHERE_OPS.join(', ')}.`);
+          // 0.14.0: "has" picks rows whose tags column holds one tag.
+          if (w.op === 'has') {
+            if (wc && wc.kind !== 'tags') errs.push(`${at}: where op "has" only applies to a tags column, "${w.col}" is ${wc.kind}.`);
+            if (!(typeof w.value === 'string' && w.value.trim().length > 0)) errs.push(`${at}: where "has" needs one tag as its value, like "work".`);
+            continue;
+          }
+          if (!WHERE_OPS.includes(w.op)) errs.push(`${at}: where op must be one of ${WHERE_OPS.join(', ')}${wc && wc.kind === 'tags' ? ' (has for a tags column)' : ''}.`);
           const numVal = typeof w.value === 'number' && Number.isFinite(w.value);
           if (!numVal && typeof w.value !== 'string') errs.push(`${at}: where value must be a string or a number.`);
           if (!wc) continue;
+          if (wc.kind === 'tags') { if (WHERE_OPS.includes(w.op)) errs.push(`${at}: where column "${w.col}" is a tags column; use op "has" with one tag.`); continue; }
           if (wc.kind === 'ref') errs.push(`${at}: where column "${w.col}" is a ref column.`);
           if (wc.kind === 'boolean') {
             if (!['eq', 'ne'].includes(w.op)) errs.push(`${at}: where op "${w.op}" doesn't apply to boolean column "${w.col}" (use eq or ne with 0 or 1).`);
             if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: where value for boolean column "${w.col}" must be 0 or 1.`);
             continue;
           }
-          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && isTextish(wc.kind)) errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
+          if (['gt', 'gte', 'lt', 'lte'].includes(w.op) && (isTextish(wc.kind) || wc.kind === 'longtext')) errs.push(`${at}: where op "${w.op}" needs a number, date or datetime column.`);
           if (isNumeric(wc.kind) && !numVal && typeof w.value === 'string') errs.push(`${at}: where value for ${wc.kind} column "${w.col}" must be a number.`);
           if (DATE_KINDS.includes(wc.kind) && typeof w.value === 'string' && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2})?$/.test(w.value)) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
           if (DATE_KINDS.includes(wc.kind) && numVal) errs.push(`${at}: where value for date column "${w.col}" must look like 2026-11-28.`);
@@ -579,7 +652,8 @@ export function validateSpec(spec) {
   const checkCalc = (c, what, at, env, o = {}) => {
     const w = `${at}: ${what} calc`;
     if (!c || typeof c !== 'object' || Array.isArray(c)) { errs.push(`${w} must be an object.`); return; }
-    if (!CALCS.includes(c.calc)) { errs.push(`${w} must be one of ${CALCS.join(', ')}.`); return; }
+    if (c.calc === 'trend' && !o.stats) { errs.push(...checkValue(c, env, tk, at, what)); return; } // 0.14.0 (js/toolkit.js)
+    if (!CALCS.includes(c.calc)) { errs.push(`${w} must be one of ${CALCS.join(', ')}${o.stats ? '' : ' (from OneBase 0.14.0 also trend)'}.`); return; }
     if (o.stats && !DAY_CALCS.includes(c.calc)) { errs.push(`${at}: a stats item calc must be streak or days_since (use agg for the rest).`); return; }
     if (!o.stats && c.label != null && !(typeof c.label === 'string' && c.label.length >= 1 && [...c.label].length <= CALC_LABEL_MAX)) errs.push(`${w}: label must be text of 1 to ${CALC_LABEL_MAX} characters.`);
     if (c.unit != null && !(typeof c.unit === 'string' && c.unit.length >= 1 && [...c.unit].length <= CALC_UNIT_MAX)) errs.push(`${w}: unit must be text of 1 to ${CALC_UNIT_MAX} characters.`);
@@ -623,6 +697,7 @@ export function validateSpec(spec) {
   };
   const checkText = (v, what, at, env) => {
     if (v == null) return;
+    if (isAggValue(v)) { errs.push(...checkValue(v, env, tk, at, what)); return; } // 0.14.0 table aggregate
     if (isCalcObj(v)) { checkCalc(v, what, at, env); return; }
     if (typeof v !== 'string') { errs.push(`${at}: ${what} must be text or a token.`); return; }
     if (v.length > 80) errs.push(`${at}: ${what} is too long (80 characters at most).`);
@@ -679,6 +754,7 @@ export function validateSpec(spec) {
     else if (c.kind === 'boolean') { if (!(v === 0 || v === 1 || v === true || v === false)) bad('0 or 1'); }
     else if (c.kind === 'date') { if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) bad('a date like 2026-11-28 or $now'); }
     else if (c.kind === 'datetime') { if (!(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/.test(v))) bad('a datetime or $now'); }
+    else if (c.kind === 'tags') { if (!(Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && x.trim().length > 0 && [...x].length <= 40))) bad('a list of tags, like ["work"]'); }
     else if (!(typeof v === 'string' && v.length <= 500)) bad('text');
   };
   const rowSlotOf = (env, at, what) => {
@@ -715,6 +791,7 @@ export function validateSpec(spec) {
     if (!c) { errs.push(`${at}: when column "${w.col}" is not a column of slot "${rs.need.slot}".`); return; }
     if (w.op === 'eq') {
       if (c.kind === 'ref') errs.push(`${at}: when "eq" doesn't apply to ref column "${w.col}".`);
+      else if (c.kind === 'tags') errs.push(`${at}: when "eq" doesn't apply to tags column "${w.col}" (use empty or notEmpty).`);
       else if (c.kind === 'boolean') { if (!(w.value === 0 || w.value === 1)) errs.push(`${at}: when value for boolean column "${w.col}" must be 0 or 1.`); }
       else if (isNumeric(c.kind)) { if (!(typeof w.value === 'number' && Number.isFinite(w.value))) errs.push(`${at}: when value for number column "${w.col}" must be a number.`); }
       else if (typeof w.value !== 'string') errs.push(`${at}: when value must be text.`);
@@ -734,6 +811,9 @@ export function validateSpec(spec) {
     if (!n || typeof n !== 'object' || Array.isArray(n)) { errs.push(`${at}: must be an object with a type.`); return; }
     if (env.level > 16) { errs.push(`${at}: nested too deeply.`); return; }
     const t = n.type;
+    // 0.14.0: containers and elements (js/toolkit.js). Their children come back here through tk.checkChild.
+    if (isToolkitType(t)) { errs.push(...checkToolkitNode(n, at, env, tk)); return; }
+    if (env.parent) env = { ...env, parent: null }; // width / span belong to this node, not to its children
     checkWhen(n.when, at, env);
     if (t !== 'collection' && (n.groupBy != null || n.groupTemplate != null)) errs.push(`${at}: groupBy and groupTemplate only apply to a collection.`);
     if (t === 'collection') {
@@ -765,6 +845,13 @@ export function validateSpec(spec) {
       if (n.limit != null && !(Number.isInteger(n.limit) && n.limit > 0 && n.limit <= COLLECTION_MAX_LIMIT)) errs.push(`${at}: limit must be 1-${COLLECTION_MAX_LIMIT}.`);
       if (n.reorder != null) checkReorder(n, s, at);
       if (n.empty != null && !(typeof n.empty === 'string' && n.empty.length <= 120)) errs.push(`${at}: empty must be short text.`);
+      // 0.14.0: how the rows are laid out (stack is today's), and the gap between them.
+      if (n.layout != null && !COLLECTION_LAYOUTS.includes(n.layout)) errs.push(`${at}: collection layout must be one of ${COLLECTION_LAYOUTS.join(', ')}.`);
+      if (n.columns != null) {
+        if (n.layout !== 'grid') errs.push(`${at}: columns only applies to a collection with layout "grid".`);
+        else if (!(Number.isInteger(n.columns) && n.columns >= GRID_MIN_COLUMNS && n.columns <= GRID_MAX_COLUMNS)) errs.push(`${at}: columns must be ${GRID_MIN_COLUMNS}, 3 or ${GRID_MAX_COLUMNS}.`);
+      }
+      if (n.gap != null && !SPACE_STEPS.includes(n.gap)) errs.push(`${at}: gap must be one of ${SPACE_STEPS.join(', ')}.`);
       let gcol = null;
       if (n.groupBy != null) {
         gcol = typeof n.groupBy === 'string' ? s.cols[n.groupBy] : null;
@@ -775,8 +862,13 @@ export function validateSpec(spec) {
         if (n.groupBy == null) errs.push(`${at}: groupTemplate needs groupBy.`);
         else if (!n.groupTemplate || typeof n.groupTemplate !== 'object' || n.groupTemplate.type !== 'card') errs.push(`${at}: groupTemplate must be a card.`);
       }
-      if (!n.template || typeof n.template !== 'object' || !['card', 'line'].includes(n.template.type)) { errs.push(`${at}: a collection needs a template that is a card or a line.`); return; }
-      checkNode(n.template, `${at} › template`, { ...env, rows: [...env.rows, n.slot], level: env.level + 1 });
+      const tt = n.template && typeof n.template === 'object' ? n.template.type : undefined;
+      if (!['card', 'line'].includes(tt) && !isToolkitType(tt)) { errs.push(`${at}: a collection needs a template that is a card or a line (from OneBase 0.14.0 also an element or a container).`); return; }
+      if (isToolkitType(tt)) {
+        // An element or container as the template is one template level, like a card.
+        if (env.tdepth + 1 > MAX_NEST_DEPTH) errs.push(`${at} › template: templates are nested more than ${MAX_NEST_DEPTH} levels deep.`);
+        else checkNode(n.template, `${at} › template`, { ...env, rows: [...env.rows, n.slot], tdepth: env.tdepth + 1, level: env.level + 1 });
+      } else checkNode(n.template, `${at} › template`, { ...env, rows: [...env.rows, n.slot], level: env.level + 1 });
       if (gcol && n.groupTemplate && n.groupTemplate.type === 'card') checkNode(n.groupTemplate, `${at} › groupTemplate`, { ...env, group: { slot: n.slot, col: gcol }, level: env.level + 1 });
       return;
     }
@@ -792,7 +884,9 @@ export function validateSpec(spec) {
       if (kids.length > max) errs.push(`${at}: a ${t} holds at most ${max} children${t === 'line' ? ' (controls and actions only), counting ones hidden by when. For different controls per kind, make the template a card holding one line per kind, each line with its own when' : ''}.`);
       kids.forEach((c, i) => {
         const cat = `${at} › child ${i + 1}`;
-        if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type) && !CHILD_ALSO[t].includes(c.type)) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}" (also ${CHILD_ALSO[t].join(', ')}).`); return; }
+        // 0.14.0: a card also holds any element or container; a line also holds elements.
+        const tkOk = c && typeof c === 'object' && (t === 'card' ? isToolkitType(c.type) : ELEMENT_TYPES.includes(c.type));
+        if (c && typeof c === 'object' && !CHILD_TYPES[t].includes(c.type) && !CHILD_ALSO[t].includes(c.type) && !tkOk) { errs.push(`${cat}: a ${t} can hold ${CHILD_TYPES[t].join(', ')}, not "${c.type}" (also ${CHILD_ALSO[t].join(', ')}; from OneBase 0.14.0 also ${t === 'card' ? 'any element or container' : 'elements'}).`); return; }
         checkNode(c, cat, { ...env, tdepth: env.tdepth + 1, level: env.level + 1 });
       });
       return;
@@ -925,6 +1019,25 @@ export function validateSpec(spec) {
   };
 
 
+  // ---- 0.14.0: hooks into this validator for js/toolkit.js (each returns the errors it found instead of keeping them) ----
+  const capture = (fn) => { const n = errs.length; fn(); return errs.splice(n); };
+  const inTemplate = (env) => env.rows.length > 0 || env.tdepth > 0;
+  const tk = {
+    slots,
+    checkChild: (c, at, env) => capture(() => (inTemplate(env) ? checkNode(c, at, env) : checkBlock(c, at, env.screenId, env))),
+    checkWhen: (w, at, env) => capture(() => checkWhen(w, at, env)),
+    checkCalc: (c, what, at, env) => capture(() => checkCalc(c, what, at, env)),
+    checkWhereRange: (b, at, slot) => capture(() => checkWhereRange(b, at, colFn(slots[slot], slot, at))),
+    scopeError: (slot, scope, env) => (scopeOf(spec, { type: 'stats', slot, scope }, env.screenId) ? null : scope === 'open'
+      ? `scope "open" needs a ref column in slot "${slot}" that points to a slot with a flow.`
+      : `scope "row" needs a screen opened by a list (open), and slot "${slot}" must be that list's slot or have a ref column pointing to it.`),
+    openTarget: (to, at) => {
+      if (!v2) return [`${at}: open needs screens (a multi-screen interface).`];
+      if (typeof to === 'string' && screenIds.has(to)) { targets.add(to); return []; }
+      return [`${at}: open goes to unknown screen "${to}".`];
+    },
+  };
+
   // The calculator block (0.5.1): inputs, outputs made of expressions, an optional save into a slot.
   const checkCalculator = (b, at) => {
     const c = `${at}: calculator`;
@@ -1006,11 +1119,12 @@ export function validateSpec(spec) {
     }
   };
 
-  const checkBlock = (b, at, screenId) => {
+  // A screen-level node: in a screen's blocks, or (0.14.0) in a container there (env carries the container depth).
+  const checkBlock = (b, at, screenId, env = { screenId, rows: [], tdepth: 0, level: 0 }) => {
     if (b && b.type === 'calculator') { checkCalculator(b, at); return; }
     if (b && ['line', 'toggle', 'stepper'].includes(b.type)) { errs.push(`${at}: ${b.type} only works inside a card or a collection template.`); return; }
-    if (b && ['collection', 'card', 'action', 'timer', 'progress'].includes(b.type)) { checkNode(b, at, { screenId, rows: [], tdepth: 0, level: 0 }); return; }
-    if (!b || !(BLOCK_TYPES.includes(b.type) || b.type === 'search')) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}, search.`); return; }
+    if (b && (['collection', 'card', 'action', 'timer', 'progress'].includes(b.type) || isToolkitType(b.type))) { checkNode(b, at, env); return; }
+    if (!b || !(BLOCK_TYPES.includes(b.type) || b.type === 'search')) { errs.push(`${at}: type must be one of ${SCREEN_NODE_TYPES.join(', ')}, search. From OneBase 0.14.0 also ${TOOLKIT_TYPES.join(', ')}.`); return; }
     if (b.when != null) errs.push(`${at}: when needs an enclosing row (it works inside card and collection templates, and on form fields).`);
     if (b.scope != null && !SCOPED_BLOCKS.includes(b.type)) errs.push(`${at}: scope only applies to form, list or stats.`);
     if (b.open != null && b.type !== 'list') errs.push(`${at}: open only applies to a list.`);
@@ -1045,7 +1159,7 @@ export function validateSpec(spec) {
       }
     }
     if (b.type === 'filter') {
-      const fc = col(b.col, ['text', 'date', 'datetime'], 'filter column', ['choice']);
+      const fc = col(b.col, ['text', 'date', 'datetime'], 'filter column', ['choice', 'tags']);
       if (b.periods != null) {
         if (fc && !DATE_KINDS.includes(fc.kind)) errs.push(`${at}: periods only apply to a date or datetime filter column.`);
         else if (!Array.isArray(b.periods) || b.periods.length < 2 || b.periods.length > 5) errs.push(`${at}: periods must list 2 to 5 periods.`);
@@ -1058,7 +1172,7 @@ export function validateSpec(spec) {
       if (!Array.isArray(b.cols) || b.cols.length < 1 || b.cols.length > SEARCH_COLS_MAX) errs.push(`${at}: search cols must list 1 to ${SEARCH_COLS_MAX} text columns.`);
       else {
         if (new Set(b.cols).size !== b.cols.length) errs.push(`${at}: search cols must not repeat.`);
-        for (const k of b.cols) col(k, ['text'], 'search column', ['choice']);
+        for (const k of b.cols) col(k, ['text'], 'search column', ['choice', 'longtext', 'tags']);
       }
       if (b.placeholder != null && !(typeof b.placeholder === 'string' && b.placeholder.length <= SEARCH_PLACEHOLDER_MAX)) errs.push(`${at}: placeholder must be short text (${SEARCH_PLACEHOLDER_MAX} characters at most).`);
       return;
@@ -1194,6 +1308,11 @@ export function validateSpec(spec) {
     }
   }
 
+  // 0.14.0 specs may hold 100 nodes per screen; older ones keep 60. Screen-level blocks inside containers count toward
+  // the per-screen filter, search and calculator limits.
+  const toolkitSpec = isToolkitSpec(spec);
+  const nodeLimit = toolkitSpec ? MAX_NODES_PER_SCREEN_V2 : MAX_NODES_PER_SCREEN;
+  const levelTypes = (blocks) => { const out = []; const go = (n) => { if (!n || typeof n !== 'object' || out.length > 999) return; out.push(n.type); if (isContainerType(n.type) && Array.isArray(n.children)) n.children.forEach(go); }; blocks.forEach(go); return out; };
   if (v2) {
     spec.screens.forEach((sc) => {
       if (!sc || typeof sc !== 'object') return;
@@ -1202,22 +1321,38 @@ export function validateSpec(spec) {
       if (!Array.isArray(sc.blocks) || sc.blocks.length === 0) { errs.push(`${label}: blocks must list at least one block.`); return; }
       if (sc.blocks.length > MAX_BLOCKS_PER_SCREEN) errs.push(`${label}: at most ${MAX_BLOCKS_PER_SCREEN} blocks per screen.`);
       sc.blocks.forEach((b, i) => checkBlock(b, `${label}, block ${i + 1}`, sc.id));
-      if (sc.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`${label}: at most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
-      if (sc.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
-      if (sc.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
-      if (sc.blocks.filter((b) => b && b.type === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`${label}: at most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
+      // 0.14.0: the header style, and the one node a "hero" header shows in its band.
+      if (sc.header != null && !HEADERS.includes(sc.header)) errs.push(`${label}: header must be one of ${HEADERS.join(', ')}.`);
+      if (sc.header === 'hero' && sc.hero == null) errs.push(`${label}: header "hero" needs a hero node (usually a number).`);
+      if (sc.hero != null) {
+        if (sc.header !== 'hero') errs.push(`${label}: hero needs "header": "hero".`);
+        if (!sc.hero || typeof sc.hero !== 'object' || Array.isArray(sc.hero) || !isToolkitType(sc.hero.type)) errs.push(`${label}: hero must be an element or a container (usually a number), not "${sc.hero && typeof sc.hero === 'object' ? sc.hero.type : sc.hero}".`);
+        else checkNode(sc.hero, `${label}, hero`, { screenId: sc.id, rows: [], tdepth: 0, level: 0 });
+      }
+      const heroNodes = sc.hero && typeof sc.hero === 'object' ? countNodes(sc.hero) : 0;
+      if (sc.blocks.reduce((n, b) => n + countNodes(b), 0) + heroNodes > nodeLimit) errs.push(`${label}: at most ${nodeLimit} blocks and nested items per screen.`);
+      const types = levelTypes(sc.blocks);
+      if (types.filter((t) => t === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
+      if (types.filter((t) => t === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`${label}: at most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
+      if (types.filter((t) => t === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`${label}: at most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
     });
     for (const id of screenIds) {
       if (id !== spec.screens[0].id && !targets.has(id)) errs.push(`Screen "${id}" can't be reached: add a button or form "then" that goes to it.`);
     }
   } else {
     spec.blocks.forEach((b, i) => checkBlock(b, `Block ${i + 1}`, 'home'));
-    if (spec.blocks.reduce((n, b) => n + countNodes(b), 0) > MAX_NODES_PER_SCREEN) errs.push(`At most ${MAX_NODES_PER_SCREEN} blocks and nested items per screen.`);
-    if (spec.blocks.filter((b) => b && b.type === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
-    if (spec.blocks.filter((b) => b && b.type === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
-    if (spec.blocks.filter((b) => b && b.type === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`At most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
+    if (spec.blocks.reduce((n, b) => n + countNodes(b), 0) > nodeLimit) errs.push(`At most ${nodeLimit} blocks and nested items per screen.`);
+    const types = levelTypes(spec.blocks);
+    if (types.filter((t) => t === 'filter').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} filter blocks per screen.`);
+    if (types.filter((t) => t === 'search').length > MAX_FILTERS_PER_SCREEN) errs.push(`At most ${MAX_FILTERS_PER_SCREEN} search blocks per screen.`);
+    if (types.filter((t) => t === 'calculator').length > CALC_MAX_PER_SCREEN) errs.push(`At most ${CALC_MAX_PER_SCREEN} calculator blocks per screen.`);
   }
   if (spec.tools !== undefined) errs.push(...validateTools(spec, slots, v2 ? screenIds : new Set(['home'])));
+  // 0.14.0 pieces need "minVersion": "0.14.0" or later, so an older OneBase says "needs a newer OneBase" instead of failing.
+  if (!toolkitSpec) {
+    const used = FEATURES_0_14.filter((f) => { try { return f.uses(spec); } catch { return false; } }).map((f) => f.name);
+    if (used.length) errs.push(`This interface uses ${used.join(', ')}, which need OneBase ${MIN_VERSION_TOOLKIT}. Add "minVersion": "${MIN_VERSION_TOOLKIT}" to the spec.`);
+  }
   return errs;
 }
 
@@ -1236,7 +1371,7 @@ export const TOOL_PARAMS_MAX = 8;
 export const TOOL_TEXT_MAX = 200; // longest text a tool param accepts (maxLength in the derived schema)
 const TOOL_KEYS = ['name', 'description', 'op', 'slot', 'scope', 'params', 'where', 'returns', 'sort', 'limit', 'rows', 'agg', 'col', 'range', 'set', 'screen'];
 const TOOL_PARAM_KEYS = ['kind', 'options', 'min', 'max', 'whole', 'optional', 'label'];
-const TOOL_PARAM_KINDS = KINDS.filter((k) => k !== 'ref'); // a ref is never a param: scope fills it
+const TOOL_PARAM_KINDS = KINDS_0_13.filter((k) => k !== 'ref'); // a ref is never a param: scope fills it
 const isPlainObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export function validateTools(spec, slots, screenIds) {

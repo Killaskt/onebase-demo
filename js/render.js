@@ -3,6 +3,9 @@ import { query, run, qi, batch } from './db.js';
 import { screenById, homeScreenId, blockAt, scopeOf, needOf, screensOf, canWrite, nodeAt, isTokenLike, isChildFlow, flowParentRef, relatedRefPairs, whenHolds, fieldSettings, fmtDuration, parseDuration, useSegmented, ratingMax, FIELD_CONTROLS, COLLECTION_DEFAULT_LIMIT, COLLECTION_MAX_LIMIT, DATE_KINDS, FILTER_PERIODS, ROW_CALCS, DAY_CALCS, refsTo, walkNodes, reorderTargets, moveIds, positionPairs, likePattern, formatShareDate, shareText as buildShareText } from './spec.js';
 import { timerView, elapsedSeconds } from './timers.js';
 import { parseExpr, evalExpr } from './expr.js';
+import { hasTagCond, parseTags, formatTags, tagsText } from './tags.js';
+import { resolveValue, trendValue } from './values.js';
+import { isAggValue } from './toolkit.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -44,9 +47,10 @@ export function fmtStars(v, total) {
   const on = Math.max(0, Math.min(t, Math.round(n)));
   return '★'.repeat(on) + '☆'.repeat(t - on);
 }
-function fmt(v, meta, opts = {}) {
+export function fmt(v, meta, opts = {}) {
   if (meta && meta.kind === 'boolean') return isTrue(v) ? '✓' : '';
   if (v === null || v === undefined || v === '') return '—';
+  if (meta && meta.kind === 'tags') return tagsText(v) || '—'; // 0.14.0: the tags as plain "a, b" text
   if (meta && meta.kind === 'duration') { const d = fmtDuration(v); return d === '' ? String(v) : d; }
   if (meta && meta.kind === 'number' && meta.format === 'stars') return fmtStars(v, meta.max);
   if (meta && meta.kind === 'date') return fmtDate(v);
@@ -199,20 +203,20 @@ function resolveScope(b, ctx) {
   return { ok: true, ...sc, id };
 }
 // SQL condition (and its parameter) for a scoped list or stats block.
-function scopeCond(b, h, ctx) {
+export function scopeCond(b, h, ctx) {
   const r = resolveScope(b, ctx);
   if (!r) return null;
   if (!r.ok) return { sql: '0', params: [] };
   return { sql: r.same ? 'rowid = ?' : `${h.C(b.slot, r.ref)} = ?`, params: [r.id] };
 }
-const andWhere = (conds) => (conds.length ? `WHERE ${conds.join(' AND ')}` : '');
+export const andWhere = (conds) => (conds.length ? `WHERE ${conds.join(' AND ')}` : '');
 
 // ---- where, range and user filters (slice 3). Values are always bound with ?, identifiers go through qi(). ----
 
 // "Now" for period boundaries. Tests pin it with setNow(date); null means the real clock.
 let pinnedNow = null;
 export function setNow(d) { pinnedNow = d ? new Date(d) : null; }
-const currentNow = () => (pinnedNow ? new Date(pinnedNow) : new Date());
+export const currentNow = () => (pinnedNow ? new Date(pinnedNow) : new Date());
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 // Inclusive day bounds ('YYYY-MM-DD', device-local time) of a period. Weeks run Monday to Sunday.
@@ -239,6 +243,7 @@ export function rangeCond(h, slot, colKey, period, now) {
 }
 const SQL_OPS = { eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
 export function whereCond(h, slot, w) {
+  if (w.op === 'has') return hasTagCond(h, slot, w.col, w.value); // 0.14.0: a tags column holds this tag
   const meta = h.meta(slot, w.col);
   const op = SQL_OPS[w.op];
   const col = h.C(slot, w.col);
@@ -264,7 +269,7 @@ function searchText(ctx, ref) {
   return typeof v === 'string' ? v.trim().slice(0, 100) : '';
 }
 // All extra conditions for a stats, chart or list block: its where and range, then the filter blocks of the screen on the same slot.
-function extraConds(b, h, ctx) {
+export function extraConds(b, h, ctx) {
   const out = [];
   const now = ctx.now || currentNow();
   for (const w of b.where || []) out.push(whereCond(h, b.slot, w));
@@ -289,7 +294,7 @@ function extraConds(b, h, ctx) {
       if (p !== 'all') { const c = rangeCond(h, fb.slot, fb.col, p, now); if (c) out.push(c); }
     } else {
       const v = filterSel(fb, ref, ctx, false);
-      if (v !== null) out.push({ sql: `${h.C(fb.slot, fb.col)} = ?`, params: [v] });
+      if (v !== null) out.push(fm.kind === 'tags' ? hasTagCond(h, fb.slot, fb.col, v) : { sql: `${h.C(fb.slot, fb.col)} = ?`, params: [v] });
     }
   });
   return out;
@@ -794,7 +799,7 @@ function buttonBlock(b, group) {
 // Counts the queries collections run (tests read it to check one query per nesting level).
 // A test may set collectionStats.log = [] to capture each statement with its parameters.
 export const collectionStats = { queries: 0, log: null };
-const cq = (sql, params) => { collectionStats.queries++; if (collectionStats.log) collectionStats.log.push({ sql, params }); return query(sql, params); };
+export const cq = (sql, params) => { collectionStats.queries++; if (collectionStats.log) collectionStats.log.push({ sql, params }); return query(sql, params); };
 
 const ymdNow = () => { const d = currentNow(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const nowStamp = () => nowIso(currentNow());
@@ -845,6 +850,7 @@ const groupLabel = (g) => (g.value === null || g.value === undefined || g.value 
 // Text shown by a template (title, subtitle, value, badge): plain text, $row.col or $now. Empty when there is nothing to show.
 function nodeText(v, h, rc, ctx, cache, badge = false) {
   if (v == null || v === '') return '';
+  if (isAggValue(v)) return resolveValue(v, h, rc, ctx, cache || new Map()).text; // 0.14.0 table aggregate
   if (isCalcObj(v)) {
     const r = evalCalc(v, h, rc, ctx, cache || new Map());
     if (!r || r.text === '') return '';
@@ -879,7 +885,7 @@ function moneyMeta(h, slot, cols) {
   for (const col of cols) { const m = col && h.meta(slot, col); if (m && m.format === 'currency') return { kind: 'number', format: 'currency' }; }
   return null;
 }
-function calcFmt(v, meta) {
+export function calcFmt(v, meta) {
   if (isBlank(v)) return '';
   if (meta && meta.kind === 'duration') return fmtDuration(v);
   if (meta && (meta.kind !== 'number' || meta.format)) return fmt(v, meta);
@@ -949,7 +955,8 @@ function dayCalc(c, h, ctx, cache) {
   return val;
 }
 // One calc for the enclosing row chain rc: { raw, text, live? }, or null when it can't be worked out here.
-function evalCalc(c, h, rc, ctx, cache) {
+export function evalCalc(c, h, rc, ctx, cache) {
+  if (c.calc === 'trend') return trendValue(c, h, ctx, cache); // 0.14.0 (js/values.js)
   const row = rc[rc.length - 1];
   const now = ctx.now || currentNow();
   if (ROW_CALCS.includes(c.calc)) {
@@ -988,7 +995,7 @@ function calcsOf(t, out = []) {
 function batchCalcs(tpl, rows, slot, h, ctx, cache) {
   if (!rows.length) return;
   for (const c of calcsOf(tpl)) {
-    if (ROW_CALCS.includes(c.calc) || DAY_CALCS.includes(c.calc)) continue;
+    if (ROW_CALCS.includes(c.calc) || DAY_CALCS.includes(c.calc) || c.calc === 'trend') continue;
     try { rollupBatch(c, h, ctx, cache, rows.map((r) => r.id), slot); } catch (e) { console.error(e); }
   }
 }
@@ -1269,6 +1276,7 @@ function coerceLiteral(meta, v) {
   if (v === null || v === undefined) return null;
   if (meta.kind === 'boolean') return isTrue(v) ? 1 : 0;
   if (meta.kind === 'number') return meta.whole === true ? Math.round(Number(v)) : Number(v);
+  if (meta.kind === 'tags') return formatTags(v);
   return v;
 }
 
@@ -1604,6 +1612,9 @@ export function typedValue(v, meta, f, label) {
     if (!Array.isArray(meta.options) || !meta.options.includes(v)) throw new Error(`${label} must be one of: ${(meta.options || []).join(', ')}.`);
     return v;
   }
+  // 0.14.0: tags typed as "a, b" (or sent as a JSON array) are stored as a JSON array; long text keeps its line breaks.
+  if (meta.kind === 'tags') return formatTags(parseTags(v));
+  if (meta.kind === 'longtext') return String(v).replace(/\r\n?/g, '\n');
   return v;
 }
 
@@ -1699,6 +1710,7 @@ export function editFields(iface, slot, id) {
     else if (c.kind === 'date') value = value.slice(0, 10);
     else if (c.kind === 'datetime') value = value.replace(' ', 'T').slice(0, 16);
     else if (c.kind === 'duration') value = fmtDuration(raw);
+    else if (c.kind === 'tags') value = tagsText(raw);
     // The first form field for this column on any screen decides how it is edited (options, control, min, max, step...).
     const ff = fieldSettings(iface.spec, slot, c.key);
     const d = fieldDesc(ff, c, true);

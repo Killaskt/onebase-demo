@@ -1,7 +1,7 @@
 // Offline support. Everything the app needs is precached on install.
 // Requests go network-first so a new deploy shows up immediately when online,
 // and fall back to the cache when offline.
-const CACHE = 'onebase-0.13.0'; // keep in step with VERSION in js/version.js
+const CACHE = 'onebase-0.14.0'; // keep in step with VERSION in js/version.js
 importScripts('js/share-core.js'); // Android share target (L6): the pure part, js/share-core.js (sets self.OneBaseShare)
 const FILES = [
   './',
@@ -15,6 +15,9 @@ const FILES = [
   'js/seed.js',
   'js/spec.js',
   'js/render.js',
+  'js/toolkit.js',
+  'js/values.js',
+  'js/tags.js',
   'js/timers.js',
   'js/expr.js',
   'js/rows.js',

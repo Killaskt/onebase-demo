@@ -10,6 +10,8 @@ const DB_ADAPTER = path.resolve(__dirname, 'src/db.js');
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
 config.watchFolders = [...(config.watchFolders || []), SHARED];
+// expo-sqlite on the web (the preview in a browser) loads a .wasm file; Metro must treat it as an asset.
+if (!config.resolver.assetExts.includes('wasm')) config.resolver.assetExts.push('wasm');
 
 const upstream = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {

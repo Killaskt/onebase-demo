@@ -88,7 +88,7 @@ The prompt teaches the model to design like an app developer:
 Drawing is split from data so the web and the iPhone app show the same numbers. `render-model.js` is browser-free: it
 turns a block (or toolkit node) plus the database into a plain JSON object, and each platform draws it. The web turns
 the model into HTML (`render.js`, `render-toolkit.js`, byte-identical to before; guarded by `toolkit-regression` and
-`tests/unit/render-model.test.mjs`). The phone will turn it into React Native views (slice 2).
+`tests/unit/render-model.test.mjs`). The phone turns it into React Native views (`mobile/src/render/`, RN-6 slice 2) and handles taps with `js/render-actions.js`.
 
 Entry points: `screenModel(iface, screenId, {filters, now, closed, row})` gives `{ id, title, header, hero, blocks }`;
 `blockModel(b, ref, iface, ctx)` and `nodeModel(n, addr, env)` give one block or node (`modelEnv(iface, ctx)` makes the
@@ -113,3 +113,34 @@ Not yet modelled (come back `{ unsupported: true }`, web unchanged): `pager`, `i
 `heatmap`, `sparkline`, `backlinks`, `collection`, `card`, `calculator`, `timer`, `progress`, `action`, `note`.
 The web still draws the form's HTML, the list rule panel, goal charts and link-button groups itself; it uses the model
 for the form's scope note, starting values and suggestions.
+
+### Actions (`js/render-actions.js`)
+
+The `{ act, args }` descriptors in a model are handled by plain functions the phone calls (the web keeps its own
+`data-act` handlers in `app.js` and does not import this file). Browser-free; nothing returns HTML.
+
+View state (kept by the caller, in memory, as on the web): `view = { stack: ['home', 'detail:12'], filters: { 'history.1': 'year', 'history.0': 'typed text' } }`.
+A stack entry is `screen` or `screen:rowId`. `initialView(iface)`, `normalizeView`, `currentScreen(iface, view)` (`{ id, row }`,
+what `screenModel(iface, id, { row, filters })` takes), `tabScreens(iface)`.
+
+`perform(iface, view, action, payload)` is the one entry point. Every call returns the NEW view (a copy) and never throws for
+input a person can cause:
+
+| result | shape |
+| --- | --- |
+| done | `{ ok: true, view, message?, rowId?, table? }` (`message` is a short toast text such as `Saved to games`) |
+| refused | `{ ok: false, message, view }` (the view is unchanged) |
+| not handled | `{ ok: false, message: 'Not on the phone yet.', unsupported: true, view }` |
+
+| act | args (payload) | does |
+| --- | --- | --- |
+| `submit-form` | `{ block }` (`payload.values`: `{ column: text }`) | `render.js` `submitForm`: the web's validation, coercions, stamp and position rules, then `INSERT` into the bound table; applies the form's `then`. Dates must be real dates here (the web leaves that to the browser's picker). `rowId` is the new row. |
+| `filter-set` | `{ block, value }` | period of a date filter, or a value (`''` = All); invalid periods are refused |
+| `search-set` / `search-clear` | `{ block }` (`payload.text`) | search text lives in `view.filters[ref]` |
+| `go` | `{ to }` (`'back'` pops) | push a screen |
+| `open-row` | `{ to, row }` | push `to:row`, a detail screen for that row |
+| `open-tab` | `{ screen }` | phone only: replace the stack with a tab's screen |
+| `flow-start` / `flow-finish` | `{ slot }` | `startFlow` (goes to the flow's screen) / `finishFlow` (back to home; refused with a message while child rows are open) |
+
+Not handled yet (the model has no phone handler): `edit-row`, `edit-rule`, `list-share`, `open-app`, row controls. Delete and
+Undo are not in the model (the web does them in a sheet through `rows.js` `deleteRows` / `restoreRows`).

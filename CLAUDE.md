@@ -39,8 +39,13 @@ our Supabase edge function `ai`; people can also use their own Anthropic key on 
 - **Docs:** every change updates the matching `docs/*.md`, `PROJECT.md` Status, and Notion (Handoff page + log).
 
 ## Commands
-- Unit: `npm run test:unit` (~1300 tests, ~1 min).
-- e2e: `PORT=8800 node tests/serve.mjs &` then `PW_PORT=8800 npx playwright test --trace off` (pick a free port per worktree).
+- **Default check (cheap on tokens):** `npm run check` (unit + release guards, ~25 s) prints only counts and failing test
+  names. `npm run check:all` adds e2e (own server on a free port; known local-only failures listed apart). For routine
+  changes run `npm run check` locally and let CI run e2e on the PR; run `check:all` for UI or layout changes.
+- Release guards (in the unit suite, so in CI): every prompt hash is in `supabase/allowed-prompt-hashes.json` (mirror of
+  the server allow-list), and `VERSION` matches the `sw.js` CACHE.
+- Unit (full output): `npm run test:unit` (~2100 tests, ~25 s).
+- e2e (full output): `PORT=8800 node tests/serve.mjs &` then `PW_PORT=8800 npx playwright test --trace off` (pick a free port per worktree).
 - **Known local-only e2e failures:** `tests/e2e/floating-nav.spec.mjs` ~344 and ~376 fail locally on every branch
   including main; CI is green. Anything else failing is real.
 - Prompt hash (after changing a system prompt): `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs [--chat|--map|--photo]`.

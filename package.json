@@ -11,7 +11,9 @@
     "test:live": "node --test --import ./tests/setup.mjs \"tests/live/*.test.mjs\"",
     "eval": "node --import ./tests/setup.mjs tests/eval/run.mjs",
     "eval:import": "node --import ./tests/setup.mjs tests/eval/import-quality.mjs",
-    "eval:publish": "node --import ./tests/setup.mjs tests/eval/publish.mjs"
+    "eval:publish": "node --import ./tests/setup.mjs tests/eval/publish.mjs",
+    "check": "node scripts/check.mjs",
+    "check:all": "node scripts/check.mjs --e2e"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

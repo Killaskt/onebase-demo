@@ -70,6 +70,14 @@ connector tables: a Fitness app on `workouts` + `steps_daily` + `body_weight`, a
 - **In CI and in cloud sessions** (no Mac): Jest (`jest-expo`) for screens and connectors with native modules mocked;
   `node --test` for the shared core and the db adapter (run against Node's built-in SQLite, same SQL); a bundle check
   (`npx expo export`) so a broken import fails before it reaches your phone.
+- **No Mac (Shaz's setup, decided 2026-12-12): EAS Build on Expo's cloud Macs**, from the Windows laptop.
+  `mobile/eas.json` has three profiles: `development` (dev client, internal/ad hoc), `preview` (internal) and
+  `production` (TestFlight via `eas submit`). One-time steps on the laptop: Node 22, clone the repo, `cd mobile && npm ci`,
+  `npm i -g eas-cli`, `eas login`, `eas init`, set the real bundle id in `app.json`, `eas device:create` (open the link
+  on the iPhone to register it), then `eas build -p ios --profile development` (Shaz signs in to Apple in that prompt
+  himself; never share Apple or Expo credentials). Install from the build link, turn on iPhone Developer Mode, then
+  `npx expo start --tunnel` on the laptop and open it in the dev client. Rebuild only when native modules or config
+  change. No iOS simulator without a Mac, so device checks run on the phone.
 - **On the device:** Maestro flows (first run, import, open an app) once the dev build exists.
 
 ## Tickets (order of work)

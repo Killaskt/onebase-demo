@@ -32,7 +32,7 @@ data is.
 | D11 | The builder | Stays fully in the app and keeps improving (long-term goal). The first screen and App Store page lead with your data, not "build any app". |
 | D12 | Paid plan contents | Paid = about 5x the free AI (Sonnet builds and edits) plus end-to-end encrypted backup and sync across devices; Strava and bank feeds join paid when built. Data and apps are never paywalled: always open, export and use them free. |
 | D13 | Price | $4.99/month or $39/year through Apple in-app purchase (15% small-business rate). Testers get everything free; charging starts at App Store launch. Ask the 5 testers at week 2 whether they'd pay this. |
-| D14 | Cloud stance | Private by design, not "never touches a server". Free: OneBase copies the database to the person's own iCloud Drive (daily and after big imports) and restores it in-app; no OneBase server. Paid: end-to-end encrypted sync on our server: encrypted on the phone, we store only data we can't read; works later for web and Android. |
+| D14 | Cloud stance | Private by design, not "never touches a server". Free: OneBase copies the database to the person's own iCloud Drive (daily and after big imports) and restores it in-app; no OneBase server. Free, always: export the whole database or any table (CSV) and save it anywhere (Files, AirDrop, email), and restore from that file. Paid: end-to-end encrypted sync on our server: encrypted on the phone, we store only data we can't read; works later for web and Android. |
 | D15 | Recovery | Recovery key, we can't recover. A new device unlocks from any signed-in device, or with a recovery key shown once (saved to a password manager or Keychain). Lose every device and the key and the data is gone; setup says so plainly. |
 
 ## Requirements
@@ -92,7 +92,11 @@ Each requirement has a "done when". IDs match the Notion tickets.
 - OneBase copies it to the person's iCloud Drive once a day and after big imports; keeps the last 7 copies.
 - Restore from inside the app: on a new phone, after a reinstall, or "go back to yesterday" (confirm first, safety
   copy of the current database first, never an automatic wipe).
-- **Done when:** delete and reinstall the app, restore from iCloud, and every table and app is back.
+- **Export to save your data (free, always):** My Base's Back up (the whole database file) and Export CSV (per
+  table) already exist on the web (`docs/my-base.md`). On iPhone they open the iOS share sheet, so people can save to
+  Files, AirDrop it, or email it to themselves. Restore takes that file back (same confirm and safety copy).
+- **Done when:** delete and reinstall the app, restore from iCloud, and every table and app is back; and an exported
+  backup file saved to Files restores the same way.
 
 ### Later (after TestFlight, not in v1)
 - **P1. Paid plan** (D12, D13): in-app purchase, a larger AI allowance on the server (the plan UI still shows only

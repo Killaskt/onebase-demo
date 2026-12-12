@@ -34,6 +34,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerStyle: { backgroundColor: t.bg }, headerTintColor: t.ink, headerTitleStyle: { fontWeight: FONT.semi }, headerShadowVisible: false, contentStyle: { backgroundColor: t.bg } }}>
         <Stack.Screen name="index" options={{ title: 'OneBase' }} />
         <Stack.Screen name="app/[id]" options={{ title: '' }} />
+        <Stack.Screen name="welcome" options={{ headerShown: false, gestureEnabled: false }} />
       </Stack>
     </>
   );

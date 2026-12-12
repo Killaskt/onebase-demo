@@ -5,7 +5,7 @@ import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDatabase } from './sqlite-node.mjs';
 import * as db from '../src/db.js';
-import { openStore, loadInterfaces, getInterface } from '../src/store.js';
+import { openStore, loadInterfaces, getInterface, finishFirstRun } from '../src/store.js';
 import { installStarter, withStarterClock } from '../../tests/fixtures/starter-scenarios.mjs';
 import { screenModel } from '../../js/render-model.js';
 import { GALLERY } from '../../js/gallery.js';
@@ -174,7 +174,7 @@ describe('navigation', () => {
   test('descriptors the phone has no handler for are flagged, never thrown', () => {
     const iface = bowling();
     const view = A.initialView(iface);
-    for (const act of ['edit-row', 'edit-rule', 'list-share', 'open-app', 'zzz']) {
+    for (const act of ['edit-rule', 'list-share', 'open-app', 'zzz']) {
       const r = A.perform(iface, view, { act, args: {} });
       assert.equal(r.ok, false, act);
       assert.equal(r.unsupported, true, act);
@@ -219,11 +219,14 @@ describe('flows (start and finish)', () => {
 });
 
 describe('first open on the phone: the store', () => {
-  test('a fresh database gets the web first run: the starter apps, sample data, bookkeeping tables', () => {
+  test('a fresh database has no apps until first run; "Something else" then gets the web first run: the starter apps and sample data', () => {
     const r = openStore(openTestDatabase());
     assert.equal(r.fresh, true);
+    assert.equal(r.firstRun, true);
+    assert.equal(loadInterfaces().length, 0);
+    assert.equal(finishFirstRun('other'), null);
     const list = loadInterfaces();
-    assert.equal(r.interfaces, list.length);
+    assert.ok(list.length >= 3);
     assert.deepEqual(list.map((i) => i.source).slice(0, 3), ['bowling', 'stats', 'expenses']);
     assert.ok(list.every((i) => i.origin === 'built-in'));
     assert.ok(db.rowCount('games') > 0 && db.rowCount('expenses') > 0);
@@ -236,9 +239,11 @@ describe('first open on the phone: the store', () => {
     const second = openStore(conn);
     assert.equal(second.fresh, false);
     assert.equal(second.interfaces, first.interfaces);
+    assert.equal(second.firstRun, true, 'still to do until a goal is chosen');
   });
   test('every installed app draws every screen without a block error, and a form on each starter saves', () => {
     openStore(openTestDatabase());
+    finishFirstRun('other');
     for (const iface of loadInterfaces()) {
       for (const s of screensOf(iface.spec)) {
         const m = screenModel(iface, s.id);

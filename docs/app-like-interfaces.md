@@ -142,5 +142,21 @@ input a person can cause:
 | `open-tab` | `{ screen }` | phone only: replace the stack with a tab's screen |
 | `flow-start` / `flow-finish` | `{ slot }` | `startFlow` (goes to the flow's screen) / `finishFlow` (back to home; refused with a message while child rows are open) |
 
-Not handled yet (the model has no phone handler): `edit-row`, `edit-rule`, `list-share`, `open-app`, row controls. Delete and
-Undo are not in the model (the web does them in a sheet through `rows.js` `deleteRows` / `restoreRows`).
+| `edit-row` | `{ block, row }` | the list's `edit` descriptor (only a list with `edit: true` on a writable slot). Returns `sheet: { block, slot, row, table, label, canDelete, fields }`, the web's `editFields` pre-filled; the phone draws the sheet |
+| `update-row` | `{ block, row }` (`payload.values`) | phone only (the sheet's Save): `render.js` `updateRow`, the web's coercions; typed dates must be real dates, as in a form |
+| `delete-row` | `{ block, row }` (`payload.confirm`) | phone only (the sheet's Delete): `rows.js` `deleteImpact` then `deleteRows`. A blocked delete is refused with the reason; a row with linked rows comes back `{ ok: false, needsConfirm: true, summary }` until asked again with `confirm: true`. Success returns `undo: { label, captured }` and drops detail screens whose row is gone |
+| `undo` | `{}` (`payload.captured`) | phone only: `rows.js` `restoreRows` with the `captured` rows from the delete (same ids); a second Undo is refused |
+
+The caller keeps the sheet and the Undo toast (8 seconds, as the web): `perform` stays a pure function of its arguments.
+
+Not handled yet (the model has no phone handler): `edit-rule`, `list-share`, `open-app`, row controls.
+
+### First run on the phone (`mobile/src/store.js`, `mobile/src/app/welcome.tsx`, `js/native-apps.js`)
+
+A new install has no apps. Three screens: goal (Fitness, Money, Something else), data (what that goal can bring; Apple Health
+and file import are shown disabled, "coming soon"; "I'll type it in" works), then the app. `finishFirstRun(goal, data)` installs a
+ready-made spec with no AI call and no network, and records `first_run = done` in the `_ob_meta` table of the database (not
+AsyncStorage). Fitness is `FITNESS_SPEC` in `js/native-apps.js`, bound to the Apple Health tables (`workouts`, `steps_daily`,
+`body_weight`, created with `ensureConnector(HEALTH)`), so Health rows land in the same app later. Money is the Spend Log starter on
+an empty `expenses` table. Something else installs the starters with sample data, as the web does. A database that already has
+apps but no mark (an earlier build) counts as done.

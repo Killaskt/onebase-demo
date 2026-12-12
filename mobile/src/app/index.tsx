@@ -1,9 +1,8 @@
-// Home: the apps stored on this device. The starters were installed on the first open (src/store.js openStore), the way
-// the web does its first run, so there is nothing to choose before the first app opens.
-import { useFocusEffect, useRouter } from 'expo-router';
+// Home: the apps stored on this device. A new install goes to first run (welcome.tsx) before it gets here.
+import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { loadInterfaces, type Interface } from '../store';
+import { firstRunDone, loadInterfaces, type Interface } from '../store';
 import { FONT, RADIUS, useTheme } from '../render/theme';
 
 export default function Home() {
@@ -11,6 +10,7 @@ export default function Home() {
   const router = useRouter();
   const [apps, setApps] = useState<Interface[]>([]);
   useFocusEffect(useCallback(() => { setApps(loadInterfaces()); }, []));
+  if (!firstRunDone()) return <Redirect href="/welcome" />; // a new install picks a goal first (src/app/welcome.tsx)
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={s.content} style={{ backgroundColor: t.bg }}>
       <Text accessibilityRole="header" style={{ color: t.ink, fontSize: 28, fontWeight: FONT.semi }}>Your apps</Text>

@@ -7,4 +7,4 @@ export type ActionResult = { ok: boolean; message?: string; unsupported?: boolea
 /** run(action, payload) is supplied by the screen; components only call it. */
 export type RunAction = (action: Action, payload?: { values?: Record<string, string>; text?: string }) => ActionResult;
 /** What perform() (js/render-actions.js) gives back: the new view, and a message to show. */
-export type PerformResult = { ok: boolean; message?: string; unsupported?: boolean; rowId?: number | null; view?: { stack: string[]; filters: Record<string, string | null> } };
+export type PerformResult = { ok: boolean; message?: string; unsupported?: boolean; rowId?: number | null; sheet?: import('./EditSheet').Sheet; undo?: { label: string; captured: unknown[] }; needsConfirm?: boolean; summary?: string[]; view?: { stack: string[]; filters: Record<string, string | null> } };

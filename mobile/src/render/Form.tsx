@@ -30,7 +30,7 @@ function Chips({ options, value, onPick, t }: { options: string[]; value: string
   );
 }
 
-function Field({ f, value, set, t }: { f: M; value: string; set: (v: string) => void; t: Theme }) {
+export function Field({ f, value, set, t }: { f: M; value: string; set: (v: string) => void; t: Theme }) {
   const input = { color: t.ink, backgroundColor: t.card, borderColor: t.line };
   const hint = f.placeholder || (f.optional ? 'Optional' : '');
   if (f.kind === 'boolean') {

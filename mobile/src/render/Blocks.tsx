@@ -1,8 +1,11 @@
 // Stats, filter chips, search, list and button blocks.
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRun } from './context';
 import { FONT, RADIUS, useTheme } from './theme';
 import type { M } from './types';
+
+// The field's own box is the container around it; on the web build the browser adds a focus outline inside it (visible in dark mode).
+const NO_OUTLINE = Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 } as object) : null;
 
 export function StatsBlock({ model }: { model: M }) {
   const t = useTheme();
@@ -57,7 +60,7 @@ export function SearchBlock({ model }: { model: M }) {
     <View style={[s.search, { backgroundColor: t.card, borderColor: t.line }]}>
       <TextInput
         value={model.text} onChangeText={set} placeholder={model.placeholder} placeholderTextColor={t.ink3} accessibilityLabel={model.ariaLabel}
-        autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="never" style={{ flex: 1, color: t.ink, fontSize: 16, minHeight: 44 }}
+        autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="never" style={[{ flex: 1, color: t.ink, fontSize: 16, minHeight: 44 }, NO_OUTLINE]}
       />
       {model.text ? <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => run(model.clear)}><Text style={{ color: t.ink3, fontSize: 18 }}>✕</Text></Pressable> : null}
     </View>
@@ -86,9 +89,19 @@ export function ListBlock({ model }: { model: M }) {
             </>
           );
           const style = [s.row, i > 0 && { borderTopWidth: 1, borderTopColor: t.line }];
-          return r.open
-            ? <Pressable key={r.id} accessibilityRole="button" accessibilityLabel={r.label} onPress={() => run(r.open)} style={style}>{inner}</Pressable>
-            : <View key={r.id} style={style} accessibilityLabel={r.label}>{inner}</View>;
+          // A row that opens a screen opens it on tap (and shows a pencil for editing); a row that only edits opens the sheet on tap.
+          if (r.open && r.edit) {
+            return (
+              <View key={r.id} style={[style, { paddingRight: 4 }]}>
+                <Pressable accessibilityRole="button" accessibilityLabel={r.label} onPress={() => run(r.open)} style={s.rowMain}>{inner}</Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${r.label}`} hitSlop={4} onPress={() => run(r.edit)} style={s.pencil}><Text style={{ color: t.ink3, fontSize: 18 }}>✎</Text></Pressable>
+              </View>
+            );
+          }
+          if (r.open || r.edit) {
+            return <Pressable key={r.id} accessibilityRole="button" accessibilityLabel={r.edit ? `Edit ${r.label}` : r.label} onPress={() => run(r.open || r.edit)} style={style}>{inner}{r.edit ? <Text style={{ color: t.ink3, fontSize: 16 }}>✎</Text> : null}</Pressable>;
+          }
+          return <View key={r.id} style={style} accessibilityLabel={r.label}>{inner}</View>;
         })}
       </View>
     </View>
@@ -118,5 +131,7 @@ const s = StyleSheet.create({
   search: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, gap: 8 },
   list: { borderWidth: 1, borderRadius: RADIUS, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, minHeight: 52 },
+  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pencil: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   button: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
 });

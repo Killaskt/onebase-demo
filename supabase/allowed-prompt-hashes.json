@@ -1,0 +1,18 @@
+{
+  "_note": "Mirror of ops_config.allowed_prompt_hashes on the live server (not secret). When a system prompt changes: add its new hash to the server FIRST (see .claude/skills/onebase-ai-deploy), then add it here. Keep old hashes. tests/unit/release-guards.test.mjs fails if a current prompt's hash is missing.",
+  "hashes": [
+    "456fc762ddae75b664ee004f510a7ba1241cfd70d0744461e9a561df60ca887d",
+    "bac490532b8dbfbeaba938d72f5ffac452938c07a9b0619c7a7278e6ee3086e2",
+    "d000ed436fe7efeca6ce3415edd3d3a49f8596717c0c89914c114420879a4235",
+    "87df1ada984a2a57fede20cff0f7b1ad11162d27dc7df8f39c3b6a4da9ae2730",
+    "e9eed75837652d9f765291cfe3efe3304640ab39666440145ba953cd4e689661",
+    "0c56ba3d0fd0e412ee4dd1d417f8b42ea2912ba4ae504a8799522b93f1a1f6a0",
+    "c447da373e33bf521d6bf4aa1c1880da350f0e34d1f4e4e511ce069e5e7dc551",
+    "e39eb98126dfacc889281c53b4719273229feaf3941a755bde1f7c8ce9b71b32",
+    "3ee63000b01d22223d0882d900290e29d103261f90f4833cb9983c7e25967bd0",
+    "44220ca46035f783e7dbe1483c9be5d8b56a46a7c9e18b5b565c9179de04d9a3",
+    "ca2f40f47d7ac3f1750b67b7ae3b707c306a0bd532c1292e3d35138b196c90a2",
+    "84e5eabf01f9f551abc90106bc5a06424b2154b89a80cd67e1e91feb1b5602e7",
+    "6887ed3e6f21801baac26849ca33ebe41269099baa12c9c78335e2e2047c0839"
+  ]
+}

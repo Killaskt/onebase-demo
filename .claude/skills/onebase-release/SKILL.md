@@ -22,10 +22,11 @@ Follow in order. Skip nothing; say plainly in chat which steps ran and their res
 5. **Docs:** the matching `docs/*.md`, plus a line for this version in `PROJECT.md` "Status".
 6. **Tests**, both green apart from the two known local-only failures (`floating-nav.spec.mjs` ~344, ~376):
    ```
-   npm run test:unit
-   PORT=8800 node tests/serve.mjs &   # a free port per worktree
-   PW_PORT=8800 npx playwright test --trace off
+   npm run check        # unit + release guards; short summary
+   npm run check:all    # adds e2e (own server); use for UI/layout changes, else let CI run e2e on the PR
    ```
+   Full output when you need to debug: `npm run test:unit`, or `PORT=8800 node tests/serve.mjs &` then
+   `PW_PORT=8800 npx playwright test --trace off`.
    If you rebased onto a new main, run them before and after the rebase.
 7. For UI changes, take screenshots (Playwright, Pixel 7, light and dark) and show Shaz.
 

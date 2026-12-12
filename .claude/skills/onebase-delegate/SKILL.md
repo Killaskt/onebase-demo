@@ -24,7 +24,7 @@ Constraints: CLAUDE.md hard rules (no keys, free UI never shows money or caps, n
 Definition of Done:
 - <behaviour 1..n, testable>
 - unit tests for the pure logic; e2e for the flow (Pixel 7), with existing specs updated rather than deleted
-- npm run test:unit green; e2e green except floating-nav ~344/~376 (local-only)
+- `npm run check` says RESULT: OK (or `npm run check:all` for UI work; it lists floating-nav ~344/~376 apart as local-only)
 - docs/<feature>.md updated ("as built")
 - screenshots (light + dark) saved to <scratchpad path> for UI work
 - commit on <branch> with a clear message; report: files changed, test counts, anything not done and why

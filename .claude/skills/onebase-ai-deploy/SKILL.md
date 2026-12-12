@@ -27,7 +27,8 @@ update ops_config set allowed_prompt_hashes = array_append(allowed_prompt_hashes
 where id = 1 and not ('<hash>' = any(allowed_prompt_hashes));
 select cardinality(allowed_prompt_hashes) from ops_config where id = 1;
 ```
-There were 9 hashes as of 2026-12-10.
+Then add the same hash to `supabase/allowed-prompt-hashes.json` (the repo mirror). `tests/unit/release-guards.test.mjs`
+fails in CI when a current prompt's hash is missing from that file. There were 13 hashes as of 2026-12-12.
 
 ## 3. Deploy
 Call `deploy_edge_function` with `project_id` xrtzwckkpvloidagaswn, `name` ai, `entrypoint_path` index.ts, `verify_jwt` false. **Send all 7 files every time** (missing files break the deploy), with their contents read from the repo:

@@ -172,7 +172,7 @@ cacheable length is simply not cached (no error, no write charge).
 | `ai_enabled` | true | Kill switch for free AI. false returns `paused`. |
 | `ai_model` | claude-opus-5-5 | Model used when the app sends no `model` (older builds). Set to claude-sonnet-5-5. |
 | `model_prices` | {} | Models people may pick in the chat, with prices: `{"<id>": {"in": USD/MTok, "out": USD/MTok}}`. A picked model that isn't listed (and isn't `ai_model` with prices set) gets 400 `model_not_allowed`. Each call is charged at its model's price. Optional per-model `cache_read` (default 0.1 x `in`) and `cache_write` (default 1.25 x `in`), see "Prompt caching". |
-| `device_month_cap_usd` | 0 | Spend per device per UTC calendar month; at or over it the device gets 429 `device_cap`. 0 = off. Chosen: 0.30. Cost is recorded after each call, so one build can run a little past it. |
+| `device_month_cap_usd` | 0 | Spend per device per UTC calendar month; at or over it the device gets 429 `device_cap`. 0 = off. Chosen: 0.30, raised to 1.00 on 2026-12-12 (owner's decision: free edits moved to Sonnet in 0.18.2). Cost is recorded after each call, so one build can run a little past it. |
 | `ai_max_tokens` | 16000 | Hard ceiling on output tokens per request. |
 | `monthly_cap_usd` | 0 | Month-to-date spend ceiling. **0 keeps free AI off.** |
 | `daily_cap_usd` | null | Daily ceiling; null means `monthly_cap_usd / 30`. |
@@ -279,13 +279,13 @@ Enforcement is checked before each request, so one request can overshoot the cap
 ## Status (2026-12-01)
 
 - Deployed: function `ai` (version 1, `verify_jwt` off) in project `onebase-feedback` (`xrtzwckkpvloidagaswn`). Live checks: an unset cap answers 503 `paused`, a foreign origin 403, a bad body 400.
-- Free AI is ON (0.7.1, 2026-12-08): `monthly_cap_usd` = 30 (owner's decision), `daily_cap_usd` null (so $1/day), `device_month_cap_usd` = 0.30, Sonnet only, and `js/ai-config.js` has `enabled: true`. Kill switch: `ai_enabled = false` (server) or `enabled: false` (app).
+- Free AI is ON (0.7.1, 2026-12-08): `monthly_cap_usd` = 30 (owner's decision), `daily_cap_usd` 30 since 2026-12-11 (was null = $1/day), `device_month_cap_usd` = 1.00 since 2026-12-12 (was 0.30), Sonnet only, and `js/ai-config.js` has `enabled: true`. Kill switch: `ai_enabled = false` (server) or `enabled: false` (app).
 - 0.4.2 (2026-12-05): chat model picker and the per-device monthly cap. Needs migration `20261205_model_pick.sql` and a redeploy of `ai` (see below for status).
 - To switch on: set the `ANTHROPIC_API_KEY` secret, set `monthly_cap_usd`, `model_prices` and `device_month_cap_usd` (SQL above), and `allowed_prompt_hashes` (run `node --import ./tests/setup.mjs tests/eval/prompt-hash.mjs`), set a spend limit in the Anthropic console, then set `enabled: true` in `js/ai-config.js` and release.
 
 ## Temporary tester refill (remove before launch)
 
-Live since 2026-12-11: migration applied, `ai` function v11 deployed (checked: non-tester refill returns 403 `not_allowed`). A `tester_devices` entry may be the raw device id or its salted hash (the `usage_daily` device subject); the devices that had used free AI by 2026-12-11 were added by hash.
+Live since 2026-12-11: migration applied, `ai` function v11 deployed (checked: non-tester refill returns 403 `not_allowed`). A `tester_devices` entry may be the raw device id or its salted hash (the `usage_daily` device subject); the devices that had used free AI by 2026-12-11 were added by hash, and on 2026-12-12 every device in `usage_daily` (49) was added again at the owner's request.
 
 A TEMPORARY button so the owner can reset their own device's monthly free-AI usage while testing (0.17.2). Every piece is marked
 `TEMPORARY (remove before launch)` in the code. Remove all of it before public launch:
@@ -304,4 +304,4 @@ A TEMPORARY button so the owner can reset their own device's monthly free-AI usa
 
 Add a device: open the app with `#tester` in the URL (shows "Device ID (for testing)" with a Copy button), then run
 `update ops_config set tester_devices = array_append(tester_devices, '<device id>') where id = 1;`
-The button shows on My Base after the next free-AI reply from that device.
+Since 0.18.3 the button shows on My Base on every free device until the server refuses it once (403 sets `onebase.tester.denied`; `showRefill()` in `js/ai-usage.js`); a later tester header clears the refusal. A refused device's toast points to `#tester` for its id.

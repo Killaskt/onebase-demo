@@ -48,4 +48,12 @@ export function markFreeCapped(now = new Date()) {
 // "Refill free AI (testing)" button on My Base. See docs/ai-server.md "Temporary tester refill".
 export const TESTER_KEY = 'onebase.tester';
 export function isTester() { return read(TESTER_KEY) === '1'; }
-export function setTester(on) { try { if (on) localStorage.setItem(TESTER_KEY, '1'); else localStorage.removeItem(TESTER_KEY); } catch { /* not kept */ } }
+// 0.18.3: the button shows on every free device until the server refuses it once (403 sets TESTER_DENIED), so a listed
+// device that hasn't had a free reply yet (a new PWA install, for example) still sees it. A tester header clears the refusal.
+export const TESTER_DENIED_KEY = 'onebase.tester.denied';
+export function showRefill() { return isTester() || read(TESTER_DENIED_KEY) !== '1'; }
+export function setTester(on) {
+  try {
+    if (on) { localStorage.setItem(TESTER_KEY, '1'); localStorage.removeItem(TESTER_DENIED_KEY); } else { localStorage.removeItem(TESTER_KEY); localStorage.setItem(TESTER_DENIED_KEY, '1'); }
+  } catch { /* not kept */ }
+}

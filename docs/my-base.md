@@ -31,7 +31,7 @@ Sheets are dialogs with a label, keep focus inside (Tab wraps), close on Escape 
 
 The app has no dollar cap: the allowance lives only on the server (`ops_config.device_month_cap_usd`), and a unit test checks that `js/` has no `FREE_MONTH` constant and no `0.30`. Until the server change is deployed the headers are absent, so the card says "Not used yet this month" (or 100% after a `device_cap`).
 
-TEMPORARY (remove before launch): on a tester device (the server sent `x-onebase-tester: 1`) the free card also shows "Refill free AI (testing)". See `docs/ai-server.md`, "Temporary tester refill".
+TEMPORARY (remove before launch): the free card shows "Refill free AI (testing)" on every free device until the server refuses it once (0.18.3; before that only after the server sent `x-onebase-tester: 1`). See `docs/ai-server.md`, "Temporary tester refill".
 
 ## Explore and the table view
 

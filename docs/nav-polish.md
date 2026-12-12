@@ -87,9 +87,9 @@ Supersedes the violet gradient and white icon above.
   half opacity. Forced colours: no ring.
 
 ### Drawer seam ("version B")
-- Replaces the grip tab. Same button (`.edge-tab`, `data-act="drawer"`, "OneBase menu"), now an invisible 44 x 64 hit
-  area on the right edge. Inside it `.edge-seam` draws a 14 x 52 radial halo pooling at the edge and a 3 x 28 line in
-  `--fab-b` with an 8px `--fab-a` glow, so it always matches the agent button on that screen.
+- Replaces the grip tab. Same button (`.edge-tab`, `data-act="drawer"`, "OneBase menu"), now an invisible 44 x 88 hit
+  area on the right edge. Inside it `.edge-seam` draws a 22 x 76 radial halo pooling at the edge and a 4 x 40 line in
+  `--fab-b` with a 14px `--fab-a` glow (0.18.2: more present than the 0.12.1 14 x 52 halo and 3 x 28 line), so it always matches the agent button on that screen.
 - Keyboard focus shows an inset ring. It still slides out once (`seam-out`, transform only) the first time an app is
   opened, and the edge swipe still opens the drawer. Reduced motion: no slide.
 

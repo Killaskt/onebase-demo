@@ -169,8 +169,8 @@ test('the seam: inside an app, in the button colour, a 44px hit area, opens by t
   expect(look.line).toBe(look.fabB);
   expect(look.glow).toContain(look.fabA);
   expect(look.halo).toContain('radial-gradient');
-  expect([look.w, look.h]).toEqual(['14px', '52px']); // computed, so the first-open slide-out does not skew it
-  expect([look.lineW, look.lineH]).toEqual(['3px', '28px']);
+  expect([look.w, look.h]).toEqual(['22px', '76px']); // computed, so the first-open slide-out does not skew it
+  expect([look.lineW, look.lineH]).toEqual(['4px', '40px']);
   expect(Math.round(look.right)).toBe(390);
 
   // Tap.

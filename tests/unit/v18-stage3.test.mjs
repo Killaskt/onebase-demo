@@ -266,6 +266,6 @@ describe('the request path: each model gets its tier\'s prompt and examples', ()
   });
   test('the free models: new builds on Sonnet\'s prompt', () => {
     assert.equal(FREE_MODELS.new, 'claude-sonnet-5-5');
-    assert.equal(FREE_MODELS.edit, 'claude-haiku-5-5');
+    assert.equal(FREE_MODELS.edit, 'claude-sonnet-5-5'); // 0.18.2
   });
 });

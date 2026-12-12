@@ -630,16 +630,42 @@ describe('free AI through the OneBase server', () => {
     } finally { localStorage.removeItem('onebase.model'); }
   });
 
-  test('freeModelFor: Sonnet builds new apps, Haiku makes edits, anything else is Sonnet; fallback is Sonnet', () => {
+  test('freeModelFor: Sonnet builds new apps and makes edits (0.18.2), anything else is Sonnet; fallback is Sonnet', () => {
     assert.equal(freeModelFor('new'), 'claude-sonnet-5-5');
-    assert.equal(freeModelFor('edit'), 'claude-haiku-5-5');
+    assert.equal(freeModelFor('edit'), 'claude-sonnet-5-5');
     assert.equal(freeModelFor('chat'), 'claude-sonnet-5-5');
-    assert.equal(FREE_MODELS.edit, 'claude-haiku-5-5');
+    assert.equal(FREE_MODELS.edit, 'claude-sonnet-5-5');
     assert.equal(FREE_FALLBACK, 'claude-sonnet-5-5');
     assert.equal(modelLabel('claude-haiku-5-5'), 'Haiku');
   });
 
-  describe('free edits: Haiku first, one Sonnet retry', () => {
+  describe('free edits on Sonnet (default): the normal flow with repairs', () => {
+    const withNote = () => { const s = clone(SPEC); s.needs[0].columns.push({ key: 'note', kind: 'text' }); s.blocks[0].fields.push({ col: 'note' }); return s; };
+    test('goes straight to Sonnet, one request when good, labelled Sonnet, not redone', async () => {
+      mockFetch(() => sseOf(fenced(withNote())));
+      const out = await ask('Add a notes field', { currentSpec: clone(SPEC) });
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].body.model, 'claude-sonnet-5-5');
+      assert.equal(calls[0].body.kind, 'edit');
+      assert.equal(out.model, 'Sonnet');
+      assert.ok(!out.redone);
+    });
+    test('an invalid answer gets the repair loop on Sonnet (no Haiku step, no "rechecking")', async () => {
+      const stages = [];
+      mockFetch(() => sseOf(fenced({ name: 'Bad' })), () => sseOf(fenced(withNote())));
+      const out = await ask('Add a notes field', { currentSpec: clone(SPEC), onProgress: (s) => stages.push(s) });
+      assert.deepEqual(calls.map((c) => c.body.model), ['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      assert.ok(stages.includes('fixing'));
+      assert.ok(!stages.includes('rechecking'));
+      assert.equal(out.model, 'Sonnet');
+      assert.ok(!out.redone);
+    });
+  });
+
+  describe('free edits: Haiku first, one Sonnet retry (only when FREE_MODELS.edit is Haiku, as the eval scripts set it)', () => {
+    let savedEdit;
+    beforeEach(() => { savedEdit = FREE_MODELS.edit; FREE_MODELS.edit = 'claude-haiku-5-5'; });
+    afterEach(() => { FREE_MODELS.edit = savedEdit; });
     const withNote = () => { const s = clone(SPEC); s.needs[0].columns.push({ key: 'note', kind: 'text' }); s.blocks[0].fields.push({ col: 'note' }); return s; };
     const dropsMiles = () => { const s = clone(SPEC); s.needs[0].columns = [{ key: 'date', kind: 'date' }]; s.blocks[0].fields = [{ col: 'date' }]; s.blocks[1].cols = { title: 'date' }; return s; };
     const edit = (text, extra = {}) => ask(text, { currentSpec: clone(SPEC), ...extra });

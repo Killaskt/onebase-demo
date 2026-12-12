@@ -114,7 +114,7 @@ test('header: Agent, the location pill and Chats; no "+", no subtitle, no scene 
   // Options row: Free (with the model note on tap), Ask first, ⋯; the old model line above the box is gone.
   await expect(dlg.locator('.agent-opts .model-pick')).toHaveText('Free');
   await dlg.locator('.agent-opts .model-pick').click();
-  await expect(dlg.locator('.model-note')).toContainText('Sonnet builds new apps; Haiku makes changes');
+  await expect(dlg.locator('.model-note')).toContainText('Sonnet builds new apps and makes changes');
   await expect(dlg.getByRole('switch', { name: 'Allow all without asking' })).toHaveText('Ask first');
   // The agent button is hidden while the sheet is open, so it can never cover Send.
   await expect(page.locator('.agent-fab')).toBeHidden();
@@ -357,7 +357,7 @@ test('edit: one line of What changed with Undo; the model note is the summary li
   await dlg.locator('.consent-card [data-act="consent-allow"]').click();
   const build = dlg.locator('.build-msg').last();
   await expect(build.locator('.changes')).toBeVisible({ timeout: 15_000 });
-  await expect(build.locator('.turn-sum .turn-text')).toHaveText('Changed with Haiku');
+  await expect(build.locator('.turn-sum .turn-text')).toHaveText('Changed with Sonnet');
   await expect(build.locator('.changes-d summary')).toContainText('(+1 more)');
   await expect(build.locator('.changes li')).toHaveCount(2);
   await expect(build.locator('.changes li').first()).toBeHidden();

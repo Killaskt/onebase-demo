@@ -1,6 +1,6 @@
 // Free model routing, with the free server mocked (no network, no spend; nothing reaches a real model or the feedback inbox).
-// New apps are built with Sonnet; edits to an existing app start on Haiku and are redone once on Sonnet when the answer
-// fails the guard (js/edit-guard.js). The Free button's note and the summary line above the reply say which model did the work.
+// New apps and edits to an existing app are built with Sonnet (0.18.2); a bad edit answer goes through the normal repair
+// loop on Sonnet. (The Haiku-first path with js/edit-guard.js is only on when FREE_MODELS.edit is Haiku: unit tests.) The Free button's note and the summary line above the reply say which model did the work.
 import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -8,7 +8,7 @@ test.use({ viewport: { width: 390, height: 844 } });
 const FREE = 'https://free.test/functions/v1/ai';
 const API = 'https://api.anthropic.com/v1/messages';
 const MSG = 'form[data-form="chat"] [name="msg"]';
-const PICKER = 'Free: Sonnet builds new apps; Haiku makes changes (Sonnet re-checks if one looks off). Add your key to pick any model.';
+const PICKER = 'Free: Sonnet builds new apps and makes changes. Add your key to pick any model.';
 const NEW_SPEC = {
   name: 'Stock What-If', icon: '📈', color: '#2f9e44', description: 'Work out what a stock is worth.', minVersion: '0.5.1',
   needs: [],
@@ -60,7 +60,7 @@ const bowling = async (page, wait = true) => {
   });
 };
 
-test('free edit: Haiku answers well, it is applied, one request on Haiku, the card says Made with Haiku', async ({ page }) => {
+test('free edit: Sonnet answers well, it is applied, one request on Sonnet, the card says Changed with Sonnet', async ({ page }) => {
   await start(page);
   await page.goto('/');
   const base = await bowling(page);
@@ -74,35 +74,28 @@ test('free edit: Haiku answers well, it is applied, one request on Haiku, the ca
   await sendEdit(sheet, 'Add a tip about logging games');
   const card = sheet.locator('.changes');
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await expect(sheet.locator('.turn-sum .turn-text').last()).toHaveText('Changed with Haiku'); // the model note moved to the summary line
+  await expect(sheet.locator('.turn-sum .turn-text').last()).toHaveText('Changed with Sonnet'); // the model note moved to the summary line
   expect(seen.free).toHaveLength(1);
   expect(seen.free[0].kind).toBe('edit');
-  expect(seen.free[0].model).toBe('claude-haiku-5-5');
+  expect(seen.free[0].model).toBe('claude-sonnet-5-5');
   expect(seen.api).toEqual([]);
   await expect(card.locator('.changes-head')).toContainText('What changed');
 });
 
-test('free edit that drops a block: redone once on Sonnet, its result is applied, the card says so', async ({ page }) => {
+test('free edit with an invalid first answer: Sonnet repairs it, no Haiku step, no "redone" note', async ({ page }) => {
   await start(page);
   await page.goto('/');
   const base = await bowling(page);
-  const bad = clone(base);
-  bad.screens[0].blocks = bad.screens[0].blocks.filter((b) => b.type !== 'list'); // loses the recent games list nobody asked to lose
   const good = clone(base);
   good.screens[0].blocks.push({ type: 'note', text: 'Tip: log a game right after you finish it.' });
-  const seen = await mocks(page, (body) => (body.model === 'claude-haiku-5-5'
-    ? { text: fenced(bad, 'Added a tip.') }
-    : { text: fenced(good, 'Added a tip, kept your list.'), delay: 1200 }));
+  const seen = await mocks(page, (body, n) => (n === 1 ? { text: fenced({ name: 'Bad' }, 'Added a tip.') } : { text: fenced(good, 'Added a tip, kept your list.') }));
   const sheet = await openEditChat(page);
   await sendEdit(sheet, 'Add a tip about logging games');
-  await expect(sheet.locator('.status .label')).toHaveText('Double-checking this change…', { timeout: 10_000 });
   const card = sheet.locator('.changes');
   await expect(card).toBeVisible({ timeout: 15_000 });
-  await expect(sheet.locator('.turn-sum .turn-text').last()).toHaveText('Redone with Sonnet after a check');
-  expect(seen.free.map((b) => b.model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
-  expect(seen.free[1].kind).toBe('edit');
-  expect(seen.free[1].messages).toEqual(seen.free[0].messages);
-  // The applied spec is Sonnet's: it still has the list.
+  await expect(sheet.locator('.turn-sum .turn-text').last()).toHaveText('Changed with Sonnet');
+  expect(seen.free.map((b) => b.model)).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+  expect(seen.free.every((b) => b.kind === 'edit')).toBe(true);
   const now = await bowling(page, false);
   expect(now.screens[0].blocks.some((b) => b.type === 'list')).toBe(true);
   expect(now.screens[0].blocks.some((b) => b.type === 'note')).toBe(true);
@@ -124,15 +117,14 @@ test('a new app is built with Sonnet', async ({ page }) => {
   expect(seen.free[0].model).toBe('claude-sonnet-5-5');
 });
 
-test('the free picker line names Sonnet for building and Haiku for changes; with a key it is a model menu', async ({ page }) => {
+test('the free picker line names Sonnet for building and for changes; with a key it is a model menu', async ({ page }) => {
   await start(page);
   await page.goto('/');
   await page.locator('.tile[data-act="new"]').click();
   await page.locator('.model-pick').click();
   const line = page.locator('.model-note');
   await expect(line).toContainText('Sonnet builds new apps');
-  await expect(line).toContainText('Haiku makes changes');
-  await expect(line).toContainText('Sonnet re-checks');
+  await expect(line).toContainText('Sonnet builds new apps and makes changes');
   await expect(line).toContainText('Add your key to pick any model');
   await page.evaluate(() => localStorage.setItem('onebase.apiKey', 'sk-ant-test-0000'));
   await page.reload();

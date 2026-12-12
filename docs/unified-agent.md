@@ -19,11 +19,10 @@ also fits the direction in the Notion vision page (the agent runs everything: bu
   zero-prompt "what are you juggling?" taps), so newcomers still see an obvious "make an app" button.
 - **Edit with agent** opens the same chat scoped to that app.
 - **The build experience is kept intact, inside the chat,** as a build card: the visible plan, live progress, a preview
-  that opens full screen, the "what changed" card with Undo, and the model note ("Made with Haiku" / "Redone with Sonnet
-  after a check"). Follow-ups refine the same draft until it is saved.
+  that opens full screen, the "what changed" card with Undo, and the model note ("Changed with Sonnet"). Follow-ups refine the same draft until it is saved.
 - **An unsaved draft stays pinned** at the top of the chat (with Save and Discard) while the person asks other things,
   until it is saved or discarded. A reload restores it, as the New interface chat does today.
-- **Models do not change.** Chat on Haiku. New apps on Sonnet. Edits Haiku first with the one-time Sonnet retry. Build
+- **Models do not change.** Chat on Haiku. New apps and edits on Sonnet (0.18.2; before that edits were Haiku first). Build
   and edit requests still go through the builder (kinds `new` and `edit`), with only the request and the current draft or
   spec, never the whole chat history, so quality, cost and caps behave as today.
 
@@ -88,7 +87,7 @@ free/own-key model rules, server validation, Undo or draft persistence changed. 
 - **Builds and edits.** The unsaved draft is one slim line at the top: icon, name, "· not saved", Save and ⋯ (Preview,
   Keep refining, Discard, which asks first). The build card is compact: icon, name, "1 screen · 2 tables", Preview ›.
   What changed is one line ("✓ Home: added a note (+1 more)  Undo", tap for the list); the model note ("Changed with
-  Haiku", "Redone with Sonnet after a check") is on the summary line.
+  Sonnet" since 0.18.2; "Redone with Sonnet after a check" only on the Haiku-first path) is on the summary line.
 - **Message actions.** Edit and Copy are hidden until a long-press (touch), hover (pointer) or keyboard focus; Try
   again stays visible.
 

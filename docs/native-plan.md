@@ -101,3 +101,4 @@ me), running `npx expo run:ios` once on the Mac (or approving EAS Build), and te
 
 ## Progress
 - 2026-12-12: plan written; RN-2 to RN-4 started (see git log).
+- 2026-12-12: RN-4 and RN-5 (pure part) tested: mobile/test/connectors.test.mjs (contract + Apple Health normalizer), browser-free guard test, CI job `mobile` (Node 22: npm ci, npm test, tsc). Fixed connector bugs: column/table name case clashes, empty-values insert, null steps/kg written as 0, negative minutes, bare-date day shift, numeric activity strings.

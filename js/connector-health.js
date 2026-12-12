@@ -37,7 +37,7 @@ export const HEALTH = {
 // The native layer passes the activity's enum NAME (e.g. "running"), never its number: the numbers are Apple's and
 // aren't mapped here, so a number reads as plain "Workout" rather than a wrong label.
 export function activityName(a) {
-  if (a == null || a === '' || typeof a === 'number') return 'Workout';
+  if (a == null || a === '' || typeof a === 'number' || /^\d+$/.test(String(a).trim())) return 'Workout';
   const s = String(a).replace(/^HKWorkoutActivityType/, '').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
   return s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : 'Workout';
 }
@@ -45,11 +45,15 @@ export function activityName(a) {
 const pad = (n) => String(n).padStart(2, '0');
 // The local calendar day of a moment (what the person thinks of as "that day").
 export function localDay(at) {
+  // A bare date has no time zone: reading it as UTC midnight would show the day before for anyone west of Greenwich.
+  if (typeof at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(at.trim())) return at.trim();
   const d = at instanceof Date ? at : new Date(at);
   if (Number.isNaN(d.getTime())) return null;
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-const round = (v, places) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 10 ** places) / 10 ** places);
+// Numbers only: null, '' and booleans are "no value", not 0 (Number(null) === 0 would write a bogus 0).
+const num = (v) => (v == null || v === '' || typeof v === 'boolean' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+const round = (v, places) => (num(v) == null ? null : Math.round(Number(v) * 10 ** places) / 10 ** places);
 const iso = (at) => { const d = at instanceof Date ? at : new Date(at); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
 
 // Rows for one pull. Bad samples (no id, no date) are dropped, not guessed.
@@ -59,17 +63,18 @@ export function healthRows({ workouts = [], steps = [], weights = [] } = {}) {
     const day = localDay(w.start);
     if (!w.uuid || !day) continue;
     let minutes = w.minutes;
-    if (minutes == null && w.end) minutes = (new Date(w.end) - new Date(w.start)) / 60000;
+    if (num(minutes) == null && w.end) minutes = (new Date(w.end) - new Date(w.start)) / 60000;
+    if (num(minutes) != null && num(minutes) < 0) minutes = null; // an end before the start is bad data
     rows.push({ table: 'workouts', sourceId: `w:${w.uuid}`, values: { day, activity: activityName(w.activity), started: iso(w.start), minutes: round(minutes, 0), km: round(w.km, 2), kcal: round(w.kcal, 0) } });
   }
   for (const s of steps) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s.day || '') || !Number.isFinite(Number(s.steps))) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s.day || '') || num(s.steps) == null || num(s.steps) < 0) continue;
     // A day's total grows until midnight, so the same day updates its row instead of adding one.
     rows.push({ table: 'steps_daily', sourceId: `steps:${s.day}`, mode: 'upsert', values: { day: s.day, steps: Math.round(Number(s.steps)) } });
   }
   for (const w of weights) {
     const day = localDay(w.at);
-    if (!w.uuid || !day || !Number.isFinite(Number(w.kg))) continue;
+    if (!w.uuid || !day || num(w.kg) == null || num(w.kg) <= 0) continue;
     rows.push({ table: 'body_weight', sourceId: `kg:${w.uuid}`, values: { day, kg: round(w.kg, 1) } });
   }
   return rows;

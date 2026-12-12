@@ -31,3 +31,22 @@ jobs:
           path: test-results/
           retention-days: 7
       # The live Anthropic smoke test (npm run test:live) is never run in CI.
+
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - name: Mobile unit tests (shared core on the mobile db adapter)
+        run: npm test
+      - name: Typecheck
+        run: npx tsc --noEmit

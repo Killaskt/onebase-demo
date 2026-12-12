@@ -23,11 +23,18 @@ export function connectorProblems(def) {
   if (!/^[a-z][a-z0-9-]*$/.test(def.id || '')) p.push('Connector id must be lower-case letters, digits and dashes.');
   if (!def.label) p.push('Connector needs a label.');
   if (!Array.isArray(def.tables) || !def.tables.length) p.push('Connector must declare at least one table.');
+  const seenTables = new Set();
   for (const t of def.tables || []) {
+    if (validIdent(t.name) && seenTables.has(t.name.toLowerCase())) p.push(`Table ${t.name} is declared twice`);
+    seenTables.add(String(t.name).toLowerCase());
     if (!validIdent(t.name) || /^_ob_|^sqlite_/.test(t.name)) p.push(`Bad table name: ${t.name}`);
     if (!Array.isArray(t.columns) || !t.columns.length) p.push(`Table ${t.name} needs columns.`);
+    const seenCols = new Set();
     for (const c of t.columns || []) {
-      if (!validIdent(c.key) || c.key === 'id') p.push(`Bad column ${t.name}.${c.key}`);
+      // SQLite names are case-insensitive: "ID" would clash with the id column, "Day" and "day" with each other.
+      if (!validIdent(c.key) || String(c.key).toLowerCase() === 'id') p.push(`Bad column ${t.name}.${c.key}`);
+      else if (seenCols.has(c.key.toLowerCase())) p.push(`Column ${t.name}.${c.key} is declared twice`);
+      else seenCols.add(c.key.toLowerCase());
       if (!KINDS[c.kind]) p.push(`Unknown kind ${c.kind} for ${t.name}.${c.key}`);
     }
   }
@@ -44,15 +51,15 @@ export function describeConnector(def) {
 export function ensureConnector(def) {
   const problems = connectorProblems(def);
   if (problems.length) throw new Error(problems.join(' '));
-  const have = new Set(userTables());
+  const have = new Set(userTables().map((n) => n.toLowerCase()));
   return batch((exec) => {
     CONNECTOR_META_SQL.forEach((s) => exec(s));
     for (const t of def.tables) {
-      if (!have.has(t.name)) {
+      if (!have.has(t.name.toLowerCase())) {
         exec(`CREATE TABLE ${qi(t.name)} (id INTEGER PRIMARY KEY AUTOINCREMENT, ${t.columns.map((c) => `${qi(c.key)} ${KINDS[c.kind]}`).join(', ')})`);
       } else {
-        const existing = new Set(columns(t.name).map((c) => c.name));
-        for (const c of t.columns) if (!existing.has(c.key)) exec(`ALTER TABLE ${qi(t.name)} ADD COLUMN ${qi(c.key)} ${KINDS[c.kind]}`);
+        const existing = new Set(columns(t.name).map((c) => c.name.toLowerCase()));
+        for (const c of t.columns) if (!existing.has(c.key.toLowerCase())) exec(`ALTER TABLE ${qi(t.name)} ADD COLUMN ${qi(c.key)} ${KINDS[c.kind]}`);
       }
     }
     exec('INSERT OR IGNORE INTO _ob_connectors (id, status) VALUES (?, ?)', [def.id, 'ready']);
@@ -90,7 +97,8 @@ export function applyPull(def, { rows = [], anchor = null } = {}, { now = new Da
         } else skipped++;
         continue;
       }
-      exec(`INSERT INTO ${qi(r.table)} (${keys.map(qi).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => r.values[k]));
+      if (keys.length) exec(`INSERT INTO ${qi(r.table)} (${keys.map(qi).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => r.values[k]));
+      else exec(`INSERT INTO ${qi(r.table)} DEFAULT VALUES`); // a row with no values is still a row (the syntax "()" is an error)
       const id = query('SELECT last_insert_rowid() AS id')[0].id;
       exec('INSERT INTO _ob_source_rows (connector, source_id, tbl, row_id) VALUES (?, ?, ?, ?)', [def.id, key, r.table, id]);
       added++;

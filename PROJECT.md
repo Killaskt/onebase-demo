@@ -33,7 +33,7 @@ People who track things about their own lives (training, spending, habits, milea
 ## Core principles
 
 1. **Data outlives interfaces.** Uninstalling an interface never deletes a row.
-2. **One database, owned by the user.** On-device by default. A cloud database is the user's own, not a OneBase-hosted store.
+2. **One database, owned by the user.** On-device by default. A cloud database is the user's own, not a OneBase-hosted store. Backups (decided 2026-12-12): free copies go to the person's own iCloud Drive; paid sync stores only end-to-end encrypted data on our server, which we can't read (docs/native-v1.md, D14-D15).
 3. **Interfaces are declarative specs, not code.** The app renders the spec; nothing generated is ever executed.
 4. **Explicit data binding.** An interface says what it needs; the user picks which table it gets, with read or write access, and can deny.
 5. **The user owns the algorithm.** Ranking, filtering and summary rules are part of the spec and editable.
@@ -66,7 +66,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-12)
 
-- **Direction (approved 2026-12-12, not started): Native v1** (docs/native-v1.md). iPhone app wrapping today's code, with Apple Health import, share sheet (bank CSVs, receipt photos), one widget, and a goal → data → app first run. Then 5 TestFlight testers; green if 3+ still use it in week 2 with data that came in without typing. First build: a 1-2 day Expo vs Capacitor spike (needs Shaz's Mac and the Apple developer account). The web app is frozen to fixes plus one change: free chat can log entries without seeing rows (with Undo), and reading rows needs a consent tap. Bank feeds, Strava and Android are out of v1. This replaces the "Next" order below.
+- **Direction (approved 2026-12-12, not started): Native v1** (docs/native-v1.md). iPhone app wrapping today's code, with Apple Health import, share sheet (bank CSVs, receipt photos), one widget, and a goal → data → app first run. Then 5 TestFlight testers; green if 3+ still use it in week 2 with data that came in without typing. First build: a 1-2 day Expo vs Capacitor spike (needs Shaz's Mac and the Apple developer account). The web app is frozen to fixes plus one change: free chat can log entries without seeing rows (with Undo), and reading rows needs a consent tap. Bank feeds, Strava and Android are out of v1. Free iCloud Drive backup is in v1. Paid plan (decided, built after TestFlight): about 5x the free AI plus end-to-end encrypted sync, $4.99/month or $39/year; data and apps are never paywalled. This replaces the "Next" order below.
 
 - **Tooling (no app change):** `npm run check` / `check:all` print a short test summary (known local-only e2e failures listed apart); release guards in the unit suite check that every prompt hash is in `supabase/allowed-prompt-hashes.json` and that VERSION matches the sw.js CACHE.
 - **0.18.3:** the TEMPORARY tester refill button shows on every free device until the server refuses it once (so new installs see it); all 49 known devices are on the tester list; free allowance per device raised to $1/month (server setting, 2026-12-12).

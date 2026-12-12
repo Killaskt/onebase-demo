@@ -30,6 +30,10 @@ data is.
 | D9 | Success bar | 5 Fitness or Money testers on TestFlight. Green: 3+ open it on their own in week 2 and each has data that came in without typing. 1 or fewer: stop and rethink before building more. |
 | D10 | Web app meanwhile | Frozen to fixes only, plus the D6 chat change. The native shell reuses the same code. |
 | D11 | The builder | Stays fully in the app and keeps improving (long-term goal). The first screen and App Store page lead with your data, not "build any app". |
+| D12 | Paid plan contents | Paid = about 5x the free AI (Sonnet builds and edits) plus end-to-end encrypted backup and sync across devices; Strava and bank feeds join paid when built. Data and apps are never paywalled: always open, export and use them free. |
+| D13 | Price | $4.99/month or $39/year through Apple in-app purchase (15% small-business rate). Testers get everything free; charging starts at App Store launch. Ask the 5 testers at week 2 whether they'd pay this. |
+| D14 | Cloud stance | Private by design, not "never touches a server". Free: OneBase copies the database to the person's own iCloud Drive (daily and after big imports) and restores it in-app; no OneBase server. Paid: end-to-end encrypted sync on our server: encrypted on the phone, we store only data we can't read; works later for web and Android. |
+| D15 | Recovery | Recovery key, we can't recover. A new device unlocks from any signed-in device, or with a recovery key shown once (saved to a password manager or Keychain). Lose every device and the key and the data is gone; setup says so plainly. |
 
 ## Requirements
 
@@ -83,6 +87,19 @@ Each requirement has a "done when". IDs match the Notion tickets.
 - **Done when:** "ran 5k in 28 min" adds a row with Undo and no row values sent; a data question shows the consent
   card first. Unit and e2e tests cover both, with no live model calls.
 
+### N7. Free iCloud Drive backup (in v1, so testers' data is safe)
+- The database lives in the app's own files (not WebView storage), so Apple's device backup also covers it.
+- OneBase copies it to the person's iCloud Drive once a day and after big imports; keeps the last 7 copies.
+- Restore from inside the app: on a new phone, after a reinstall, or "go back to yesterday" (confirm first, safety
+  copy of the current database first, never an automatic wipe).
+- **Done when:** delete and reinstall the app, restore from iCloud, and every table and app is back.
+
+### Later (after TestFlight, not in v1)
+- **P1. Paid plan** (D12, D13): in-app purchase, a larger AI allowance on the server (the plan UI still shows only
+  "% used" and the refill date), restore purchases.
+- **P2. End-to-end encrypted sync** (D14, D15): encrypt on the device, store only ciphertext on our server, recovery
+  key flow, sync between devices. Needs a design doc before building.
+
 ### Q1. Recruit 5 testers (owner: Shaz)
 - 5 people who track fitness or money today. Needed by the time the TestFlight build is ready.
 
@@ -90,7 +107,7 @@ Each requirement has a "done when". IDs match the Notion tickets.
 1. N1 spike (blocks N2-N4). N6 can run in parallel on the web app.
 2. N2 Health import and N5 first run (the Fitness path end to end).
 3. N3 share sheet (the Money path).
-4. N4 widget.
+4. N4 widget and N7 iCloud backup.
 5. TestFlight to the 5 testers (Q1), measure against D9 at week 2.
 
 ## Not in v1

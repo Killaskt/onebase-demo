@@ -10,6 +10,7 @@ import { resolveValue, trendValue } from './values.js';
 import { dayNumber, dayString, project } from './derived.js';
 import { isAggValue, isDerivedValue, textTokens, isToolkitType, kidsOf, COPY_MAX_ROWS, COLLECTION_LAYOUTS, plainEmpty } from './toolkit.js';
 import { toolkitHtml } from './render-toolkit.js';
+import { statsModel, chartModel, listModel, filterModel, searchModel, formScopeNote, fieldStartValue, fieldSuggestions, lastRow } from './render-model.js';
 import { matrixCell, axisCond } from './render-data.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -202,7 +203,7 @@ export function finishFlow(iface, slot, opts = {}) {
 // ---- scope: which parent row a block follows ----
 
 // Resolve a block's scope for this screen. Returns { ok, ref, id, parent } (id may be null when nothing is open/selected).
-function resolveScope(b, ctx) {
+export function resolveScope(b, ctx) {
   if (!b.scope) return null;
   const sc = scopeOf(ctx.iface.spec, b, ctx.screenId);
   if (!sc) return { ok: false, id: null };
@@ -265,7 +266,7 @@ export function whereCond(h, slot, w) {
 // The user's choice for a filter block: a text value (null = All) or a period (default: the first one).
 export const DEFAULT_PERIODS = ['week', 'month', 'year', 'all'];
 export function filterPeriods(fb) { return Array.isArray(fb.periods) && fb.periods.length ? fb.periods : DEFAULT_PERIODS; }
-function filterSel(fb, ref, ctx, isDate) {
+export function filterSel(fb, ref, ctx, isDate) {
   const v = ctx.filters ? ctx.filters[ref] : undefined;
   if (isDate) return FILTER_PERIODS.includes(v) && filterPeriods(fb).includes(v) ? v : filterPeriods(fb)[0];
   return typeof v === 'string' && v !== '' ? v : null;
@@ -307,26 +308,19 @@ export function extraConds(b, h, ctx) {
   return out;
 }
 
-function startLabel(iface, slot) {
+export function startLabel(iface, slot) {
   for (const sc of screensOf(iface.spec)) {
     for (const x of sc.blocks || []) if (x && x.type === 'button' && x.action === 'start' && x.slot === slot && x.label) return x.label;
   }
   return null;
 }
 
-function colLabel(meta) {
+export function colLabel(meta) {
   return meta.label || meta.key.charAt(0).toUpperCase() + meta.key.slice(1);
 }
 
 // ---- blocks ----
 
-// The newest row of a slot, for pre-filling a logging form ("same as last set" is one tap).
-// Reads the interface's own bound table; parameterised like every other query here.
-function lastRowOf(b, h) {
-  try {
-    return query(`SELECT * FROM ${h.T(b.slot)} ORDER BY rowid DESC LIMIT 1`)[0] || null;
-  } catch { return null; }
-}
 const fmtStep = (n) => String(Number(n));
 // A yes/no field: a hidden input carries the value (0 or 1); the switch button flips it (data-act="bool-toggle").
 export function switchRow(name, label, on) {
@@ -460,21 +454,15 @@ export function longRow(d, value, id, req = '') {
 
 function formBlock(b, ref, h, ctx) {
   const dl = ref.replace(/[./]/g, '-');
-  if (b.scope) {
-    const r = resolveScope(b, ctx);
-    if (!r || !r.ok || r.id == null) {
-      const label = r && r.ok && r.mode === 'open' ? startLabel(ctx.iface, r.parent) : null;
-      const msg = r && r.ok && r.mode === 'open' ? (label ? `Start one first: tap "${label}".` : 'Start one first.') : 'Open an item first.';
-      return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<p class="note-block need-start">${esc(msg)}</p></section>`;
-    }
-  }
+  const note = formScopeNote(b, ctx); // a form scoped to an open item or a selected row says what to do first
+  if (note) return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<p class="note-block need-start">${esc(note)}</p></section>`;
   // A form that logs into an open flow (a set in a workout) is the bottom "log" sheet: big steppers
   // for numbers and values pre-filled from the last row, so the usual path is one tap.
   const logSheet = b.scope === 'open';
   // Adding a new child-flow item (an exercise in a workout) starts blank: copying the last one would duplicate it.
   const formNeed = ctx.iface && ctx.iface.spec.needs.find((n) => n.slot === b.slot);
   const addsChildFlow = !!(formNeed && formNeed.flow && !formNeed.flow.screen);
-  const last = logSheet && !addsChildFlow ? lastRowOf(b, h) : null;
+  const last = logSheet && !addsChildFlow ? lastRow(b, h) : null;
   const prev = (f) => {
     if (!last) return '';
     const v = last[colName(h, b.slot, f.col)];
@@ -482,24 +470,7 @@ function formBlock(b, ref, h, ctx) {
   };
   // Section 13: a field with `when` shows only while another field's value matches. The first render decides from the
   // starting values; app.js then keeps it live as the person types (no re-render, so focus stays put).
-  const startVal = (f) => {
-    const m = h.meta(b.slot, f.col);
-    const hasDflt = m.default !== undefined && m.default !== null && m.default !== '';
-    if (m.kind === 'boolean') return hasDflt && (m.default === true || m.default === 1 || m.default === '1') ? '1' : '0';
-    if (m.kind === 'choice') {
-      const p = logSheet ? prev(f) : '';
-      if (m.options.includes(p)) return p;
-      if (hasDflt && m.options.includes(m.default)) return String(m.default);
-      return f.optional === true ? '' : String(m.options[0]);
-    }
-    if (m.kind === 'duration') return logSheet && prev(f) !== '' ? fmtDuration(prev(f)) : '';
-    if (Array.isArray(f.options) && f.options.length) return String(f.options[0]);
-    if (m.kind === 'date') return new Date().toLocaleDateString('en-CA');
-    if (m.kind === 'datetime') return nowIso();
-    if (m.kind === 'number') return logSheet && prev(f) !== '' && Number.isFinite(Number(prev(f))) ? prev(f) : '';
-    if (logSheet && prev(f) !== '') return prev(f);
-    return hasDflt && m.kind === 'text' ? String(m.default) : '';
-  };
+  const startVal = (f) => fieldStartValue(f, h.meta(b.slot, f.col), logSheet, prev(f));
   const withWhen = (f, html) => {
     if (!f.when) return html;
     const other = b.fields.find((x) => x.col === f.when.col);
@@ -545,8 +516,7 @@ function formBlock(b, ref, h, ctx) {
     } else {
       let list = '';
       if (f.suggest) {
-        const vals = query(`SELECT DISTINCT ${h.C(b.slot, f.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, f.col)} IS NOT NULL ORDER BY 1 LIMIT 30`);
-        list = `<datalist id="dl-${dl}-${name}">${vals.map((r) => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
+        list = `<datalist id="dl-${dl}-${name}">${fieldSuggestions(h, b.slot, f.col).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
       }
       const value = logSheet && prev(f) !== '' ? ` value="${esc(prev(f))}"` : '';
       input = `<input type="text" name="${name}"${value} placeholder="${esc(f.placeholder || '')}" ${f.suggest ? `list="dl-${dl}-${name}"` : ''} autocomplete="off" ${req}>${list}`;
@@ -572,23 +542,13 @@ function formBlock(b, ref, h, ctx) {
 }
 
 function statsBlock(b, h, ctx) {
-  const cond = scopeCond(b, h, ctx);
-  const conds = [...(cond ? [cond] : []), ...extraConds(b, h, ctx)];
-  const calcCache = new Map();
-  const items = b.items.map((it) => {
-    if (it.calc !== undefined) {
-      const r = evalCalc(it, h, [], ctx, calcCache);
-      return `<div class="stat"><div class="stat-value">${esc(r && r.text !== '' ? r.text : '—')}</div><div class="stat-label">${esc(it.label || String(it.calc).replace('_', ' '))}</div></div>`;
-    }
-    const expr = it.agg === 'count' ? 'COUNT(*)' : `${it.agg.toUpperCase()}(${h.C(b.slot, it.col)})`;
-    const v = query(`SELECT ${expr} AS v FROM ${h.T(b.slot)} ${andWhere(conds.map((c) => c.sql))}`, conds.flatMap((c) => c.params))[0].v;
-    const meta = it.agg === 'count' ? { kind: 'number' } : h.meta(b.slot, it.col);
-    return `<div class="stat"><div class="stat-value">${esc(fmt(v, meta, { decimals: it.agg === 'avg' }))}</div><div class="stat-label">${esc(it.label || it.agg)}</div></div>`;
-  }).join('');
+  const m = statsModel(b, null, h, ctx);
+  const items = m.items.map((it) => `<div class="stat"><div class="stat-value">${esc(it.value)}</div><div class="stat-label">${esc(it.label)}</div></div>`).join('');
   return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<div class="stats" style="--n:${b.items.length}">${items}</div></section>`;
 }
 
-function lineChart(points, yMeta) {
+// points: the chart model's [{ x, y, xLabel, yLabel }] (js/render-model.js); maxIndex the highest one.
+function lineChart(points, maxIndex) {
   const W = 320, H = 150, L = 8, R = 8, Tp = 18, B = 22;
   const ys = points.map((p) => Number(p.y));
   let lo = Math.min(...ys), hi = Math.max(...ys);
@@ -598,19 +558,19 @@ function lineChart(points, yMeta) {
   const Y = (v) => Tp + (1 - (v - lo) / (hi - lo)) * (H - Tp - B);
   const path = points.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(Number(p.y)).toFixed(1)}`).join(' ');
   const area = `${path} L${X(points.length - 1).toFixed(1)},${H - B} L${X(0).toFixed(1)},${H - B} Z`;
-  const iMax = ys.indexOf(Math.max(...ys));
+  const iMax = maxIndex;
   const last = points.length - 1;
   const dots = points.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(Number(p.y)).toFixed(1)}" r="${i === last || i === iMax ? 3.5 : 2}" class="${i === last ? 'dot strong last' : i === iMax ? 'dot strong' : 'dot'}"/>`).join('');
   const lab = (i) => {
     const x = Math.min(Math.max(X(i), 18), W - 18);
-    return `<text x="${x.toFixed(1)}" y="${(Y(ys[i]) - 8).toFixed(1)}" text-anchor="middle" class="pt-label">${esc(fmt(ys[i], yMeta))}</text>`;
+    return `<text x="${x.toFixed(1)}" y="${(Y(ys[i]) - 8).toFixed(1)}" text-anchor="middle" class="pt-label">${esc(points[i] ? points[i].yLabel : '—')}</text>`;
   };
   return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Trend chart">
     <line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" class="axis"/>
     <path d="${area}" class="area"/><path d="${path}" class="line"/>${dots}
     ${lab(iMax)}${last !== iMax ? lab(last) : ''}
-    <text x="${L}" y="${H - 6}" class="ax-label">${esc(fmtDate(points[0].x))}</text>
-    <text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax-label">${esc(fmtDate(points[last].x))}</text>
+    <text x="${L}" y="${H - 6}" class="ax-label">${esc(points[0].xLabel)}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax-label">${esc(points[last].xLabel)}</text>
   </svg>`;
 }
 
@@ -650,12 +610,12 @@ export function goalChart(points, yMeta, goal, proj) {
   </svg>`;
 }
 
-function barChart(rows, yMeta, xIsDate) {
-  const max = Math.max(...rows.map((r) => Number(r.v)), 0) || 1;
-  return `<div class="bars">${rows.map((r) => `<div class="bar-row">
-      <span class="bar-name">${esc(xIsDate ? fmtDate(r.g) : r.g ?? '—')}</span>
-      <span class="bar-track"><span class="bar-fill" style="width:${Math.max(2, (Number(r.v) / max) * 100).toFixed(1)}%"></span></span>
-      <span class="bar-val">${esc(fmt(r.v, yMeta, { decimals: !Number.isInteger(Number(r.v)) }))}</span>
+// bars: the chart model's [{ label, valueLabel, pct }].
+function barChart(bars) {
+  return `<div class="bars">${bars.map((r) => `<div class="bar-row">
+      <span class="bar-name">${esc(r.label)}</span>
+      <span class="bar-track"><span class="bar-fill" style="width:${r.pct.toFixed(1)}%"></span></span>
+      <span class="bar-val">${esc(r.valueLabel)}</span>
     </div>`).join('')}</div>`;
 }
 
@@ -681,30 +641,12 @@ function goalChartBody(b, rows, yMeta, h, ctx) {
 }
 
 function chartBlock(b, h, ctx) {
-  const t = h.T(b.slot);
-  const extra = extraConds(b, h, ctx);
-  const xp = extra.flatMap((c) => c.params);
-  const x = h.C(b.slot, b.x);
-  const xMeta = h.meta(b.slot, b.x);
-  const yMeta = b.y ? h.meta(b.slot, b.y) : { kind: 'number' };
+  const m = chartModel(b, null, h, ctx);
   let body;
-  if (b.groupBy) {
-    const g = b.groupBy === 'month' ? `substr(${x}, 1, 7)` : x;
-    const agg = b.agg === 'count' ? 'COUNT(*)' : `${b.agg.toUpperCase()}(${h.C(b.slot, b.y)})`;
-    const order = b.groupBy === 'month' ? '1 ASC' : '2 DESC';
-    const rows = query(`SELECT ${g} AS g, ${agg} AS v FROM ${t} ${andWhere(extra.map((c) => c.sql))} GROUP BY 1 ORDER BY ${order} LIMIT 12`, xp);
-    const meta = b.agg === 'count' ? { kind: 'number' } : yMeta;
-    body = rows.length ? (b.kind === 'line' && rows.length > 1
-      ? lineChart(rows.map((r) => ({ x: r.g, y: r.v })), meta)
-      : barChart(rows, meta, b.groupBy === 'month')) : '<p class="empty">No data yet.</p>';
-  } else {
-    let rows = query(`SELECT ${x} AS x, ${h.C(b.slot, b.y)} AS y FROM ${t} WHERE ${x} IS NOT NULL AND ${h.C(b.slot, b.y)} IS NOT NULL${extra.map((c) => ` AND ${c.sql}`).join('')} ORDER BY ${x} ASC, rowid ASC`, xp);
-    rows = rows.slice(-(b.limit || 30));
-    if (!rows.length) body = '<p class="empty">No data yet.</p>';
-    else if (b.kind === 'bar') body = barChart(rows.slice(-12).map((r) => ({ g: r.x, v: r.y })), yMeta, DATE_KINDS.includes(xMeta.kind));
-    else if (b.goal != null || b.projection === true) body = goalChartBody(b, rows, yMeta, h, ctx);
-    else body = lineChart(rows, yMeta);
-  }
+  if (m.kind === 'empty') body = `<p class="empty">${esc(m.emptyText)}</p>`;
+  else if (m.kind === 'bar') body = barChart(m.bars);
+  else if (m.kind === 'goal') body = goalChartBody(b, m.rows, b.y ? h.meta(b.slot, b.y) : { kind: 'number' }, h, ctx); // a goal line or projection: still drawn the old way
+  else body = lineChart(m.points, m.maxIndex);
   return `<section class="block">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : ''}<div class="card pad">${body}</div></section>`;
 }
 
@@ -744,7 +686,7 @@ export function ruleOptions(iface, b) {
 // `keys` are the columns to read; `_rid` is the row id. A reorder list sorts by its order column (ties by row id, empty last).
 const REORDER_LIST_LIMIT = 200;
 const orderBy = (h, slot, col) => `${h.C(slot, col)} IS NULL, ${h.C(slot, col)} ASC, rowid ASC`;
-function listRows(b, h, ctx, keys) {
+export function listRows(b, h, ctx, keys) {
   const sel = [...keys.map((k) => `${h.C(b.slot, k)} AS ${qi(k)}`), 'rowid AS "_rid"'].join(', ');
   const params = [];
   const conds = [];
@@ -794,38 +736,34 @@ export function shareListText(iface, ref, opts = {}) {
   return { text: buildShareText({ line, title: title || null }, rows, cell), title: title || (iface.spec.name || ''), count: rows.length };
 }
 
-// A list subtitle. Long text (0.14.0) is a one-line preview: line breaks become spaces and CSS clamps it to one line.
-const subtitleHtml = (text, meta) => (meta && meta.kind === 'longtext'
-  ? `<span class="item-sub clamp1">${esc(String(text).replace(/\s+/g, ' ').trim().slice(0, 200))}</span>`
-  : `<span class="item-sub">${esc(text)}</span>`);
+// A list subtitle (the model has already cut a long text to its one-line preview; CSS clamps it to one line).
+const subtitleHtml = (row) => `<span class="item-sub${row.subtitleClamp ? ' clamp1' : ''}">${esc(row.subtitle)}</span>`;
 
 function listBlock(b, ref, h, iface, open, ctx) {
-  const keys = [...new Set([b.cols.title, b.cols.subtitle, b.cols.value].filter(Boolean))];
-  const { rows, extra } = listRows(b, h, ctx, keys);
-  const reo = canReorder(iface, b);
-  const m = (k) => h.meta(b.slot, k);
+  const model = listModel(b, ref, iface, h, ctx);
+  const reo = model.reorder;
   const chev = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="chev"><path d="M9 5l7 7-7 7"/></svg>';
-  const inner = (r, n) => `${b.rule ? `<span class="rank">${n + 1}</span>` : ''}
-      <span class="item-main"><span class="item-title">${esc(b.cols.title ? fmt(r[b.cols.title], m(b.cols.title)) : '')}</span>
-      ${b.cols.subtitle && r[b.cols.subtitle] != null && r[b.cols.subtitle] !== '' ? subtitleHtml(fmt(r[b.cols.subtitle], m(b.cols.subtitle)), m(b.cols.subtitle)) : ''}</span>
-      ${b.cols.value ? `<span class="item-value">${esc(fmt(r[b.cols.value], m(b.cols.value)))}</span>` : ''}`;
+  const inner = (r) => `${r.rank !== null ? `<span class="rank">${r.rank}</span>` : ''}
+      <span class="item-main"><span class="item-title">${esc(r.title)}</span>
+      ${r.subtitle !== null ? subtitleHtml(r) : ''}</span>
+      ${r.value !== null ? `<span class="item-value">${esc(r.value)}</span>` : ''}`;
   const pencil = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"/></svg>';
-  const items = rows.map((r, n) => {
-    const one = itemHtml(r, n);
-    return reo ? reorderRow(one, ref, r._rid, b.cols.title ? plainText(fmt(r[b.cols.title], m(b.cols.title))) : '', n, rows.length) : one;
+  const items = model.rows.map((r, n) => {
+    const one = itemHtml(r);
+    return reo ? reorderRow(one, ref, r.id, r.label, n, model.rows.length) : one;
   }).join('');
-  function itemHtml(r, n) {
-    if (b.edit && b.open) {
+  function itemHtml(r) {
+    if (r.edit && r.open) {
       // Two targets: the row opens its detail, the pencil edits it.
-      return `<div class="row item split"><button class="item-open" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}">${inner(r, n)}${chev}</button>
-      <button class="item-edit" data-act="edit-row" data-block="${esc(ref)}" data-row="${esc(r._rid)}" aria-label="Edit row">${pencil}</button></div>`;
+      return `<div class="row item split"><button class="item-open" data-act="${r.open.act}" data-to="${esc(r.open.args.to)}" data-row="${esc(r.id)}">${inner(r)}${chev}</button>
+      <button class="item-edit" data-act="${r.edit.act}" data-block="${esc(ref)}" data-row="${esc(r.id)}" aria-label="Edit row">${pencil}</button></div>`;
     }
-    if (b.edit) return `<button class="row item tap" data-act="edit-row" data-block="${esc(ref)}" data-row="${esc(r._rid)}">${inner(r, n)}<span class="edit-hint" aria-hidden="true">${pencil}</span></button>`;
-    if (b.open) return `<button class="row item tap" data-act="open-row" data-to="${esc(b.open)}" data-row="${esc(r._rid)}">${inner(r, n)}${chev}</button>`;
-    return `<div class="row item">${inner(r, n)}</div>`;
+    if (r.edit) return `<button class="row item tap" data-act="${r.edit.act}" data-block="${esc(ref)}" data-row="${esc(r.id)}">${inner(r)}<span class="edit-hint" aria-hidden="true">${pencil}</span></button>`;
+    if (r.open) return `<button class="row item tap" data-act="${r.open.act}" data-to="${esc(r.open.args.to)}" data-row="${esc(r.id)}">${inner(r)}${chev}</button>`;
+    return `<div class="row item">${inner(r)}</div>`;
   }
-  const rule = b.rule ? `<button class="rule-bar" data-act="edit-rule" data-block="${esc(ref)}">
-      <span class="rule-text"><span class="rule-cap">Showing</span>${esc(describeRule(b, iface))}</span><span class="rule-edit">${open ? 'Done' : 'Change'}</span></button>` : '';
+  const rule = model.rule ? `<button class="rule-bar" data-act="${model.rule.action.act}" data-block="${esc(ref)}">
+      <span class="rule-text"><span class="rule-cap">Showing</span>${esc(model.rule.text)}</span><span class="rule-edit">${open ? 'Done' : 'Change'}</span></button>` : '';
   let panel = '';
   if (b.rule && open) {
     const o = ruleOptions(iface, b);
@@ -836,10 +774,10 @@ function listBlock(b, ref, h, iface, open, ctx) {
       <label class="row field"><span class="field-label">Show</span><select data-change="rule-limit" data-block="${esc(ref)}">${[...new Set([3, 5, 10, Number(b.limit) || 5])].sort((x, y) => x - y).map((n) => `<option value="${n}" ${Number(b.limit) === n ? 'selected' : ''}>Top ${n}</option>`).join('')}</select></label>
     </div>`;
   }
-  const share = b.share && iface.bindings[b.slot]
+  const share = model.share
     ? `<button type="button" class="share-btn" data-act="list-share" data-block="${esc(ref)}" aria-label="Share${b.title ? ` ${esc(b.title)}` : ''} as text">${SVG_SHARE}<span>Share</span></button>` : '';
   const head = share ? `<div class="block-head">${b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : '<span></span>'}${share}</div>` : b.title ? `<h3 class="block-title">${esc(b.title)}</h3>` : '';
-  const none = extra.searching ? 'No matches.' : plainEmpty(null, !!iface.bindings[b.slot] && canWrite(iface.bindings[b.slot].access)); // 0.18.0 polish: plain words, no "rule" on a first open
+  const none = model.empty; // 0.18.0 polish: plain words, no "rule" on a first open
   return `<section class="block">${head}
     <div class="card${reo ? ' reorder' : ''}"${reo ? ` data-reorder="${esc(ref)}"` : ''}>${rule}${panel}${items || `<p class="empty">${none}</p>`}</div></section>`;
 }
@@ -849,19 +787,12 @@ export const periodLabel = (p) => PERIOD_LABEL[p] || p;
 
 // A filter block: chips for a text column, a segmented control of periods for a date column.
 function filterBlock(b, ref, h, ctx) {
-  const meta = h.meta(b.slot, b.col);
-  if (DATE_KINDS.includes(meta.kind)) {
-    const sel = filterSel(b, ref, ctx, true);
-    return `<section class="block"><div class="seg" role="group" aria-label="${esc(`Time range: ${colLabel(meta)}`)}">${filterPeriods(b).map((p) => `<button class="seg-btn ${p === sel ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(p)}" aria-pressed="${p === sel}">${esc(periodLabel(p))}</button>`).join('')}</div></section>`;
+  const m = filterModel(b, ref, h, ctx);
+  if (m.kind === 'period') {
+    return `<section class="block"><div class="seg" role="group" aria-label="${esc(m.ariaLabel)}">${m.options.map((o) => `<button class="seg-btn ${o.on ? 'on' : ''}" data-act="${o.action.act}" data-block="${esc(ref)}" data-value="${esc(o.value)}" aria-pressed="${o.on}">${esc(o.label)}</button>`).join('')}</div></section>`;
   }
-  const sel = filterSel(b, ref, ctx, false);
-  // A tags column (0.14.0): one chip per tag used, most used first, not one per distinct cell.
-  const vals = meta.kind === 'tags'
-    ? allTags(query(`SELECT ${h.C(b.slot, b.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, b.col)} IS NOT NULL AND ${h.C(b.slot, b.col)} <> ''`), 'v').slice(0, 30)
-    : query(`SELECT DISTINCT ${h.C(b.slot, b.col)} AS v FROM ${h.T(b.slot)} WHERE ${h.C(b.slot, b.col)} IS NOT NULL AND ${h.C(b.slot, b.col)} <> '' ORDER BY 1 LIMIT 30`).map((r) => String(r.v));
-  if (sel !== null && !vals.includes(sel)) vals.push(sel);
-  const chip = (value, label, on) => `<button class="fchip ${on ? 'on' : ''}" data-act="filter-set" data-block="${esc(ref)}" data-value="${esc(value)}" aria-pressed="${on}">${esc(label)}</button>`;
-  return `<section class="block"><div class="fchips${meta.kind === 'tags' ? ' tk-tall' : ''}" data-chips="${esc(ref)}" role="group" aria-label="${esc(`Filter: ${colLabel(meta)}`)}">${chip('', 'All', sel === null)}${vals.map((v) => chip(v, v, v === sel)).join('')}</div></section>`;
+  const chip = (o) => `<button class="fchip ${o.on ? 'on' : ''}" data-act="${o.action.act}" data-block="${esc(ref)}" data-value="${esc(o.value)}" aria-pressed="${o.on}">${esc(o.label)}</button>`;
+  return `<section class="block"><div class="fchips${m.tall ? ' tk-tall' : ''}" data-chips="${esc(ref)}" role="group" aria-label="${esc(m.ariaLabel)}">${m.options.map(chip).join('')}</div></section>`;
 }
 
 // A search block: one text box. What is typed filters the lists, collections, stats and charts of the same slot on this
@@ -869,10 +800,8 @@ function filterBlock(b, ref, h, ctx) {
 const SVG_SEARCH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>';
 const SVG_CLEAR = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 function searchBlock(b, ref, h, ctx) {
-  const text = ctx.filters && typeof ctx.filters[ref] === 'string' ? ctx.filters[ref] : '';
-  const labels = (b.cols || []).map((k) => { const m = h.meta(b.slot, k); return m ? colLabel(m).toLowerCase() : k; });
-  const ph = b.placeholder || 'Search';
-  return `<section class="block"><div class="searchbox">${SVG_SEARCH}<input type="search" class="search-input" data-search="${esc(ref)}" name="search-${esc(ref)}" value="${esc(text)}" placeholder="${esc(ph)}" aria-label="${esc(b.placeholder ? ph : `Search ${labels.join(', ')}`)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="search-clear" data-act="search-clear" data-block="${esc(ref)}" aria-label="Clear search" ${text ? '' : 'hidden'}>${SVG_CLEAR}</button></div></section>`;
+  const m = searchModel(b, ref, h, ctx);
+  return `<section class="block"><div class="searchbox">${SVG_SEARCH}<input type="search" class="search-input" data-search="${esc(ref)}" name="search-${esc(ref)}" value="${esc(m.text)}" placeholder="${esc(m.placeholder)}" aria-label="${esc(m.ariaLabel)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="search-clear" data-act="${m.clear.act}" data-block="${esc(ref)}" aria-label="Clear search" ${m.text ? '' : 'hidden'}>${SVG_CLEAR}</button></div></section>`;
 }
 
 // A run of consecutive link buttons shares one grouped card, like an iOS settings list.

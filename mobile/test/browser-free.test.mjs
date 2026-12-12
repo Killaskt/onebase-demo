@@ -15,7 +15,7 @@ import * as db from '../src/db.js';
 import { openTestDatabase } from './sqlite-node.mjs';
 
 const JS = path.resolve(fileURLToPath(import.meta.url), '../../../js');
-const MODULES = ['seed', 'spec', 'starters', 'rows', 'import', 'import-store', 'connectors', 'connector-health', 'toolkit', 'values', 'base', 'look'];
+const MODULES = ['seed', 'spec', 'starters', 'rows', 'import', 'import-store', 'connectors', 'connector-health', 'toolkit', 'values', 'base', 'look', 'render-model', 'render'];
 const BROWSER = /\b(window|document|localStorage|sessionStorage|navigator|indexedDB|location|self)\b/;
 
 test('Node has no browser globals (so the import test is meaningful)', () => {

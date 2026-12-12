@@ -20,6 +20,7 @@ const FILES = [
   'js/tags.js',
   'js/tag-input.js',
   'js/render-toolkit.js',
+  'js/render-model.js',
   'js/times.js',
   'js/data-shapes.js',
   'js/derived.js',

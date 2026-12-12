@@ -82,3 +82,34 @@ The prompt teaches the model to design like an app developer:
 - Never answer "single screen only" or "I can't" when the catalog comes close. Build the closest
   version and say plainly what is not possible yet.
 - The training log is the worked example in the prompt.
+
+## 5. Render model (RN-6, `js/render-model.js`)
+
+Drawing is split from data so the web and the iPhone app show the same numbers. `render-model.js` is browser-free: it
+turns a block (or toolkit node) plus the database into a plain JSON object, and each platform draws it. The web turns
+the model into HTML (`render.js`, `render-toolkit.js`, byte-identical to before; guarded by `toolkit-regression` and
+`tests/unit/render-model.test.mjs`). The phone will turn it into React Native views (slice 2).
+
+Entry points: `screenModel(iface, screenId, {filters, now, closed, row})` gives `{ id, title, header, hero, blocks }`;
+`blockModel(b, ref, iface, ctx)` and `nodeModel(n, addr, env)` give one block or node (`modelEnv(iface, ctx)` makes the
+env). Every model carries `type` and `ref` (the address: `home.2`, `home.1/0`, `home.hero`). Actions are
+`{ act, args }` descriptors (`edit-row {block,row}`, `open-row {to,row}`, `filter-set {block,value}`, `submit-form {block}`,
+`go {to}`, `open-app {slot}`), the same names the web puts in `data-act`. Never HTML.
+
+| type | shape |
+| --- | --- |
+| `number` | `{ shared, size, label, value (text or null), unit, unitIsCaption, phrase: {late}\|null, trend: {dir, tone, arrow, text, aria}\|null, chars, aria }` (`ring`, `text`, `badge`, `icon`, `divider`, `spacer` are alike; `shared` is `{gap,pad,surface,tone,align}`) |
+| `stack` `row` `scroller` `grid` | `{ shared, children: [{ addr, cell: {kind:'width',width,stack}\|{kind:'span',span}\|null, content: model }], empty, justify?, wrap?, columns?, aspect? }` |
+| `section` | like a container plus `title, subtitle, collapsible, open, action` |
+| `stats` | `{ title, items: [{ label, value }] }` (values already formatted) |
+| `chart` | `kind: 'line'`: `points: [{ x, y, xLabel, yLabel }], maxIndex`; `'bar'`: `bars: [{ label, value, valueLabel, pct }]`; `'empty'`: `emptyText`; `'goal'`: a line plus raw `rows` (the web still draws the goal line and projection itself) |
+| `list` | `{ title, rows: [{ id, title, subtitle, subtitleClamp, value, rank, label, open, edit }], empty, reorder, rule: {text, action}\|null, share }` |
+| `filter` | `kind: 'period'` (segmented) or `'value'` (chips, "All" first, `tall` for tags): `{ label, ariaLabel, options: [{ value, label, on, action }] }` |
+| `search` | `{ text, placeholder, ariaLabel, cols, clear }` |
+| `form` | `{ title, submit, logSheet, blocked (a note, or null), fields: [{ col, label, kind, required, options, control, min, max, step, placeholder, value, suggestions, when }], stamp, action }` |
+| `button` | `{ label, style, action }` |
+
+Not yet modelled (come back `{ unsupported: true }`, web unchanged): `pager`, `insight`, `matrix`, `board`, `calendar`,
+`heatmap`, `sparkline`, `backlinks`, `collection`, `card`, `calculator`, `timer`, `progress`, `action`, `note`.
+The web still draws the form's HTML, the list rule panel, goal charts and link-button groups itself; it uses the model
+for the form's scope note, starting values and suggestions.

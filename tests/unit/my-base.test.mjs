@@ -8,7 +8,7 @@ import {
   freeUsage, refill, ownCost, maskKey, currentLedger, addUsage, monthKey, parseFreeHeaders, freeShare,
   readableWhen, dateInputType, findLookalikes, baseName, lookalikeText, editGuard, lockedColumn, linkWarning, toCsv, periodStart, lastAddedText,
 } from '../../js/base.js';
-import { aiUsage, recordAiUsage, markFreeCapped, noteFreeReply, freeShareNow, isTester, setTester, USAGE_KEY, FREE_SHARE_KEY } from '../../js/ai-usage.js';
+import { aiUsage, recordAiUsage, markFreeCapped, noteFreeReply, freeShareNow, isTester, setTester, showRefill, TESTER_KEY, TESTER_DENIED_KEY, USAGE_KEY, FREE_SHARE_KEY } from '../../js/ai-usage.js';
 import * as db from '../../js/db.js';
 import { tableStats, activityValues, linksTo, updateEntry, revertEntry, deleteEntry, tableRows, tableCsvRows, tableSummary, addedColumn, tableInfo, fieldStats, sortOptions, distinctValues, linkColumns } from '../../js/base-data.js';
 import { restoreRows } from '../../js/rows.js';
@@ -225,6 +225,15 @@ describe('tester refill flag (TEMPORARY, remove before launch)', () => {
     assert.equal(isTester(), true);
     setTester(false);
     assert.equal(isTester(), false);
+  });
+  test('0.18.3: the refill button shows until the server refuses once; a tester reply brings it back', () => {
+    localStorage.removeItem(TESTER_KEY); localStorage.removeItem(TESTER_DENIED_KEY);
+    assert.equal(showRefill(), true);
+    setTester(false);
+    assert.equal(showRefill(), false);
+    noteFreeReply({ headers: new Headers({ 'x-onebase-tester': '1' }) });
+    assert.equal(showRefill(), true);
+    localStorage.removeItem(TESTER_KEY); localStorage.removeItem(TESTER_DENIED_KEY);
   });
 });
 

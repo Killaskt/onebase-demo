@@ -4442,7 +4442,7 @@ Object.assign(actions, {
   // TEMPORARY (remove before launch): owner-only refill of this device's free AI month (js/tester.js).
   async 'tester-refill'() {
     const r = await refillFree();
-    toast(r === 'ok' ? 'Free AI refilled' : r === 'denied' ? 'Refill isn\'t available on this device' : 'Couldn\'t refill. Try again.');
+    toast(r === 'ok' ? 'Free AI refilled' : r === 'denied' ? 'Refill isn\'t available on this device. Open the app with #tester to see its ID.' : 'Couldn\'t refill. Try again.');
     render();
   },
   'own-key'(el) { openBaseSheet({ kind: 'own-key', label: el.dataset.change ? 'Change your key' : 'Use your own key', change: !!el.dataset.change, error: null }, selectorFor(el)); },

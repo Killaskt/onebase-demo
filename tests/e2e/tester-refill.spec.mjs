@@ -29,12 +29,12 @@ const freeReply = (page, pct, tester) => page.evaluate(async ([p, t, next]) => {
 }, [pct, tester, nextMonth()]);
 const shot = async (page, name) => { if (SHOTS) { await page.addStyleTag({ content: '.tabbar,.agent-fab{visibility:hidden}' }); await page.locator('.base-ai').screenshot({ path: `${SHOTS}/${name}.png` }); } };
 
-test('the refill button is hidden by default, shows for a tester, refills to 0% and toasts', async ({ page }) => {
+test('the refill button shows by default (0.18.3), shows for a tester, refills to 0% and toasts', async ({ page }) => {
   const { sent } = await setup(page);
   await freeReply(page, 62, false);
   await openBase(page);
   await expect(page.locator('.base-ai.free')).toContainText('62%');
-  await expect(page.getByRole('button', { name: 'Refill free AI (testing)' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Refill free AI (testing)' })).toBeVisible();
 
   await freeReply(page, 62, true);
   await page.reload();
@@ -63,15 +63,24 @@ test('dark mode screenshot', async ({ page }) => {
   await shot(page, 'dark');
 });
 
-test('a 403 removes the flag and hides the button', async ({ page }) => {
+test('a 403 removes the flag and hides the button until a tester reply', async ({ page }) => {
   const { deny } = await setup(page);
   await freeReply(page, 10, true);
   await openBase(page);
   deny();
   await page.getByRole('button', { name: 'Refill free AI (testing)' }).click();
-  await expect(page.locator('.toast')).toHaveText('Refill isn\'t available on this device');
+  await expect(page.locator('.toast')).toHaveText('Refill isn\'t available on this device. Open the app with #tester to see its ID.');
   await expect(page.getByRole('button', { name: 'Refill free AI (testing)' })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('onebase.tester'))).toBeNull();
+  await page.reload();
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await openBase(page);
+  await expect(page.getByRole('button', { name: 'Refill free AI (testing)' })).toHaveCount(0);
+  await freeReply(page, 10, true);
+  await page.reload();
+  await expect(page.locator('.tile[data-id]').first()).toBeVisible();
+  await openBase(page);
+  await expect(page.getByRole('button', { name: 'Refill free AI (testing)' })).toBeVisible();
 });
 
 test('a network error toasts and keeps the button', async ({ page }) => {

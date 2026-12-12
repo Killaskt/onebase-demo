@@ -130,8 +130,11 @@ for (const scheme of ['light', 'dark']) {
       const grid = page.locator('main .tk-mx-grid').first();
       await expect(grid).toBeVisible();
       const heads = await grid.locator('.tk-mx-colh').allInnerTexts();
-      expect(heads.length, `columns: ${heads.join(',')}`).toBe(5);
-      expect(heads.join(' ')).not.toMatch(/Sat|Sun/);
+      // Empty weekend columns are hidden, except today's (it holds the "+"): on a Saturday or Sunday that column stays.
+      const todayName = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][dow];
+      expect(heads.length, `columns: ${heads.join(',')}`).toBe(dow <= 4 ? 5 : 6);
+      const weekend = heads.join(' ').match(/Sat|Sun/g) || [];
+      expect(weekend).toEqual(dow <= 4 ? [] : [todayName]);
       // dish text wraps to 2 lines: "Chicken curry" is shown with more than 6 letters, over at most 2 lines
       const p = grid.locator('.tk-text p', { hasText: 'Chicken curry' }).first();
       const info = await p.evaluate((e) => ({ clamp: getComputedStyle(e).webkitLineClamp, ws: getComputedStyle(e).whiteSpace, shown: e.textContent, h: e.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(e).lineHeight) }));

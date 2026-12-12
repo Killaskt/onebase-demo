@@ -147,6 +147,39 @@ test('re-import the same file: straight in with no questions, every row a duplic
   await expect(sheet(page).locator('h2')).toHaveText('How should we read this?');
 });
 
+// 0.18.4: after an import saves, the app asks the browser to keep its data. That answer can come seconds later; it
+// used to re-render the whole page, replacing an Import sheet opened in the meantime, so a file chosen in it was lost
+// (this test's CI flake on PR #44). Here the answer is held back until the second sheet is open.
+test('the browser\'s keep-my-data answer does not replace an open Import sheet', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__persistAnswered = false;
+    window.__persistCalled = false;
+    let release;
+    window.__releasePersist = () => release && release();
+    Object.defineProperty(navigator.storage, 'persist', { configurable: true, value: () => new Promise((res) => { window.__persistCalled = true; release = () => { window.__persistAnswered = true; res(true); }; }) });
+    Object.defineProperty(navigator.storage, 'persisted', { configurable: true, value: () => Promise.resolve(false) });
+  });
+  await setup(page);
+  await mockFree(page);
+  await chooseFile(page, 'strong-workouts.csv');
+  await sheet(page).locator('[data-act="import-samples-no"]').click();
+  await expect(sheet(page).locator('.imp-ai')).toContainText('refined');
+  await sheet(page).locator('[data-act="import-confirm"]').click();
+  await expect(page.locator('.toast.undo')).toContainText('Imported 6, skipped 0 duplicates');
+  await expect.poll(() => page.evaluate(() => window.__persistCalled)).toBe(true); // asked after the save lands
+  // Open the Import sheet again, mark its file input, then let the browser answer.
+  await openImport(page);
+  await expect(sheet(page)).toContainText('Import data');
+  await page.locator('input[data-change="import-file"]').evaluate((el) => { el.dataset.marker = 'same'; });
+  await page.evaluate(() => window.__releasePersist());
+  await expect.poll(() => page.evaluate(() => window.__persistAnswered)).toBe(true);
+  await page.waitForTimeout(100);
+  await expect(page.locator('input[data-change="import-file"][data-marker="same"]')).toHaveCount(1);
+  // And the file chosen now still goes in.
+  await page.locator('input[data-change="import-file"]').setInputFiles(fixture('strong-workouts.csv'));
+  await expect(page.locator('.toast.undo')).toContainText('Imported 0, skipped 6 duplicates');
+});
+
 test('undo from the history removes exactly that import; the toast Undo does too', async ({ page }) => {
   await setup(page);
   await mockFree(page);

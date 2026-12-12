@@ -4857,7 +4857,10 @@ async function requestPersistence(fromButton = false) {
   } catch (e) {
     console.warn('storage.persist failed', e);
   }
-  if (!state.block) render();
+  // Not while a sheet is open: the answer can land seconds after an import's save, and a full render would replace the
+  // sheet under the person (a file input mid-choice loses the file). The storage line is only on My Base, which
+  // renders again when the sheet closes.
+  if (!state.block && (fromButton || !state.sheet)) render();
 }
 
 // ---------- boot ----------

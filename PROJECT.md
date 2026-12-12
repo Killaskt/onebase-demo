@@ -28,10 +28,12 @@ Pull the three apart and give each to the user.
 
 People who track things about their own lives (training, spending, habits, mileage, scores) and are unhappy with how their current apps present or judge that data. The early audience is the local-first, Obsidian-style crowd who already care about owning their files.
 
+**Focus from 2026-12-12 (Shaz):** Fitness and Money first. The promise is "Bring the data your apps already have and get the tool you actually want; it keeps up to date." Data should come in without typing (Apple Health, bank exports, receipt photos), so the iPhone app moves up. The builder stays as the long-term goal but isn't the headline. Requirements: docs/native-v1.md.
+
 ## Core principles
 
 1. **Data outlives interfaces.** Uninstalling an interface never deletes a row.
-2. **One database, owned by the user.** On-device by default. A cloud database is the user's own, not a OneBase-hosted store.
+2. **One database, owned by the user.** On-device by default. A cloud database is the user's own, not a OneBase-hosted store. Backups (decided 2026-12-12): free copies go to the person's own iCloud Drive; paid sync stores only end-to-end encrypted data on our server, which we can't read (docs/native-v1.md, D14-D15).
 3. **Interfaces are declarative specs, not code.** The app renders the spec; nothing generated is ever executed.
 4. **Explicit data binding.** An interface says what it needs; the user picks which table it gets, with read or write access, and can deny.
 5. **The user owns the algorithm.** Ranking, filtering and summary rules are part of the spec and editable.
@@ -64,6 +66,9 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
 
 ### Status (updated 2026-12-12)
 
+- **Direction (approved 2026-12-12, not started): Native v1** (docs/native-v1.md). iPhone app wrapping today's code, with Apple Health import, share sheet (bank CSVs, receipt photos), one widget, and a goal → data → app first run. Then 5 TestFlight testers; green if 3+ still use it in week 2 with data that came in without typing. First build: a 1-2 day Expo vs Capacitor spike (needs Shaz's Mac and the Apple developer account). The web app is frozen to fixes plus one change: free chat can log entries without seeing rows (with Undo), and reading rows needs a consent tap. Bank feeds, Strava and Android are out of v1. Free iCloud Drive backup is in v1. Paid plan (decided, built after TestFlight): about 5x the free AI plus end-to-end encrypted sync, $4.99/month or $39/year; data and apps are never paywalled. This replaces the "Next" order below.
+
+- **0.18.4 (fix):** the browser's "keep my data" answer after an import no longer re-renders over an open sheet, which could drop a file chosen in a re-opened Import sheet (the CI flake on PR #44). docs/import.md.
 - **Tooling (no app change):** `npm run check` / `check:all` print a short test summary (known local-only e2e failures listed apart); release guards in the unit suite check that every prompt hash is in `supabase/allowed-prompt-hashes.json` and that VERSION matches the sw.js CACHE.
 - **0.18.3:** the TEMPORARY tester refill button shows on every free device until the server refuses it once (so new installs see it); all 49 known devices are on the tester list; free allowance per device raised to $1/month (server setting, 2026-12-12).
 - **0.18.2 (local branch `claude/v18-sonnet-edits`, not pushed):** free edits now use Sonnet (Shaz, 2026-12-11: Haiku edits made apps worse under the 0.18 rules). They run the normal build flow (validate, lint, repairs) and show "Changed with Sonnet"; the Haiku-first guard path only runs if `FREE_MODELS.edit` is set to Haiku (eval scripts). Chat stays on Haiku. A Sonnet edit costs roughly 15-20x a Haiku edit; prompt caching on the server makes back-to-back edits cheaper. No server change (Sonnet hash already allow-listed). The drawer edge light is more present (halo 22 x 76, line 4 x 40, 14px glow, hit area 44 x 88). Prompt hashes unchanged.
@@ -94,7 +99,7 @@ An installable, offline web app (PWA). It uses the on-device storage mode only.
   - Parked: M4b (role colours, only if the watch item shows a need) and M6 (screenshot comparison, once the design settles).
   - See docs/app-look.md.
 - **Proposed 2026-12-11, not started: Toolkit v2** (docs/toolkit-v2.md): layout pieces, base elements and data binding the agent composes freely, today's blocks kept as shortcuts; tested with the ten north-star prompts in `tests/eval/prompts.mjs`. Notion story S3. Shaz put it ahead of the native app; its order against swipe gestures is his call.
-- **Next (order set by Shaz 2026-12-10):** swipe gestures (swipe between tabs, swipe the agent sheet down, swipe the drawer, swipe back). Done: agent button (0.12.1), My Base (0.13.0). Later: builder grid/matrix (open question). An Expo trial is ticketed (Notion Story; web PWA and the Expo app supported side by side for about 3 months past MVP), not started. The name "Agent" stays for now.
+- **Next (superseded 2026-12-12 by Native v1 above; swipe gestures paused):** swipe gestures (swipe between tabs, swipe the agent sheet down, swipe the drawer, swipe back). Done: agent button (0.12.1), My Base (0.13.0). Later: builder grid/matrix (open question). An Expo trial is ticketed (Notion Story; web PWA and the Expo app supported side by side for about 3 months past MVP), not started. The name "Agent" stays for now.
 - **Open:** run the L8 Haiku vs Sonnet import eval (needs a key); .xlsx import; connectors.
 - **Tracking:** Notion "Tasks & Open Questions" (stories S1 Import and S2 App look, with tickets) and the Handoff log. Agents record what they did there. Coding agents start with `CLAUDE.md` and the skills in `.claude/skills/`.
 

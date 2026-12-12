@@ -159,6 +159,13 @@ ANTHROPIC_API_KEY=... node --import ./tests/setup.mjs tests/eval/import-quality.
   (and the pair for photos, `PHOTO_MODEL` in `_shared/photo.js` and `js/import-photo.js`), make sure `model_prices` has the price (Haiku
   already does), and run the tests.
 
+## 0.18.4 fix: an open Import sheet is not replaced
+After an import saves, the app asks the browser to keep its data (`requestPersistence`). The answer can arrive seconds
+later, and it used to re-render the whole page. If the person had opened the Import sheet again by then, the sheet was
+replaced and a file chosen in it was lost (seen as a CI flake on the re-import test, PR #44). Now that answer only
+re-renders when no sheet is open (or when the person tapped "Ask the browser to keep it"). Test:
+`tests/e2e/import.spec.mjs` "the browser's keep-my-data answer does not replace an open Import sheet".
+
 ## Server steps (not part of the code change)
 
 For 0.8.0 (done when map reading was turned on): the map prompt hash in `allowed_prompt_hashes` and the `ai` function redeployed.
